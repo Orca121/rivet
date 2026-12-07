@@ -95,3 +95,9 @@ for `proc-macro-error2 v2.0.1`.
 - P7 / P8 latency gates vs original (`blocked_original_baseline` until a host can run the original)
 
 No formal M3 exit is claimed.
+
+## Write UI screenshots
+
+Lavapipe functional shots for Status write hints, Diff (write), and Merge (git)
+are listed in [m3-write-ui-screenshots.md](./m3-write-ui-screenshots.md).
+
