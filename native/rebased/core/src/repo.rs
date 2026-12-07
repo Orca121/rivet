@@ -467,6 +467,17 @@ impl RepositorySession {
         Ok(RepoDiff::parse(&text)?.diff_lines())
     }
 
+    /// Read the diff from HEAD to the work tree for one path.
+    ///
+    /// The diff covers staged and unstaged changes. An untracked path has no
+    /// diff, because Git does not compare an untracked file with HEAD.
+    pub fn worktree_diff_lines(&self, path: &str) -> Result<Vec<DiffLine>, RepoError> {
+        let args = ["diff", "--no-ext-diff", "--no-color", "HEAD", "--", path];
+        let output = run_git(&self.path, &args)?;
+        let text = String::from_utf8(output).map_err(|_| RepoError::Format("diff output is not valid UTF-8".to_string()))?;
+        Ok(RepoDiff::parse(&text)?.diff_lines())
+    }
+
     /// Read a text diff that follows the repository configuration.
     ///
     /// Unlike [`Self::text_diff`], this helper does not pass `--no-ext-diff`.
@@ -1059,6 +1070,32 @@ mod tests {
         assert!(cat_file.ends_with("second commit\n\nsecond body"));
         let message = raw_git(dir.path(), &["show", "-s", "--format=%B", &second]);
         assert_eq!(detail.body, message.trim_end_matches('\n'));
+    }
+
+    #[test]
+    fn worktree_diff_lines_read_head_to_worktree() {
+        let (dir, session) = init_with_commits("worktree_diff");
+        std::fs::write(dir.path().join("one.txt"), "one\nchanged\nworktree\n").expect("change one.txt");
+
+        let lines = session.worktree_diff_lines("one.txt").unwrap();
+        assert_eq!(
+            lines,
+            vec![
+                crate::diff::DiffLine::Context("one".to_string()),
+                crate::diff::DiffLine::Context("changed".to_string()),
+                crate::diff::DiffLine::Added("worktree".to_string()),
+            ]
+        );
+        assert!(session.worktree_diff_lines("two.txt").unwrap().is_empty());
+
+        session.stage_path("one.txt", false).unwrap();
+        let staged = session.worktree_diff_lines("one.txt").unwrap();
+        assert!(
+            staged
+                .iter()
+                .any(|line| matches!(line, crate::diff::DiffLine::Added(text) if text == "worktree")),
+            "a staged change stays in the HEAD to work-tree diff: {staged:?}"
+        );
     }
 
     #[test]
