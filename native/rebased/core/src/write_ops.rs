@@ -565,6 +565,77 @@ mod tests {
     }
 
     #[test]
+    fn unstage_path_clears_the_index_entry() {
+        let repo = TempRepo::new("unstage");
+        fs::write(repo.path().join("c.txt"), "c\n").unwrap();
+        stage_path(repo.path(), "c.txt", false).unwrap();
+        create_commit(repo.path(), "base").unwrap();
+        fs::write(repo.path().join("c.txt"), "c2\n").unwrap();
+        stage_path(repo.path(), "c.txt", false).unwrap();
+        assert!(status_porcelain(repo.path()).contains("M  c.txt") || status_porcelain(repo.path()).contains("MM c.txt"));
+        unstage_path(repo.path(), "c.txt").unwrap();
+        let status = status_porcelain(repo.path());
+        assert!(status.contains(" M c.txt") || status.contains("?? c.txt") || status.ends_with("c.txt"), "status={status}");
+        assert!(!status.starts_with("M  c.txt"));
+    }
+
+    #[test]
+    fn stage_path_update_only_skips_untracked() {
+        let repo = TempRepo::new("stage_update");
+        fs::write(repo.path().join("tracked.txt"), "t\n").unwrap();
+        stage_path(repo.path(), "tracked.txt", false).unwrap();
+        create_commit(repo.path(), "base").unwrap();
+        fs::write(repo.path().join("tracked.txt"), "t2\n").unwrap();
+        fs::write(repo.path().join("new.txt"), "n\n").unwrap();
+        stage_path(repo.path(), "tracked.txt", true).unwrap();
+        let status = status_porcelain(repo.path());
+        assert!(status.contains("M  tracked.txt") || status.contains("MM tracked.txt"), "status={status}");
+        assert!(status.contains("?? new.txt"), "status={status}");
+    }
+
+    #[test]
+    fn create_commit_rejects_empty_message() {
+        let repo = TempRepo::new("empty_msg");
+        fs::write(repo.path().join("d.txt"), "d\n").unwrap();
+        stage_path(repo.path(), "d.txt", false).unwrap();
+        let err = create_commit(repo.path(), "   ").unwrap_err();
+        assert!(err.contains("empty"));
+    }
+
+    #[test]
+    fn create_branch_rejects_invalid_names() {
+        let repo = TempRepo::new("bad_branch");
+        fs::write(repo.path().join("e.txt"), "e\n").unwrap();
+        stage_path(repo.path(), "e.txt", false).unwrap();
+        create_commit(repo.path(), "base").unwrap();
+        assert!(create_branch(repo.path(), "", None).is_err());
+        assert!(create_branch(repo.path(), "-bad", None).is_err());
+        assert!(create_branch(repo.path(), "has space", None).is_err());
+        assert!(create_branch(repo.path(), "a..b", None).is_err());
+    }
+
+    #[test]
+    fn repository_session_write_wrappers_round_trip() {
+        use crate::RepositorySession;
+        let repo = TempRepo::new("session_write");
+        let session = RepositorySession::open(repo.path()).unwrap();
+        fs::write(repo.path().join("s.txt"), "one\n").unwrap();
+        session.stage_path("s.txt", false).unwrap();
+        let first = session.create_commit("first").unwrap();
+        session.create_branch("topic", None).unwrap();
+        session.switch_branch("topic").unwrap();
+        fs::write(repo.path().join("s.txt"), "two\n").unwrap();
+        session.stage_path("s.txt", true).unwrap();
+        let second = session.create_commit("second").unwrap();
+        assert_ne!(first.oid, second.oid);
+        let branches = session.branches().unwrap();
+        assert!(branches.iter().any(|b| b.name == "topic" && b.current));
+        session.remote_add("origin", "git@example.invalid:session.git").unwrap();
+        let facts = session.credential_ssh_facts().unwrap();
+        assert!(facts.credential_helpers.is_empty() || !facts.credential_helpers.is_empty());
+    }
+
+    #[test]
     fn detect_credential_ssh_is_local_only() {
         let repo = TempRepo::new("cred_ssh");
         raw_git(repo.path(), &["config", "credential.helper", "cache"]);

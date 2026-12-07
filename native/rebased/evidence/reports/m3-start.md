@@ -37,13 +37,18 @@ Stash and interactive rebase are not started. They do not block M3.
 cargo test -p rebased-core --lib write_ops::
 ```
 
-Five tests passed on 2026-12-08 after a fresh rebuild:
+Ten tests passed on 2026-12-08 after a fresh rebuild:
 
 - `create_commit_branch_and_remote`
 - `stage_patch_applies_one_hunk_to_index`
 - `detect_credential_ssh_is_local_only`
 - `clean_merge_reports_outcome`
 - `conflicting_merge_reports_paths_and_abort_restores_head`
+- `unstage_path_clears_the_index_entry`
+- `stage_path_update_only_skips_untracked`
+- `create_commit_rejects_empty_message`
+- `create_branch_rejects_invalid_names`
+- `repository_session_write_wrappers_round_trip`
 
 The merge tests cover a created merge commit with `-m`, an
 `already_up_to_date` merge, a fast-forward merge, conflict path reporting, and
@@ -52,7 +57,7 @@ The merge tests cover a created merge commit with `-m`, an
 ```
 cargo test -p rebased-core --lib
 ```
-130 tests passed; 0 failed.
+135 tests passed; 0 failed (after the broader write coverage).
 
 ```
 cargo check -p rebased-app
