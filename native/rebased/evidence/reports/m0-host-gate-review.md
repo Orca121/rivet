@@ -9,7 +9,7 @@ Oracle for original sources: `578a2c695f5f8696fbc2da4754474493e6e918eb`.
 
 **M0 CLOSED on the engineering host** under the 2026-12-07 rewrite-guide change.
 
-This is not a claim that Windows IME/UIA, real-GPU S0/P0, or macOS signing passed. Those wait for M6. Do not start M1 until Patrick accepts this close-out.
+This is not a claim that Windows IME/UIA, real-GPU S0/P0, or macOS signing passed. Those wait for M6.
 
 ## Kill gates
 
