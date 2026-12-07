@@ -40,6 +40,15 @@ This is an M0 risk review. It is not an implementation of local history.
 
 LVCS implementation files declare Apache-2.0. The repository `LICENSE.txt` is JetBrains Open-Source Build Terms v1.3 applying to the open-source build whose underlying OSS is Apache-2.0. `NOTICE.txt` attributes IntelliJ IDEA code to JetBrains s.r.o.
 
-## Open gap
+## Non-binary versioning rule
 
-Guide §7.8 requires covering Rebased’s rule that every non-binary file is versioned. The platform filter path is project/versioned-index based (`IdeaGateway`). The Rebased-specific override still needs an explicit source citation after that path is sparse-checked out. Marked `partial` in `M0.md`.
+Guide §7.8 requires covering Rebased’s rule that every non-binary file is versioned.
+
+Findings on 2026-12-07:
+
+- `idea/customization` contains no LocalHistory/`isVersioned` override (only `RebasedExternalResourceUrls`).
+- Platform `IdeaGateway.areContentChangesVersioned` encodes “version content changes for non-binary (or scratch) files that are already `isVersioned`”.
+- Binary payload on deletion is separately limited by `lvcs.store.binary.file.content.on.deletion.mb` (default 0).
+- Rebased Git UI integration: `plugins/git4idea/localHistory`.
+
+Until a Rebased-only override appears, migration must preserve the platform `areContentChangesVersioned` semantics. Marked `reviewed` in `M0.md`.
