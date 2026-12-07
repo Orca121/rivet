@@ -44,12 +44,31 @@ enum LogLayout {
     ToolWindow,
 }
 
-/// Maximum number of commit summaries that the Commit log surface keeps.
+/// Number of commit summaries in one loaded page of the Commit log surface.
 ///
-/// The S1 fixture has 1000 commits, so the surface holds the complete history
-/// of that fixture. A larger repository keeps the newest 10,000 rows. The
-/// header shows the total when the cap hides older rows.
-const COMMIT_LOG_LIMIT: usize = 10_000;
+/// The surface keeps one page in memory. A move past the loaded page loads the
+/// next or previous page with `RepositorySession::log(skip, limit)`. The header
+/// shows the loaded range and the full history count.
+const COMMIT_LOG_PAGE: usize = 2_000;
+
+/// Start index of the page that holds `index`.
+fn page_start_for(index: usize, page: usize) -> usize {
+    (index / page) * page
+}
+
+/// Number of rows to request for a page that starts at `start`.
+fn page_limit_for(total: usize, start: usize, page: usize) -> usize {
+    page.min(total.saturating_sub(start))
+}
+
+/// One-based first and last row labels of a loaded window.
+fn window_labels(total: usize, start: usize, len: usize) -> (usize, usize) {
+    if len == 0 || total == 0 {
+        (0, 0)
+    } else {
+        (start + 1, start + len)
+    }
+}
 
 const DIFF_OLD: &str = "first line\nsecond line\nthird line\n中文日志行: 缓存未命中\nfifth line";
 const DIFF_NEW: &str = "first line\nSECOND line\nthird line\n中文日志行: 缓存命中\ninserted line\nfifth line";
@@ -117,6 +136,7 @@ struct GitPanel {
     status_selected: Option<usize>,
     commits: Vec<CommitSummary>,
     log_total: usize,
+    log_start: usize,
     selected: Option<usize>,
     detail: Option<CommitDetail>,
     diff: Vec<DiffLine>,
@@ -138,6 +158,7 @@ impl GitPanel {
                         status_selected: None,
                         commits: Vec::new(),
                         log_total: 0,
+                        log_start: 0,
                         selected: None,
                         detail: None,
                         diff: Vec::new(),
@@ -155,6 +176,7 @@ impl GitPanel {
             status_selected: None,
             commits: Vec::new(),
             log_total: 0,
+            log_start: 0,
             selected: None,
             detail: None,
             diff: Vec::new(),
@@ -182,28 +204,62 @@ impl GitPanel {
             Err(error) => self.error = Some(format!("status: {error}")),
         }
         self.log_total = session.commit_count().unwrap_or(0);
-        let limit = self.log_total.min(COMMIT_LOG_LIMIT);
-        match session.log(0, limit) {
-            Ok(commits) => self.commits = commits,
-            Err(error) => {
-                self.commits.clear();
-                self.error = Some(format!("log: {error}"));
-            }
-        }
-        if self.commits.is_empty() {
+        if self.log_total == 0 {
+            self.commits.clear();
+            self.log_start = 0;
             self.selected = None;
             self.detail = None;
             self.diff.clear();
-        } else {
+            return;
+        }
+        if self.load_log_page(0) {
             self.load_commit(0);
         }
+    }
+
+    /// Load one page of commit summaries. `start` is the skip count.
+    ///
+    /// The method returns false when the Git read fails. The caller keeps the
+    /// current page in that case.
+    fn load_log_page(&mut self, start: usize) -> bool {
+        let Some(session) = self.session.clone() else {
+            return false;
+        };
+        if self.log_total == 0 {
+            return false;
+        }
+        let start = start.min(self.log_total - 1);
+        let limit = page_limit_for(self.log_total, start, COMMIT_LOG_PAGE);
+        match session.log(start, limit) {
+            Ok(commits) => {
+                self.commits = commits;
+                self.log_start = start;
+                true
+            }
+            Err(error) => {
+                self.error = Some(format!("log: {error}"));
+                false
+            }
+        }
+    }
+
+    /// Load the page that holds the global commit index when it is absent.
+    fn ensure_loaded(&mut self, index: usize) -> bool {
+        if index < self.log_start || index >= self.log_start.saturating_add(self.commits.len()) {
+            let start = page_start_for(index, COMMIT_LOG_PAGE);
+            return self.load_log_page(start);
+        }
+        true
     }
 
     fn load_commit(&mut self, index: usize) {
         let Some(session) = self.session.clone() else {
             return;
         };
-        let Some(summary) = self.commits.get(index).cloned() else {
+        if !self.ensure_loaded(index) {
+            return;
+        }
+        let Some(summary) = self.commits.get(index - self.log_start).cloned() else {
             return;
         };
         self.selected = Some(index);
@@ -389,11 +445,11 @@ impl RootView {
                 cx.notify();
             }
             Surface::CommitLog => {
-                if self.git.commits.is_empty() {
+                if self.git.log_total == 0 {
                     return;
                 }
                 let current = self.git.selected.unwrap_or(0) as isize;
-                let next = (current + delta).clamp(0, self.git.commits.len() as isize - 1) as usize;
+                let next = (current + delta).clamp(0, self.git.log_total as isize - 1) as usize;
                 self.select_commit(next, cx);
             }
             Surface::CommitDiff => {
@@ -415,10 +471,10 @@ impl RootView {
                 cx.notify();
             }
             Surface::CommitLog => {
-                if self.git.commits.is_empty() {
+                if self.git.log_total == 0 {
                     return;
                 }
-                let index = if to_end { self.git.commits.len() - 1 } else { 0 };
+                let index = if to_end { self.git.log_total - 1 } else { 0 };
                 self.select_commit(index, cx);
             }
             _ => {}
@@ -427,7 +483,8 @@ impl RootView {
 
     fn select_commit(&mut self, index: usize, cx: &mut Context<Self>) {
         self.git.load_commit(index);
-        self.commit_scroll.scroll_to_item(index, ScrollStrategy::Center);
+        let row = index.saturating_sub(self.git.log_start);
+        self.commit_scroll.scroll_to_item(row, ScrollStrategy::Center);
         cx.notify();
     }
 
@@ -728,10 +785,11 @@ impl RootView {
                     let Some(commit) = this.git.commits.get(index).cloned() else {
                         continue;
                     };
-                    let selected = this.git.selected == Some(index);
+                    let global = this.git.log_start + index;
+                    let selected = this.git.selected == Some(global);
                     rows.push(
                         div()
-                            .id(SharedString::from(format!("commit-{index}")))
+                            .id(SharedString::from(format!("commit-{global}")))
                             .px_2()
                             .py_1()
                             .cursor_pointer()
@@ -749,7 +807,7 @@ impl RootView {
                                     .child(format!("{}  {}", commit.author_name, commit.author_time)),
                             )
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                this.git.load_commit(index);
+                                this.git.load_commit(global);
                                 this.surface = Surface::CommitLog;
                                 cx.notify();
                             })),
@@ -801,20 +859,17 @@ impl RootView {
             None => detail.push(div().text_xs().text_color(rgb(0xf14c4c)).child("select a commit")),
         }
 
-        let header = if self.git.log_total > self.git.commits.len() {
-            format!(
-                "Commit log (git) — {} of {} commits kept (residency limit {COMMIT_LOG_LIMIT}) — {}",
-                self.git.commits.len(),
-                self.git.log_total,
-                self.git.repo_path.display()
-            )
+        let (first, last) = window_labels(self.git.log_total, self.git.log_start, self.git.commits.len());
+        let residency = if self.git.log_total > self.git.commits.len() {
+            format!("window {COMMIT_LOG_PAGE}, paged")
         } else {
-            format!(
-                "Commit log (git) — {} commits — {}",
-                self.git.commits.len(),
-                self.git.repo_path.display()
-            )
+            "all commits loaded".to_string()
         };
+        let header = format!(
+            "Commit log (git) — showing {first}–{last} of {} commits ({residency}) — {}",
+            self.git.log_total,
+            self.git.repo_path.display()
+        );
 
         div()
             .flex()
@@ -827,7 +882,7 @@ impl RootView {
                     .px_2()
                     .text_xs()
                     .text_color(rgb(0x8a8a8a))
-                    .child("Up/Down or j/k select · Enter opens Commit diff · Home/End jump · Tab switches surface"),
+                    .child("Up/Down or j/k select · edge loads the next page · Enter opens Commit diff · Home/End jump to history ends"),
             )
             .child(
                 div()
@@ -1141,5 +1196,46 @@ impl Render for LogToolWindow {
                     .h_full(),
                 ),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn page_start_aligns_to_the_page_size() {
+        assert_eq!(page_start_for(0, 4), 0);
+        assert_eq!(page_start_for(3, 4), 0);
+        assert_eq!(page_start_for(4, 4), 4);
+        assert_eq!(page_start_for(4_499, COMMIT_LOG_PAGE), 4_000);
+        assert_eq!(page_start_for(11_999, COMMIT_LOG_PAGE), 10_000);
+    }
+
+    #[test]
+    fn page_limit_clamps_the_last_page() {
+        assert_eq!(page_limit_for(4_500, 4_000, 2_000), 500);
+        assert_eq!(page_limit_for(12_000, 10_000, 2_000), 2_000);
+        assert_eq!(page_limit_for(3, 0, 2_000), 3);
+        assert_eq!(page_limit_for(0, 0, 2_000), 0);
+    }
+
+    #[test]
+    fn window_labels_show_the_loaded_range() {
+        assert_eq!(window_labels(12_000, 0, 2_000), (1, 2_000));
+        assert_eq!(window_labels(12_000, 2_000, 2_000), (2_001, 4_000));
+        assert_eq!(window_labels(12_000, 10_000, 2_000), (10_001, 12_000));
+        assert_eq!(window_labels(0, 0, 0), (0, 0));
+        assert_eq!(window_labels(12_000, 10_000, 0), (0, 0));
+    }
+
+    #[test]
+    fn home_and_end_target_the_first_and_last_page() {
+        assert_eq!(page_start_for(0, COMMIT_LOG_PAGE), 0);
+        assert_eq!(page_start_for(11_999, COMMIT_LOG_PAGE), 10_000);
+        assert_eq!(
+            page_limit_for(12_000, page_start_for(11_999, COMMIT_LOG_PAGE), COMMIT_LOG_PAGE),
+            2_000
+        );
     }
 }
