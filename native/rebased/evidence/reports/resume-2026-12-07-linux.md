@@ -2,6 +2,6 @@
 
 Branch `m0` after engineering-host close-out.
 
-M0 is **CLOSED on this host** pending Patrick's acceptance.
+M0 is **CLOSED on this host**.
 Do not start M1 until he accepts.
 Real-GPU / Windows IME / macOS signing remain M6.
