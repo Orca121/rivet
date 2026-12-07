@@ -4,6 +4,8 @@
 //!   m1_evidence generate --dir PATH [--commits 1000] [--files-per-commit 10]
 //!   m1_evidence session --repo PATH [--runs 5] [--hold-ms 5000] [--out FILE]
 //!   m1_evidence pages --repo PATH [--page 2000] [--out FILE]
+//!   m1_evidence index --repo PATH --out FILE [--paths] [--author S] [--subject S] [--path S] [--page 20]
+//!   m1_evidence diffpage --repo PATH --old REV --new REV [--path S] [--first 0] [--hunks 5]
 //!
 //! `generate` builds a repository with `git fast-import`, then checks out the
 //! files. The default size is 1,000 commits and about 10,000 files, the S1
@@ -37,6 +39,8 @@ fn run(args: &[String], start: Instant) -> Result<(), String> {
         Some("generate") => run_generate(&args[1..]),
         Some("session") => run_session(&args[1..], start),
         Some("pages") => run_pages(&args[1..]),
+        Some("index") => run_index(&args[1..]),
+        Some("diffpage") => run_diffpage(&args[1..]),
         _ => Err(usage()),
     }
 }
@@ -44,7 +48,9 @@ fn run(args: &[String], start: Instant) -> Result<(), String> {
 fn usage() -> String {
     "m1_evidence generate --dir PATH [--commits N] [--files-per-commit N]\n\
      m1_evidence session --repo PATH [--runs N] [--hold-ms N] [--out FILE]\n\
-     m1_evidence pages --repo PATH [--page N] [--out FILE]"
+     m1_evidence pages --repo PATH [--page N] [--out FILE]\n\
+     m1_evidence index --repo PATH --out FILE [--paths] [--author S] [--subject S] [--path S] [--page N]\n\
+     m1_evidence diffpage --repo PATH --old REV --new REV [--path S] [--first N] [--hunks N]"
         .to_string()
 }
 
@@ -60,9 +66,16 @@ impl Options {
             let key = args[index]
                 .strip_prefix("--")
                 .ok_or_else(|| format!("unexpected argument: {}", args[index]))?;
-            let value = args.get(index + 1).ok_or_else(|| format!("missing value for --{key}"))?;
-            values.insert(key.to_string(), value.clone());
-            index += 2;
+            match args.get(index + 1) {
+                Some(value) if !value.starts_with("--") => {
+                    values.insert(key.to_string(), value.clone());
+                    index += 2;
+                }
+                _ => {
+                    values.insert(key.to_string(), "1".to_string());
+                    index += 1;
+                }
+            }
         }
         Ok(Self { values })
     }
@@ -365,6 +378,82 @@ fn run_pages(args: &[String]) -> Result<(), String> {
     }
     print!("{text}");
     Ok(())
+}
+
+/// Build a query index, run one filtered page, and print one JSON line.
+fn run_index(args: &[String]) -> Result<(), String> {
+    let options = Options::parse(args)?;
+    let repo = PathBuf::from(options.required("repo")?);
+    let out = PathBuf::from(options.required("out")?);
+    let include_paths = options.values.contains_key("paths");
+    let page = options.number("page", 20)?;
+    let token = rebased_core::CancelToken::new();
+    let build = rebased_core::QueryIndex::build(&repo, &out, include_paths, &token)?;
+    let index = rebased_core::QueryIndex::open(&out)?;
+    let filter = rebased_core::QueryFilter {
+        author: options.values.get("author").cloned(),
+        subject: options.values.get("subject").cloned(),
+        path: options.values.get("path").cloned(),
+    };
+    let read = Instant::now();
+    let result = index.query(&filter, 0, page, &token)?;
+    let query_ms = read.elapsed().as_secs_f64() * 1000.0;
+    println!(
+        "{{\"records\":{},\"bytes\":{},\"path_records\":{},\"path_bytes\":{},\"build_ms\":{:.3},\
+\"matches\":{},\"page_rows\":{},\"query_ms\":{query_ms:.3},\"first_oid\":\"{}\"}}",
+        build.records,
+        build.bytes,
+        build.path_records,
+        build.path_bytes,
+        build.build_ms,
+        result.total_matches,
+        result.records.len(),
+        result.records.first().map(|record| record.oid.clone()).unwrap_or_default()
+    );
+    Ok(())
+}
+
+/// Read one text diff and report the cost of one hunk page.
+fn run_diffpage(args: &[String]) -> Result<(), String> {
+    let options = Options::parse(args)?;
+    let repo = PathBuf::from(options.required("repo")?);
+    let old = options.required("old")?;
+    let new = options.required("new")?;
+    let path = options.values.get("path").map(String::as_str);
+    let first = options.number("first", 0)?;
+    let hunks = options.number("hunks", 5)?;
+
+    let session = RepositorySession::open(&repo).map_err(|error| format!("cannot open {}: {error}", repo.display()))?;
+    let read = Instant::now();
+    let text = session
+        .text_diff(old, new, path)
+        .map_err(|error| format!("text diff failed: {error}"))?;
+    let diff_ms = read.elapsed().as_secs_f64() * 1000.0;
+    let diff_bytes = text.len();
+    let started = Instant::now();
+    let page = rebased_core::paged_hunks(&text, first, hunks);
+    let page_ms = started.elapsed().as_secs_f64() * 1000.0;
+    let high_water_kb = own_high_water_kb().unwrap_or(0);
+    println!(
+        "{{\"diff_bytes\":{diff_bytes},\"diff_ms\":{diff_ms:.3},\"total_hunks\":{},\"first_hunk\":{},\
+\"page_hunks\":{},\"page_lines\":{},\"page_ms\":{page_ms:.3},\"own_peak_kb\":{high_water_kb}}}",
+        page.total_hunks,
+        page.first_hunk,
+        page.hunks.len(),
+        page.line_count()
+    );
+    Ok(())
+}
+
+/// Peak resident set of this process in KiB, from `/proc/self/status`.
+fn own_high_water_kb() -> Option<u64> {
+    let text = std::fs::read_to_string("/proc/self/status").ok()?;
+    for line in text.lines() {
+        if let Some(value) = line.strip_prefix("VmHWM:") {
+            return value.split_whitespace().next().and_then(|number| number.parse().ok());
+        }
+    }
+    None
 }
 
 fn escape(text: &str) -> String {

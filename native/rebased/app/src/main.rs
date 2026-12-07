@@ -203,7 +203,7 @@ impl GitPanel {
             }
             Err(error) => self.error = Some(format!("status: {error}")),
         }
-        self.log_total = session.commit_count().unwrap_or(0);
+        self.log_total = session.commit_count_fast().unwrap_or(0);
         if self.log_total == 0 {
             self.commits.clear();
             self.log_start = 0;
