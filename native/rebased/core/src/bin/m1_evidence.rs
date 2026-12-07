@@ -106,9 +106,13 @@ fn run_generate(args: &[String]) -> Result<(), String> {
     let dir = PathBuf::from(options.required("dir")?);
     let commits = options.number("commits", 1000)?;
     let files_per_commit = options.number("files-per-commit", 10)?;
-    let churn_limit = options.number("churn-limit", 0)?;
+    let mut churn_limit = options.number("churn-limit", 0)?;
     if commits == 0 || files_per_commit == 0 {
         return Err("--commits and --files-per-commit must be greater than zero".to_string());
+    }
+    // Unbounded churn.txt makes large fixtures impractical to import and pack.
+    if churn_limit == 0 && commits > 2_000 {
+        churn_limit = 200;
     }
     if dir.exists() && std::fs::read_dir(&dir).map(|mut entries| entries.next().is_some()).unwrap_or(false) {
         return Err(format!("{} exists and is not empty", dir.display()));
@@ -192,10 +196,12 @@ fn write_stream(out: &mut impl Write, commits: usize, files_per_commit: usize, c
         let message = format!("commit {index}\n");
         write!(out, "data {}\n", message.len()).map_err(io_error)?;
         out.write_all(message.as_bytes()).map_err(io_error)?;
-        out.write_all(b"\n").map_err(io_error)?;
+        if index > 1 {
+            writeln!(out, "from :{}", index - 1).map_err(io_error)?;
+        }
 
         for file in 1..=files_per_commit {
-            let path = format!("tree/{index:04}/file{file:02}.txt");
+            let path = format!("tree/{index}/file{file:02}.txt");
             let content = format!("commit {index} file {file}\n");
             write_blob(out, &path, &content)?;
         }

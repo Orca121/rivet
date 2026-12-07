@@ -271,7 +271,7 @@ pub fn paged_hunks(text: &str, first_hunk: usize, max_hunks: usize) -> DiffPage 
     let mut current: Option<DiffHunk> = None;
     let mut want_current = false;
 
-    let mut flush = |hunk: &mut Option<DiffHunk>, page: &mut DiffPage, want: bool| {
+    let flush = |hunk: &mut Option<DiffHunk>, page: &mut DiffPage, want: bool| {
         if let Some(hunk) = hunk.take() {
             if want {
                 page.hunks.push(hunk);

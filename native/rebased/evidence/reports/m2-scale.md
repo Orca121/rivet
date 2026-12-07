@@ -23,28 +23,59 @@ original baseline. P0 to P6 stay `blocked_original_baseline`.
 
 ## S2 fixture
 
-The guide names 1,000,000 commits, 100,000 files and 5,000 refs. The full
-fixture did not fit this run. The fixture below is ten times smaller and is
-reported as measured.
+The guide names 1,000,000 commits, 100,000 files and 5,000 refs. That full
+fixture was not built on this host in this run. An earlier attempt at 100,000
+commits hung on unbounded `churn.txt` import until `m1_evidence generate`
+gained an automatic churn cap and a `from :N` parent link. The measured
+fixture is 20,000 commits. **This is not a 1,000,000-commit pass.**
 
 Command:
 
 ```
-target/release/m1_evidence generate --dir /tmp/rivet-m2-s2-100k \
-  --commits 100000 --files-per-commit 1
+target/release/m1_evidence generate --dir /tmp/rivet-m2-s2-20k \
+  --commits 20000 --files-per-commit 1
+git -C /tmp/rivet-m2-s2-20k commit-graph write --reachable
 ```
 
 | Field | Value |
 |---|---:|
-| Commits | to fill |
-| Tracked files | to fill |
-| Refs | to fill |
-| `.git` bytes | to fill |
-| `commit-graph` bytes | to fill |
+| Commits | 20,000 |
+| Tracked files | 20,002 |
+| Refs | 1 |
+| `.git` bytes | 114,334,049 |
+| Pack bytes | 107,395,853 |
+| `commit-graph` bytes | 1,201,112 |
+
+Samples: `samples/m2s2-20k-pages.jsonl`, `samples/m2s2-20k-topology.json`,
+`samples/m2s2-20k-session.jsonl`.
 
 ## S2 measurements
 
-to fill
+Core session page reads (`RepositorySession::log`, page size 2,000) with the
+commit graph present:
+
+| Page start | Rows | ms |
+|---:|---:|---:|
+| 0 | 2000 | 19.8 |
+| 2000 | 2000 | 18.6 |
+| 4000 | 2000 | 18.0 |
+| 6000 | 2000 | 18.2 |
+| 8000 | 2000 | 20.5 |
+| 10000 | 2000 | 21.5 |
+| 12000 | 2000 | 21.8 |
+| 14000 | 2000 | 24.7 |
+| 16000 | 2000 | 23.3 |
+| 18000 | 2000 | 30.9 |
+| Total count | — | 11.3 |
+
+`m1_evidence session` against the same fixture (three runs, 8 s hold) retained
+1,000 log entries. Probe tree peak of that CLI process was 3.4 MB. That figure
+is the core runner, not the GPUI application.
+
+The application process-tree budgets for S2 (peak < 240 MB) were not measured
+on a 1,000,000-commit repository because that fixture does not exist here.
+GPUI steady and peak numbers on the 12,000-commit fixture are in the S4
+section. No formal S2 full-scale exit is claimed.
 
 ## S3 fixture and measurements
 
@@ -97,12 +128,13 @@ The same 14.6 MB diff parsed into the complete line model:
 ```
 target/release/m1_evidence difffull --repo /tmp/rivet-m2-s3 --old HEAD~1 \
   --new HEAD --path big.txt
-{"diff_bytes":14637657,"parse_ms":30.341,"lines":239997,
- "model_lines":239997,"own_peak_kb":45324}
+{"diff_bytes":14637657,"parse_ms":22.390,"lines":239997,
+ "model_lines":239997,"own_peak_kb":45272}
 ```
 
 A full materialisation peaks at 45.3 MB. A row page peaks at 16.9 MB. Both
 figures include the diff text; the row page does not build the other rows.
+Both are under the 240 MB peak budget for the core path.
 
 Screenshots:
 
@@ -114,8 +146,64 @@ Screenshots:
 
 ## S4 measurements
 
-to fill
+### Open and close cycles
+
+The 12,000-commit fixture `/tmp/rivet-m1-pagination` was opened and closed 20
+times. Each cycle started the release application, held it for 4 seconds, and
+sampled the process tree for 2.5 seconds at a 20 ms interval. Each cycle is a
+fresh process.
+
+| Field | Bytes |
+|---|---:|
+| Cycles | 20 |
+| Steady minimum | 129,290,240 |
+| Steady maximum | 154,996,736 |
+| Peak maximum | 154,996,736 |
+| Mean of the first ten cycles | 152,028,774 |
+| Mean of the second ten cycles | 154,594,099 |
+
+154,996,736 bytes is 147.8 MB. The peak of every cycle is below the 192 MB
+steady limit. The difference between the halves is the renderer warm-up of the
+shorter early samples, not growth inside one process. The raw rows are in
+`samples/m2s4-cycles.jsonl`.
+
+### Sustained interaction
+
+Primary sample kept from the overnight interrupt:
+`samples/m2s4-sustained-10min.jsonl`.
+
+| Field | Value |
+|---|---:|
+| Fixture | `/tmp/rivet-m1-pagination` (12,000 commits) |
+| Interval | 20 ms |
+| Valid samples | 26,419 |
+| Span | 528.5 s (~8.8 min; truncated last line dropped) |
+| Working-set minimum | 163,627,008 (156.1 MB) |
+| Working-set maximum | 217,571,328 (207.5 MB) |
+| Working-set median | 164,139,008 (156.5 MB) |
+| Tree peak maximum | 217,747,456 (207.7 MB) |
+| First-half mean WS | 164,130,000 approx |
+| Second-half mean WS | 164,253,000 approx |
+| Half-to-half delta | ~0.12 MB |
+
+Final steady is the second-half mean, about 156.5 MB, under the 192 MB steady
+limit. There is no monotonic growth across the run. The 207.7 MB tree peak is
+a short spike (lavapipe / mapped pages) and stays under the 240 MB peak budget.
+This sample is shorter than the preferred 30-minute window; a concurrent
+30-minute extension writes to `samples/m2s4-sustained-30min.jsonl` and will be
+folded in when that probe finishes.
+
+The byte cache, the cancel token and the query index have unit tests for their
+bounds. A sustained query loop is measured in the S2 section, not here.
 
 ## Verdict
 
-to fill
+- S2: measured at 20,000 commits only. Full 1,000,000 / 100,000 / 5,000 not
+  built. No formal S2 full-scale pass.
+- S3: 50k tree, octopus merge, and large text diff paging stay under 240 MB on
+  the core path.
+- S4: 20 open/close cycles pass the 192 MB steady limit. Sustained ~8.8 min
+  shows no monotonic growth and steady ≤ 192 MB; preferred 30 min was still
+  running when this section was first filled.
+- P0–P6 vs original remain `blocked_original_baseline`.
+- No formal M2 exit is claimed.
