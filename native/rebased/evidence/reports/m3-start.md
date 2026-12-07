@@ -38,8 +38,30 @@ Stash and interactive rebase are not started. They do not block M3.
 | Surface | Key | Actions |
 |---|---|---|
 | `Status (git)` | `1` | `s` stages the selected path, `u` unstages it, `c` commits the index with the write message |
-| `Diff (write)` | `4` | Shows the selected status path as a HEAD to work-tree diff in commit-diff rows |
+| `Diff (write)` | `4` | Shows the selected status path as a HEAD to work-tree diff. Up/Down move a cursor. Space toggles one Added/Removed line. `h` selects the changed lines of the hunk. `s` stages the selection. An empty selection stages the hunk at the cursor. |
 | `Merge (git)` | `5` | Lists local branches, Enter merges the selected branch, `a` aborts the merge |
+
+The Diff (write) surface loads the raw unified diff with
+`RepositorySession::worktree_unified_diff`. It parses the hunks with
+`diff::paged_hunks` and keeps a flat row list plus a row-to-hunk map. A
+selected row has a blue background. The cursor row has a stronger blue
+background. The header shows the cursor row and the selected line count.
+
+The staging path uses the existing `stage_patch` adapter. New helpers in
+`core/src/write_ops.rs` build the patch:
+
+| API | Role |
+|---|---|
+| `worktree_unified_diff(repo, path)` | Runs `git diff --no-ext-diff --no-color HEAD -- path` |
+| `unified_patch_for_hunk(path, hunk)` | Builds `diff --git` / `---` / `+++` / `@@` plus all hunk lines |
+| `unified_patch_for_selected_lines(path, hunk, selected)` | Keeps selected added lines, turns unselected removed lines into context, drops unselected added lines, and recalculates the `@@` counts |
+
+`RepositorySession` adds `worktree_unified_diff`,
+`stage_hunk_from_worktree`, and `stage_lines_from_worktree`. The last two
+parse the work-tree diff, build the patch, and call `stage_patch`. An empty
+line selection returns an error, so the UI stages the whole hunk at the
+cursor instead.
+
 
 Tab cycles `Status`, `Commit log`, `Commit diff`, `Diff (write)`,
 `Merge (git)`, and back to `Status`. Escape returns from a write surface to
@@ -78,7 +100,19 @@ The merge tests cover a created merge commit with `-m`, an
 ```
 cargo test -p rebased-core --lib
 ```
-136 tests passed; 0 failed (after the work-tree diff test).
+140 tests passed; 0 failed. The line and hunk staging tests are:
+
+- `stage_hunk_from_worktree_stages_one_of_two_hunks`
+- `stage_lines_from_worktree_stages_one_change_of_a_hunk`
+- `stage_lines_from_worktree_rejects_an_empty_selection`
+- `session_stages_a_hunk_from_the_worktree`
+
+These tests change two hunks of a 24-line file: one hunk inserts a line and
+another hunk replaces a line. The test stages one hunk, then asserts that
+`git show :path` and `git diff --cached` hold only that hunk. It stages the
+second hunk after the first, so the index line numbers shift. One test stages
+one replacement in a hunk that has two replacements. One test rejects an
+empty selection and an out-of-range index.
 
 ```
 cargo check -p rebased-app

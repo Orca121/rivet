@@ -20,6 +20,7 @@
 //! The data for every surface comes from `rebased-core`. The app crate holds
 //! only rendering and interaction.
 
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -28,8 +29,8 @@ use gpui::{
     ScrollStrategy, SharedString, UniformListScrollHandle, Window, WindowBounds, WindowKind, WindowOptions,
 };
 use rebased_core::{
-    diff_lines, init_repo, merge, paged_rows, BranchInfo, CommitDetail, CommitSummary, DiffLine, LargeFile, MergeHunk, MergeResult,
-    MergeStatus, RepositorySession, Resolution, SampleFile, StatusEntry, VirtualLog, WriteMergeResult, DEFAULT_LOG_LINES,
+    diff_lines, init_repo, merge, paged_hunks, paged_rows, BranchInfo, CommitDetail, CommitSummary, DiffLine, LargeFile, MergeHunk,
+    MergeResult, MergeStatus, RepositorySession, Resolution, SampleFile, StatusEntry, VirtualLog, WriteMergeResult, DEFAULT_LOG_LINES,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -115,6 +116,28 @@ fn commit_diff_rows(lines: &[DiffLine]) -> Vec<gpui::Div> {
     lines.iter().map(commit_diff_row).collect()
 }
 
+/// Render one Diff (write) row. The cursor row wins over a selected row.
+fn write_diff_row(line: &DiffLine, selected: bool, cursor: bool) -> gpui::Div {
+    let (sign, text, color) = match line {
+        DiffLine::Context(text) => ("  ", text.as_str(), rgb(0xd4d4d4)),
+        DiffLine::Added(text) => ("+ ", text.as_str(), rgb(0x4ec9b0)),
+        DiffLine::Removed(text) => ("- ", text.as_str(), rgb(0xf14c4c)),
+    };
+    let background = if cursor {
+        rgb(0x094771)
+    } else if selected {
+        rgb(0x264f78)
+    } else {
+        rgb(0x1e1e1e)
+    };
+    div()
+        .px_2()
+        .text_xs()
+        .text_color(color)
+        .bg(background)
+        .child(format!("{sign}{text}"))
+}
+
 /// One short line that names the outcome of `git merge`.
 fn merge_note(branch: &str, result: &WriteMergeResult) -> String {
     let oid = result.oid.as_deref().map(|oid| &oid[..oid.len().min(12)]).unwrap_or("");
@@ -181,6 +204,11 @@ struct GitPanel {
     write_message: String,
     write_diff: Vec<DiffLine>,
     write_diff_path: Option<String>,
+    write_diff_raw: String,
+    /// For each flat `write_diff` row: `(hunk index, line index in that hunk)`.
+    write_line_map: Vec<(usize, usize)>,
+    write_diff_cursor: usize,
+    write_selected_lines: HashSet<usize>,
     branches: Vec<BranchInfo>,
     merge_selected: Option<usize>,
     merge_result_note: Option<String>,
@@ -212,6 +240,10 @@ impl GitPanel {
                         write_message: "m3 write commit".to_string(),
                         write_diff: Vec::new(),
                         write_diff_path: None,
+                        write_diff_raw: String::new(),
+                        write_line_map: Vec::new(),
+                        write_diff_cursor: 0,
+                        write_selected_lines: HashSet::new(),
                         branches: Vec::new(),
                         merge_selected: None,
                         merge_result_note: None,
@@ -239,6 +271,10 @@ impl GitPanel {
             write_message: "m3 write commit".to_string(),
             write_diff: Vec::new(),
             write_diff_path: None,
+            write_diff_raw: String::new(),
+            write_line_map: Vec::new(),
+            write_diff_cursor: 0,
+            write_selected_lines: HashSet::new(),
             branches: Vec::new(),
             merge_selected: None,
             merge_result_note: None,
@@ -417,27 +453,139 @@ impl GitPanel {
     }
 
     /// Read the HEAD to work-tree diff for `write_diff_path`.
+    ///
+    /// The raw text is kept so that the UI can map every flat display row to
+    /// its hunk and line index. Selection and cursor reset on a fresh diff.
     fn load_write_diff(&mut self) {
         let Some(path) = self.write_diff_path.clone() else {
-            self.write_diff.clear();
+            self.clear_write_diff();
             return;
         };
         let Some(session) = self.session.clone() else {
-            self.write_diff.clear();
+            self.clear_write_diff();
             return;
         };
-        match session.worktree_diff_lines(&path) {
-            Ok(lines) => self.write_diff = lines,
-            Err(error) => {
+        match session.worktree_unified_diff(&path) {
+            Ok(raw) => {
+                let page = paged_hunks(&raw, 0, usize::MAX);
                 self.write_diff.clear();
+                self.write_line_map.clear();
+                for (hunk_index, hunk) in page.hunks.iter().enumerate() {
+                    for (line_index, line) in hunk.lines.iter().enumerate() {
+                        self.write_line_map.push((hunk_index, line_index));
+                        self.write_diff.push(line.clone());
+                    }
+                }
+                self.write_diff_raw = raw;
+                self.write_selected_lines.clear();
+                self.write_diff_cursor = self.write_diff_cursor.min(self.write_diff.len().saturating_sub(1));
+            }
+            Err(error) => {
+                self.clear_write_diff();
                 self.last_write_note = Some(format!("diff {path}: {error}"));
             }
         }
     }
 
+    fn clear_write_diff(&mut self) {
+        self.write_diff.clear();
+        self.write_diff_raw.clear();
+        self.write_line_map.clear();
+        self.write_selected_lines.clear();
+        self.write_diff_cursor = 0;
+    }
+
     /// Copy the Status selection into the write diff and read the diff.
     fn sync_write_diff(&mut self) {
         self.write_diff_path = self.selected_status_path();
+        self.load_write_diff();
+    }
+
+    /// Toggle the selected state of the line at the write cursor.
+    ///
+    /// A context line is never selected. Staging also ignores a context row.
+    fn toggle_write_line(&mut self) {
+        let Some(line) = self.write_diff.get(self.write_diff_cursor) else {
+            return;
+        };
+        if matches!(line, DiffLine::Context(_)) {
+            return;
+        }
+        if !self.write_selected_lines.remove(&self.write_diff_cursor) {
+            self.write_selected_lines.insert(self.write_diff_cursor);
+        }
+    }
+
+    /// Select every Added and Removed line of the hunk at the write cursor.
+    fn select_write_hunk(&mut self) {
+        let Some(&(hunk_index, _)) = self.write_line_map.get(self.write_diff_cursor) else {
+            return;
+        };
+        let page = paged_hunks(&self.write_diff_raw, hunk_index, 1);
+        let Some(hunk) = page.hunks.first() else {
+            return;
+        };
+        let Some(start) = self.write_line_map.iter().position(|&(index, _)| index == hunk_index) else {
+            return;
+        };
+        let rows: Vec<usize> = hunk
+            .lines
+            .iter()
+            .enumerate()
+            .filter(|(_, line)| !matches!(line, DiffLine::Context(_)))
+            .map(|(line_index, _)| start + line_index)
+            .collect();
+        self.write_selected_lines.extend(rows);
+    }
+
+    /// Stage the selection on the Diff (write) surface.
+    ///
+    /// A non-empty selection is grouped by hunk, and each group stages only
+    /// its selected lines. An empty selection stages the whole hunk at the
+    /// cursor.
+    fn stage_write_selection(&mut self) {
+        let Some(session) = self.session.clone() else {
+            return;
+        };
+        let Some(path) = self.write_diff_path.clone() else {
+            self.last_write_note = Some("stage: no path selected".to_string());
+            return;
+        };
+        if self.write_selected_lines.is_empty() {
+            let Some(&(hunk_index, _)) = self.write_line_map.get(self.write_diff_cursor) else {
+                self.last_write_note = Some(format!("stage {path}: no hunk at the cursor"));
+                return;
+            };
+            self.last_write_note = Some(match session.stage_hunk_from_worktree(&path, hunk_index) {
+                Ok(()) => format!("staged hunk {} of {path}", hunk_index + 1),
+                Err(error) => format!("stage {path}: {error}"),
+            });
+        } else {
+            let mut groups: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+            for &flat in &self.write_selected_lines {
+                if let Some(&(hunk_index, line_index)) = self.write_line_map.get(flat) {
+                    groups.entry(hunk_index).or_default().push(line_index);
+                }
+            }
+            let mut staged = 0usize;
+            let mut failure = None;
+            for (hunk_index, mut lines) in groups {
+                lines.sort_unstable();
+                match session.stage_lines_from_worktree(&path, hunk_index, &lines) {
+                    Ok(()) => staged += 1,
+                    Err(error) => {
+                        failure = Some(error);
+                        break;
+                    }
+                }
+            }
+            self.last_write_note = Some(match failure {
+                Some(error) => format!("stage {path}: {error}"),
+                None => format!("staged {staged} hunk group(s) of {path}"),
+            });
+        }
+        self.write_selected_lines.clear();
+        self.refresh();
         self.load_write_diff();
     }
 
@@ -673,12 +821,15 @@ impl RootView {
     /// Bindings: `1` Status, `2` Commit log, `3` Commit diff, `4` Diff
     /// (write), `5` Merge (git). Tab cycles Status, Commit log, Commit diff,
     /// Diff (write), Merge (git), and back to Status. Up/Down or `k`/`j`
-    /// move the selection. Home/End jump to the first or last row.
-    /// PageUp/PageDown page. Enter opens the selected commit in Commit diff
-    /// and merges the selected branch in Merge (git). On Status, `s` stages
-    /// the selected path, `u` unstages it, and `c` commits the index with
-    /// `write_message`. On Merge (git), `a` aborts the merge. Escape returns
-    /// to the parent surface.
+    /// move the selection or the write cursor. Home/End jump to the first or
+    /// last row. PageUp/PageDown page. Enter opens the selected commit in
+    /// Commit diff and merges the selected branch in Merge (git). On Status,
+    /// `s` stages the selected path, `u` unstages it, and `c` commits the
+    /// index with `write_message`. On Diff (write), Space toggles the line at
+    /// the cursor, `h` selects every changed line of the hunk, and `s` stages
+    /// the selection (an empty selection stages the hunk at the cursor). On
+    /// Merge (git), `a` aborts the merge. Escape returns to the parent
+    /// surface.
     fn handle_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
         let modifiers = event.keystroke.modifiers;
         if modifiers.control || modifiers.alt || modifiers.platform {
@@ -707,12 +858,12 @@ impl RootView {
             "end" => self.jump_selection(true, cx),
             "pageup" => match self.surface {
                 Surface::CommitDiff => self.scroll_diff(-40, cx),
-                Surface::WriteDiff => self.scroll_write_diff(-40, cx),
+                Surface::WriteDiff => self.move_write_diff_cursor(-40, cx),
                 _ => self.move_selection(-20, cx),
             },
             "pagedown" => match self.surface {
                 Surface::CommitDiff => self.scroll_diff(40, cx),
-                Surface::WriteDiff => self.scroll_write_diff(40, cx),
+                Surface::WriteDiff => self.move_write_diff_cursor(40, cx),
                 _ => self.move_selection(20, cx),
             },
             "enter" => match self.surface {
@@ -748,6 +899,18 @@ impl RootView {
                 self.git.abort_merge();
                 cx.notify();
             }
+            "space" if self.surface == Surface::WriteDiff => {
+                self.git.toggle_write_line();
+                cx.notify();
+            }
+            "h" if self.surface == Surface::WriteDiff => {
+                self.git.select_write_hunk();
+                cx.notify();
+            }
+            "s" if self.surface == Surface::WriteDiff => {
+                self.git.stage_write_selection();
+                cx.notify();
+            }
             "escape" => match self.surface {
                 Surface::CommitDiff => self.set_surface(Surface::CommitLog, cx),
                 Surface::WriteDiff | Surface::WriteMerge => self.set_surface(Surface::Status, cx),
@@ -781,7 +944,7 @@ impl RootView {
                 self.scroll_diff(if delta > 0 { 1 } else { -1 }, cx);
             }
             Surface::WriteDiff => {
-                self.scroll_write_diff(if delta > 0 { 1 } else { -1 }, cx);
+                self.move_write_diff_cursor(if delta > 0 { 1 } else { -1 }, cx);
             }
             Surface::WriteMerge => {
                 if self.git.branches.is_empty() {
@@ -816,10 +979,7 @@ impl RootView {
                 self.select_commit(index, cx);
             }
             Surface::WriteDiff => {
-                let last = self.git.write_diff.len().saturating_sub(1);
-                self.write_diff_scroll
-                    .scroll_to_item_strict(if to_end { last } else { 0 }, ScrollStrategy::Top);
-                cx.notify();
+                self.jump_write_diff_cursor(to_end, cx);
             }
             Surface::WriteMerge => {
                 if self.git.branches.is_empty() {
@@ -873,15 +1033,27 @@ impl RootView {
         cx.notify();
     }
 
-    /// Move the write diff viewport by `delta` rows.
-    fn scroll_write_diff(&mut self, delta: isize, cx: &mut Context<Self>) {
+    /// Move the write diff cursor by `delta` rows and keep it visible.
+    fn move_write_diff_cursor(&mut self, delta: isize, cx: &mut Context<Self>) {
         if self.git.write_diff.is_empty() {
             return;
         }
-        let top = self.write_diff_scroll.0.borrow().base_handle.top_item();
-        let last = self.git.write_diff.len().saturating_sub(1);
-        let target = (top as isize + delta).clamp(0, last as isize) as usize;
-        self.write_diff_scroll.scroll_to_item_strict(target, ScrollStrategy::Top);
+        let last = self.git.write_diff.len() - 1;
+        let current = self.git.write_diff_cursor.min(last) as isize;
+        self.git.write_diff_cursor = (current + delta).clamp(0, last as isize) as usize;
+        self.write_diff_scroll
+            .scroll_to_item_strict(self.git.write_diff_cursor, ScrollStrategy::Center);
+        cx.notify();
+    }
+
+    /// Move the write diff cursor to the first or the last row.
+    fn jump_write_diff_cursor(&mut self, to_end: bool, cx: &mut Context<Self>) {
+        if self.git.write_diff.is_empty() {
+            return;
+        }
+        self.git.write_diff_cursor = if to_end { self.git.write_diff.len() - 1 } else { 0 };
+        self.write_diff_scroll
+            .scroll_to_item_strict(self.git.write_diff_cursor, ScrollStrategy::Top);
         cx.notify();
     }
 
@@ -1390,11 +1562,17 @@ impl RootView {
 
     fn write_diff_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let path = self.git.write_diff_path.clone();
+        let rows = self.git.write_diff.len();
+        let cursor = self.git.write_diff_cursor.min(rows.saturating_sub(1));
+        let selection = self.git.write_selected_lines.len();
         let header = match &path {
-            Some(path) => format!("Diff (write) — HEAD to work tree — {path}"),
+            Some(path) if rows == 0 => format!("Diff (write) — HEAD to work tree — {path}"),
+            Some(path) => format!(
+                "Diff (write) — HEAD to work tree — {path} — row {}/{rows} — {selection} selected",
+                cursor + 1
+            ),
             None => "Diff (write) — no path selected".to_string(),
         };
-        let rows = self.git.write_diff.len();
         let hint = if path.is_none() {
             Some("Select a path in Status, then press 4.")
         } else if rows == 0 {
@@ -1419,7 +1597,9 @@ impl RootView {
                     .px_2()
                     .text_xs()
                     .text_color(rgb(0x8a8a8a))
-                    .child("Up/Down or PageUp/PageDown scroll · Esc returns to Status"),
+                    .child(
+                        "Up/Down move the cursor · Space selects a line · h selects the hunk · s stages (empty selection: the hunk at the cursor) · PageUp/PageDown · Esc returns to Status",
+                    ),
             );
         if let Some(hint) = hint {
             panel = panel.child(div().px_2().text_xs().text_color(rgb(0xcca700)).child(hint));
@@ -1438,7 +1618,15 @@ impl RootView {
                         "write-diff-lines",
                         rows,
                         cx.processor(|this, range: std::ops::Range<usize>, _, _| {
-                            range.map(|index| commit_diff_row(&this.git.write_diff[index])).collect::<Vec<_>>()
+                            range
+                                .map(|index| {
+                                    write_diff_row(
+                                        &this.git.write_diff[index],
+                                        this.git.write_selected_lines.contains(&index),
+                                        this.git.write_diff_cursor == index,
+                                    )
+                                })
+                                .collect::<Vec<_>>()
                         }),
                     )
                     .track_scroll(self.write_diff_scroll.clone())
