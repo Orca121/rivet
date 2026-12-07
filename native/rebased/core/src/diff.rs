@@ -183,6 +183,80 @@ impl DiffPage {
     }
 }
 
+/// One page of rendered diff rows.
+///
+/// A row is a hunk header or one content line. The page holds only the
+/// requested rows, so a diff with one huge hunk still stays bounded.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct RowPage {
+    /// Number of rendered rows in the whole text.
+    pub total_rows: usize,
+    /// Index of the first row in this page.
+    pub first_row: usize,
+    /// The requested rows.
+    pub lines: Vec<DiffLine>,
+}
+
+impl RowPage {
+    /// True when the page holds no row.
+    pub fn is_empty(&self) -> bool {
+        self.lines.is_empty()
+    }
+
+    /// Number of rows in this page.
+    pub fn len(&self) -> usize {
+        self.lines.len()
+    }
+}
+
+/// Parse one page of rendered rows from a unified diff.
+///
+/// Row zero of a hunk is the `@@` header. The remaining rows are the content
+/// lines. The function reads the text once and builds only the requested
+/// rows, so memory stays at one page.
+pub fn paged_rows(text: &str, first_row: usize, max_rows: usize) -> RowPage {
+    let mut page = RowPage {
+        first_row,
+        ..RowPage::default()
+    };
+    let end = first_row.saturating_add(max_rows);
+    let mut row = 0usize;
+    let mut in_hunk = false;
+
+    for raw in text.lines() {
+        if raw.starts_with("diff --git ") {
+            in_hunk = false;
+            continue;
+        }
+        if raw.starts_with("@@ ") {
+            in_hunk = true;
+            if row >= first_row && row < end {
+                page.lines.push(DiffLine::Context(raw.to_string()));
+            }
+            row += 1;
+            continue;
+        }
+        if !in_hunk {
+            continue;
+        }
+        let content = match raw.chars().next() {
+            Some('+') => Some(DiffLine::Added(raw[1..].to_string())),
+            Some('-') => Some(DiffLine::Removed(raw[1..].to_string())),
+            Some(' ') => Some(DiffLine::Context(raw[1..].to_string())),
+            _ => None,
+        };
+        let Some(line) = content else {
+            continue;
+        };
+        if row >= first_row && row < end {
+            page.lines.push(line);
+        }
+        row += 1;
+    }
+    page.total_rows = row;
+    page
+}
+
 /// Parse one page of hunks from a unified diff.
 ///
 /// The function reads the text once. It builds content lines only for the
@@ -316,5 +390,33 @@ mod diff_page_tests {
         let page = paged_hunks(text, 0, 0);
         assert_eq!(page.total_hunks, 2);
         assert!(page.is_empty());
+    }
+
+    #[test]
+    fn paged_rows_bound_a_single_huge_hunk() {
+        let mut text = String::from("diff --git a/huge b/huge\n@@ -1,3 +1,30000 @@\n");
+        for index in 0..30000 {
+            text.push_str(&format!("+line {index}\n"));
+        }
+        let page = paged_rows(&text, 100, 10);
+        assert_eq!(page.total_rows, 30001);
+        assert_eq!(page.lines.len(), 10);
+        assert_eq!(page.first_row, 100);
+        assert!(matches!(&page.lines[0], DiffLine::Added(line) if line == "line 99"));
+    }
+
+    #[test]
+    fn paged_rows_count_headers_and_context() {
+        let text = "diff --git a/a b/a\n@@ -1 +1 @@\n-a\n+b\n@@ -9 +9 @@\n-c\n+d\n";
+        let all = paged_rows(text, 0, 100);
+        assert_eq!(all.total_rows, 6);
+        assert_eq!(all.lines.len(), 6);
+        assert!(matches!(&all.lines[0], DiffLine::Context(line) if line.starts_with("@@")));
+        let tail = paged_rows(text, 4, 10);
+        assert_eq!(tail.lines.len(), 2);
+        assert_eq!(tail.total_rows, 6);
+        let past = paged_rows(text, 6, 10);
+        assert!(past.is_empty());
+        assert_eq!(past.total_rows, 6);
     }
 }

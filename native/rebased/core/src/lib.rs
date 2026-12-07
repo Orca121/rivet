@@ -22,7 +22,7 @@ pub mod topology;
 pub use cache::{ByteCache, CacheStats};
 pub use cancel::{CancelToken, Cancelled};
 pub use commit_graph::CommitGraph;
-pub use diff::{diff_lines, paged_hunks, DiffHunk, DiffLine, DiffPage};
+pub use diff::{diff_lines, paged_hunks, paged_rows, DiffHunk, DiffLine, DiffPage, RowPage};
 pub use file::{LargeFile, SampleFile};
 pub use git_compat::{
     alternates_file, case_collisions, detect_alternates, detect_fsmonitor, detect_index, detect_lfs, detect_object_format,

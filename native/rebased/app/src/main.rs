@@ -23,8 +23,8 @@ use gpui::{
     ScrollStrategy, SharedString, UniformListScrollHandle, Window, WindowBounds, WindowKind, WindowOptions,
 };
 use rebased_core::{
-    diff_lines, init_repo, merge, CommitDetail, CommitSummary, DiffLine, LargeFile, MergeHunk, MergeResult, RepositorySession, Resolution,
-    SampleFile, StatusEntry, VirtualLog, DEFAULT_LOG_LINES,
+    diff_lines, init_repo, merge, paged_rows, CommitDetail, CommitSummary, DiffLine, LargeFile, MergeHunk, MergeResult, RepositorySession,
+    Resolution, SampleFile, StatusEntry, VirtualLog, DEFAULT_LOG_LINES,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -50,6 +50,23 @@ enum LogLayout {
 /// next or previous page with `RepositorySession::log(skip, limit)`. The header
 /// shows the loaded range and the full history count.
 const COMMIT_LOG_PAGE: usize = 2_000;
+
+/// Number of rendered rows in one page of a large commit diff.
+const DIFF_ROW_PAGE: usize = 2_000;
+
+/// A commit diff with more rendered rows than this value is read one row page
+/// at a time. A smaller diff keeps the complete row list.
+const LARGE_DIFF_ROWS: usize = 4_000;
+
+/// The source of a large diff and the loaded row page.
+struct DiffPageState {
+    old: String,
+    new: String,
+    first_row: usize,
+    total_rows: usize,
+    /// Top row of the viewport inside this page.
+    scroll_row: usize,
+}
 
 /// Start index of the page that holds `index`.
 fn page_start_for(index: usize, page: usize) -> usize {
@@ -140,6 +157,7 @@ struct GitPanel {
     selected: Option<usize>,
     detail: Option<CommitDetail>,
     diff: Vec<DiffLine>,
+    diff_page: Option<DiffPageState>,
 }
 
 impl GitPanel {
@@ -162,6 +180,7 @@ impl GitPanel {
                         selected: None,
                         detail: None,
                         diff: Vec::new(),
+                        diff_page: None,
                     };
                 }
             },
@@ -180,6 +199,7 @@ impl GitPanel {
             selected: None,
             detail: None,
             diff: Vec::new(),
+            diff_page: None,
         };
         match RepositorySession::open(&panel.repo_path) {
             Ok(session) => {
@@ -267,19 +287,79 @@ impl GitPanel {
             Ok(detail) => {
                 let parent = detail.parents.first().cloned().or_else(|| session.empty_tree_oid().ok());
                 self.detail = Some(detail);
-                self.diff = match parent {
-                    Some(parent) => session
-                        .text_diff_lines_honoring_attributes(&parent, &summary.oid, None)
-                        .unwrap_or_default(),
-                    None => Vec::new(),
-                };
+                self.diff_page = None;
+                self.diff.clear();
+                if let Some(parent) = parent {
+                    let text = session
+                        .text_diff_honoring_attributes(&parent, &summary.oid, None)
+                        .unwrap_or_default();
+                    let total = paged_rows(&text, 0, 0).total_rows;
+                    if total > LARGE_DIFF_ROWS {
+                        let page = paged_rows(&text, 0, DIFF_ROW_PAGE);
+                        self.diff = page.lines;
+                        self.diff_page = Some(DiffPageState {
+                            old: parent,
+                            new: summary.oid.clone(),
+                            first_row: 0,
+                            total_rows: total,
+                            scroll_row: 0,
+                        });
+                    } else {
+                        self.diff = paged_rows(&text, 0, total).lines;
+                    }
+                }
             }
             Err(error) => {
                 self.error = Some(format!("commit: {error}"));
                 self.detail = None;
                 self.diff.clear();
+                self.diff_page = None;
             }
         }
+    }
+
+    /// Load the next or the previous row page of a large diff.
+    ///
+    /// The method re-reads the diff from Git. It does not keep the full diff
+    /// text, so memory stays at one row page.
+    fn load_diff_page(&mut self, forward: bool) -> bool {
+        let Some(state) = self.diff_page.take() else {
+            return false;
+        };
+        let Some(session) = self.session.clone() else {
+            self.diff_page = Some(state);
+            return false;
+        };
+        let next_first = if forward {
+            state.first_row + DIFF_ROW_PAGE
+        } else {
+            state.first_row.saturating_sub(DIFF_ROW_PAGE)
+        };
+        if next_first >= state.total_rows {
+            self.diff_page = Some(state);
+            return false;
+        }
+        let text = match session.text_diff_honoring_attributes(&state.old, &state.new, None) {
+            Ok(text) => text,
+            Err(error) => {
+                self.error = Some(format!("diff: {error}"));
+                self.diff_page = Some(state);
+                return false;
+            }
+        };
+        let page = paged_rows(&text, next_first, DIFF_ROW_PAGE);
+        if page.is_empty() {
+            self.diff_page = Some(state);
+            return false;
+        }
+        self.diff = page.lines;
+        self.diff_page = Some(DiffPageState {
+            first_row: next_first,
+            total_rows: state.total_rows,
+            scroll_row: 0,
+            ..state
+        });
+        true
     }
 }
 
@@ -419,6 +499,10 @@ impl RootView {
                 if self.surface == Surface::CommitLog {
                     if let Some(index) = self.git.selected {
                         self.git.load_commit(index);
+                        if let Some(page) = self.git.diff_page.as_mut() {
+                            page.scroll_row = 0;
+                        }
+                        self.diff_scroll.scroll_to_item_strict(0, ScrollStrategy::Top);
                         self.set_surface(Surface::CommitDiff, cx);
                     }
                 }
@@ -493,6 +577,28 @@ impl RootView {
     fn scroll_diff(&mut self, delta: isize, cx: &mut Context<Self>) {
         let top = self.diff_scroll.0.borrow().base_handle.top_item();
         let last = self.git.diff.len().saturating_sub(1);
+        if let Some(state) = self.git.diff_page.as_mut() {
+            let target = state.scroll_row as isize + delta;
+            if target > last as isize {
+                if self.git.load_diff_page(true) {
+                    self.diff_scroll.scroll_to_item_strict(0, ScrollStrategy::Top);
+                }
+                cx.notify();
+                return;
+            }
+            if target < 0 {
+                if self.git.load_diff_page(false) {
+                    if let Some(page) = self.git.diff_page.as_mut() {
+                        page.scroll_row = self.git.diff.len().saturating_sub(1);
+                    }
+                    let row = self.git.diff.len().saturating_sub(1);
+                    self.diff_scroll.scroll_to_item_strict(row, ScrollStrategy::Top);
+                }
+                cx.notify();
+                return;
+            }
+            state.scroll_row = target.max(0) as usize;
+        }
         let target = (top as isize + delta).clamp(0, last as isize) as usize;
         self.diff_scroll.scroll_to_item_strict(target, ScrollStrategy::Top);
         cx.notify();
@@ -930,6 +1036,11 @@ impl RootView {
             } else {
                 format!("against the first parent {}", &commit.parents[0][..commit.parents[0].len().min(12)])
             };
+        }
+        if let Some(page) = &self.git.diff_page {
+            let first = page.first_row + 1;
+            let last = (page.first_row + DIFF_ROW_PAGE).min(page.total_rows);
+            basis = format!("{basis}  —  rows {first}–{last} of {} (paged)", page.total_rows);
         }
         div()
             .flex()
