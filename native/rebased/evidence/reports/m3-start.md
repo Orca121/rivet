@@ -135,3 +135,8 @@ No formal M3 exit is claimed.
 Lavapipe functional shots for Status write hints, Diff (write), and Merge (git)
 are listed in [m3-write-ui-screenshots.md](./m3-write-ui-screenshots.md).
 
+## Line/hunk stage screenshots
+
+Lavapipe shots of Diff (write) line and hunk selection staging are in
+[m3-hunk-stage-screenshots.md](./m3-hunk-stage-screenshots.md).
+
