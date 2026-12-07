@@ -42,9 +42,10 @@ fn run(args: &[String]) -> Result<(), String> {
 fn usage() -> String {
     "probe sample --pid N --interval-ms 10 --duration-ms 2000 --out FILE.jsonl [--gpu] [--tree]\n\
      probe frames --in FILE.txt --out FILE.txt\n\n\
-     --pid 0 samples this process. --gpu enables the DXGI video-memory query\n\
-     (Windows only; leave it off in a session without a display). --tree also\n\
-     sums every descendant process, which is the conservative process tree bound."
+     --pid 0 samples this process. --gpu enables the DXGI video-memory query on\n\
+     Windows or the DRM fdinfo counters on Linux; leave it off in a session\n\
+     without a display. --tree also sums every descendant process, which is the\n\
+     conservative process tree bound."
         .to_string()
 }
 
@@ -742,13 +743,354 @@ mod win {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+mod other {
+    use super::{descendants, GpuSample, MemSample, TreeSample};
+    use std::cell::RefCell;
+    use std::fs;
+    use std::time::{Duration, Instant};
+
+    /// The process list changes slower than the 10 ms sample cadence. One
+    /// enumeration per 100 ms keeps the sample interval inside the guide target.
+    const ROWS_TTL: Duration = Duration::from_millis(100);
+
+    /// Linux mapping onto the Windows-shaped `MemSample`:
+    ///   working_set      <- smaps_rollup Rss, else status VmRSS
+    ///   peak_working_set <- status VmHWM (the kernel RSS high-water mark)
+    ///   pagefile         <- smaps_rollup Swap, else status VmSwap (Linux has no
+    ///                       pagefile-charge counter; swap is the closest field)
+    ///   peak_pagefile    <- current swap, because the kernel exposes no
+    ///                       peak-swap counter
+    ///   private          <- smaps_rollup Private_Clean + Private_Dirty, else VmData
+    pub struct Sampler {
+        pid: u32,
+        gpu: bool,
+        tree: bool,
+        rows: RefCell<Option<(Instant, Vec<(u32, u32)>)>>,
+    }
+
+    impl Sampler {
+        pub fn new(pid: u32, with_gpu: bool, with_tree: bool) -> Result<Self, String> {
+            let pid = if pid == 0 { std::process::id() } else { pid };
+            let status = format!("/proc/{pid}/status");
+            if !std::path::Path::new(&status).exists() {
+                return Err(format!("{status} is unavailable for pid {pid}"));
+            }
+            Ok(Sampler {
+                pid,
+                gpu: with_gpu,
+                tree: with_tree,
+                rows: RefCell::new(None),
+            })
+        }
+
+        pub fn memory(&self) -> Result<MemSample, String> {
+            read_memory(self.pid)
+        }
+
+        pub fn gpu(&self) -> Result<GpuSample, String> {
+            if !self.gpu {
+                return Err("GPU query not requested (pass --gpu)".to_string());
+            }
+            drm_gpu(self.pid)
+        }
+
+        pub fn tree(&self) -> Result<TreeSample, String> {
+            if !self.tree {
+                return Err("process tree sampling not requested (pass --tree)".to_string());
+            }
+            let rows = {
+                let mut cache = self.rows.borrow_mut();
+                let stale = match cache.as_ref() {
+                    Some((at, _)) => at.elapsed() >= ROWS_TTL,
+                    None => true,
+                };
+                if stale {
+                    *cache = Some((Instant::now(), process_rows()?));
+                }
+                cache.as_ref().map(|(_, r)| r.clone()).unwrap_or_default()
+            };
+            let mut t = TreeSample {
+                process_count: 0,
+                skipped: 0,
+                working_set_sum: 0,
+                peak_working_set_sum: 0,
+                peak_pagefile_sum: 0,
+                max_process_peak_working_set: 0,
+            };
+            for pid in descendants(&rows, self.pid) {
+                match read_memory(pid) {
+                    Ok(m) => {
+                        t.process_count += 1;
+                        t.working_set_sum += m.working_set;
+                        t.peak_working_set_sum += m.peak_working_set;
+                        t.peak_pagefile_sum += m.peak_pagefile;
+                        t.max_process_peak_working_set = t.max_process_peak_working_set.max(m.peak_working_set);
+                    }
+                    Err(_) => t.skipped += 1,
+                }
+            }
+            Ok(t)
+        }
+    }
+
+    fn read_memory(pid: u32) -> Result<MemSample, String> {
+        let status_path = format!("/proc/{pid}/status");
+        let status = fs::read_to_string(&status_path).map_err(|e| format!("cannot read {status_path}: {e}"))?;
+        let rollup = fs::read_to_string(format!("/proc/{pid}/smaps_rollup"))
+            .ok()
+            .map(|s| parse_smaps_rollup(&s));
+
+        let working_set = rollup
+            .as_ref()
+            .and_then(|r| r.rss)
+            .or_else(|| proc_kib(&status, "VmRSS"))
+            .ok_or_else(|| format!("{status_path} has no VmRSS"))?;
+        let private = rollup
+            .as_ref()
+            .map(|r| r.private_clean + r.private_dirty)
+            .or_else(|| proc_kib(&status, "VmData"))
+            .unwrap_or(0);
+        let swap = rollup
+            .as_ref()
+            .and_then(|r| r.swap)
+            .or_else(|| proc_kib(&status, "VmSwap"))
+            .unwrap_or(0);
+        let peak = proc_kib(&status, "VmHWM").unwrap_or(working_set);
+
+        Ok(MemSample {
+            working_set,
+            peak_working_set: peak,
+            pagefile: swap,
+            peak_pagefile: swap,
+            private,
+        })
+    }
+
+    /// Every `(pid, ppid)` pair visible in `/proc`. Processes that exit or
+    /// deny access between the directory read and the status read are skipped.
+    fn process_rows() -> Result<Vec<(u32, u32)>, String> {
+        let dir = fs::read_dir("/proc").map_err(|e| format!("cannot read /proc: {e}"))?;
+        let mut rows = Vec::new();
+        for entry in dir {
+            let Ok(entry) = entry else { continue };
+            let Some(pid) = entry.file_name().to_str().and_then(|s| s.parse::<u32>().ok()) else {
+                continue;
+            };
+            let Ok(status) = fs::read_to_string(format!("/proc/{pid}/status")) else {
+                continue;
+            };
+            if let Some(ppid) = proc_u32(&status, "PPid") {
+                rows.push((pid, ppid));
+            }
+        }
+        Ok(rows)
+    }
+
+    /// Read one numeric `/proc/<pid>/status` field. Memory fields carry a
+    /// `kB` unit and are converted to bytes.
+    fn proc_kib(text: &str, key: &str) -> Option<u64> {
+        text.lines().find_map(|line| {
+            let (k, rest) = line.split_once(':')?;
+            if k.trim() != key {
+                return None;
+            }
+            let mut it = rest.split_whitespace();
+            let n = it.next()?.parse::<u64>().ok()?;
+            match it.next() {
+                Some("kB") | Some("KiB") => Some(n.saturating_mul(1024)),
+                _ => None,
+            }
+        })
+    }
+
+    fn proc_u32(text: &str, key: &str) -> Option<u32> {
+        text.lines().find_map(|line| {
+            let (k, rest) = line.split_once(':')?;
+            if k.trim() != key {
+                return None;
+            }
+            rest.split_whitespace().next()?.parse().ok()
+        })
+    }
+
+    #[derive(Default)]
+    struct Rollup {
+        rss: Option<u64>,
+        private_clean: u64,
+        private_dirty: u64,
+        swap: Option<u64>,
+    }
+
+    fn parse_smaps_rollup(text: &str) -> Rollup {
+        Rollup {
+            rss: proc_kib(text, "Rss"),
+            private_clean: proc_kib(text, "Private_Clean").unwrap_or(0),
+            private_dirty: proc_kib(text, "Private_Dirty").unwrap_or(0),
+            swap: proc_kib(text, "Swap"),
+        }
+    }
+
+    /// DRM counters from one fdinfo file.
+    #[derive(Default)]
+    struct Fdinfo {
+        driver: Option<String>,
+        engines: u32,
+        vram: Option<u64>,
+        gtt: Option<u64>,
+        system: Option<u64>,
+        total_vram: Option<u64>,
+    }
+
+    fn parse_fdinfo(text: &str) -> Fdinfo {
+        let mut f = Fdinfo::default();
+        for line in text.lines() {
+            let Some((k, rest)) = line.split_once(':') else {
+                continue;
+            };
+            let k = k.trim();
+            if k == "drm-driver" {
+                f.driver = Some(rest.trim().to_string());
+            } else if k.starts_with("drm-engine-") {
+                f.engines += 1;
+            } else if k == "drm-memory-vram" {
+                f.vram = drm_kib(rest);
+            } else if k == "drm-memory-gtt" {
+                f.gtt = drm_kib(rest);
+            } else if k == "drm-memory-system" {
+                f.system = drm_kib(rest);
+            } else if k == "drm-total-vram" {
+                f.total_vram = drm_kib(rest);
+            }
+        }
+        f
+    }
+
+    fn drm_kib(rest: &str) -> Option<u64> {
+        let mut it = rest.split_whitespace();
+        let n = it.next()?.parse::<u64>().ok()?;
+        match it.next() {
+            Some("KiB") | Some("kB") => Some(n.saturating_mul(1024)),
+            _ => None,
+        }
+    }
+
+    /// Sum the DRM memory counters of every fd the process holds. The budget is
+    /// `drm-total-vram` when the driver reports it; 0 means the driver did not.
+    fn drm_gpu(pid: u32) -> Result<GpuSample, String> {
+        let dir_path = format!("/proc/{pid}/fdinfo");
+        let dir = fs::read_dir(&dir_path).map_err(|e| format!("cannot read {dir_path}: {e}"))?;
+        let mut usage = 0u64;
+        let mut total_vram: Option<u64> = None;
+        let mut saw_drm = false;
+        let mut saw_memory = false;
+        for entry in dir {
+            let Ok(entry) = entry else { continue };
+            let Ok(text) = fs::read_to_string(entry.path()) else {
+                continue;
+            };
+            let f = parse_fdinfo(&text);
+            if f.driver.is_none() && f.engines == 0 {
+                continue;
+            }
+            saw_drm = true;
+            if let Some(mem) = f.vram.or(f.gtt).or(f.system) {
+                saw_memory = true;
+                usage = usage.saturating_add(mem);
+            }
+            if let Some(total) = f.total_vram {
+                total_vram = Some(total_vram.map_or(total, |t| t.max(total)));
+            }
+        }
+        if !saw_drm {
+            return Err(format!("no DRM client in {dir_path}; no drm-driver or drm-engine lines"));
+        }
+        if !saw_memory {
+            return Err(format!("DRM fdinfo under {dir_path} has no drm-memory counters"));
+        }
+        Ok(GpuSample {
+            budget: total_vram.unwrap_or(0),
+            current_usage: usage,
+        })
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        const STATUS: &str = "\
+Name:\tprobe
+State:\tR (running)
+PPid:\t42
+VmHWM:\t   12345 kB
+VmRSS:\t    9876 kB
+VmData:\t    4321 kB
+VmSwap:\t     123 kB
+";
+
+        const ROLLUP: &str = "\
+Rss:               20480 kB
+Pss:               10240 kB
+Private_Clean:       512 kB
+Private_Dirty:      1024 kB
+Swap:                256 kB
+";
+
+        #[test]
+        fn status_fields_convert_kib() {
+            assert_eq!(proc_kib(STATUS, "VmHWM"), Some(12345 * 1024));
+            assert_eq!(proc_kib(STATUS, "VmRSS"), Some(9876 * 1024));
+            assert_eq!(proc_kib(STATUS, "VmData"), Some(4321 * 1024));
+            assert_eq!(proc_kib(STATUS, "VmSwap"), Some(123 * 1024));
+            assert_eq!(proc_u32(STATUS, "PPid"), Some(42));
+            assert_eq!(proc_kib(STATUS, "Missing"), None);
+        }
+
+        #[test]
+        fn smaps_rollup_parses_available_fields() {
+            let r = parse_smaps_rollup(ROLLUP);
+            assert_eq!(r.rss, Some(20480 * 1024));
+            assert_eq!(r.private_clean, 512 * 1024);
+            assert_eq!(r.private_dirty, 1024 * 1024);
+            assert_eq!(r.swap, Some(256 * 1024));
+        }
+
+        #[test]
+        fn fdinfo_parses_engines_and_memory() {
+            let f = parse_fdinfo(
+                "pos:\t0\n\
+                 drm-driver:\ti915\n\
+                 drm-pdev:\t0000:00:02.0\n\
+                 drm-engine-render:\t123456789 ns\n\
+                 drm-engine-copy:\t0 ns\n\
+                 drm-memory-vram:\t4096 KiB\n\
+                 drm-memory-gtt:\t2048 KiB\n\
+                 drm-total-vram:\t8192 KiB\n",
+            );
+            assert_eq!(f.driver.as_deref(), Some("i915"));
+            assert_eq!(f.engines, 2);
+            assert_eq!(f.vram, Some(4096 * 1024));
+            assert_eq!(f.gtt, Some(2048 * 1024));
+            assert_eq!(f.total_vram, Some(8192 * 1024));
+        }
+
+        #[test]
+        fn fdinfo_without_drm_lines_is_plain_file() {
+            let f = parse_fdinfo("pos:\t0\nflags:\t0100002\n");
+            assert!(f.driver.is_none());
+            assert_eq!(f.engines, 0);
+            assert!(f.vram.is_none());
+        }
+    }
+}
+
+#[cfg(all(not(windows), not(target_os = "linux")))]
 mod other {
     use super::{GpuSample, MemSample, TreeSample};
     pub struct Sampler;
     impl Sampler {
         pub fn new(_pid: u32, _with_gpu: bool, _with_tree: bool) -> Result<Self, String> {
-            Err("this probe binary implements only the Windows sampler; see evidence/README for the Linux and macOS steps".to_string())
+            Err("macOS sampler is not implemented; this probe supports Linux and Windows".to_string())
         }
         pub fn memory(&self) -> Result<MemSample, String> {
             unreachable!()

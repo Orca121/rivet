@@ -23,6 +23,27 @@ Fix: the crates.io source is vendored at `vendor/xattr-0.2.3`, and `src/sys/mod.
 
 No `cargo update` was run. The `gpui = "=0.2.2"` pin is unchanged. `Cargo.lock` changed only for the patched package: its `source` and `checksum` lines are gone, and its version stays `0.2.3`. No further system packages or compile fixes were needed.
 
+### Linux measurement probe
+
+Date: 2026-12-07 (Asia/Shanghai). Oracle commit: `578a2c695f5f8696fbc2da4754474493e6e918eb`.
+
+The Linux sampler in `core/src/bin/probe.rs` reads `VmHWM`, `VmRSS`, `VmData` and `VmSwap` from `/proc/<pid>/status` and prefers `/proc/<pid>/smaps_rollup` (`Rss`, `Private_Clean`, `Private_Dirty`, `Swap`). `--tree` walks `/proc/*/status` `PPid` links with a 100 ms process-list cache. `--gpu` reads DRM fdinfo counters and returns a clear error when no DRM client is present. The field mapping is documented at the top of the Linux module.
+
+Command: `cargo test -p rebased-core`
+Result: pass, 20 core tests and 9 probe tests.
+
+Command: `cargo build --release -p rebased-core --bin probe`
+Result: pass.
+
+Command: `target/release/probe sample --pid 0 --interval-ms 10 --duration-ms 2000 --out evidence/samples/linux-probe-selftest.jsonl`
+Result: pass, 201 raw samples, p95 actual interval 10.000 ms. `working_set_bytes`, `peak_working_set_bytes` and `private_bytes` are non-null.
+
+Command: `target/release/probe sample --pid 0 --interval-ms 10 --duration-ms 2000 --out evidence/samples/linux-probe-tree-selftest.jsonl --tree`
+Result: pass, 201 raw samples, p95 actual interval 10.000 ms, one process in the tree (the probe has no descendants).
+
+Command: `target/release/probe sample --pid 0 --interval-ms 10 --duration-ms 100 --out /tmp/gpu-probe.jsonl --gpu`
+Result: no DRM client on this VM. Every sample records `gpu_error: "no DRM client in /proc/<pid>/fdinfo; no drm-driver or drm-engine lines"`. No GPU number is reported.
+
 ## Windows
 
 ### App compile check
@@ -80,3 +101,16 @@ against the stalled CDN. Their configs (`deny.toml`, `about.toml` and
 - `cargo test -p rebased-core`: 23 tests pass.
 - `cargo build --release -p rebased-core --bin probe`: succeeds.
 - `probe sample` and `probe frames`: run and produce real raw samples.
+
+
+## Linux run
+
+Date: 2026-12-07 (Asia/Shanghai). Oracle commit: `578a2c695f5f8696fbc2da4754474493e6e918eb`.
+
+Command without Vulkan ICD: `./target/release/rebased-app`
+Result: panic `Failed to initialize X11 client` / `Unable to init GPU context` / `NoSupportedDeviceFound`. Cause: no `/dev/dri` on this VM.
+
+Command with lavapipe: `VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json ./target/release/rebased-app`
+Result: window opens. Screenshots of Log (two layouts), 10 MB editor, Diff and Merge are in `evidence/screenshots/`. See `screenshots.md`.
+
+This is a software-Vulkan path. It does not close Windows IME, UIA, or real-GPU S0/P0 gates.
