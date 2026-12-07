@@ -17,10 +17,11 @@ command or the file that answers it.
 - `MPL-2.0` is allowed since 2026-12-07 by an explicit decision. It is a
   file-level copyleft. Three crates reach `gpui` under it: `cbindgen` (build
   only), `dwrote` and `option-ext`. See `evidence/reports/licence-scan.md`.
-- Read `evidence/reports/cargo-deny.txt` and
-  `evidence/reports/cargo-about.html`. The deny report exists: advisories, bans
-  and sources pass, and three `MPL-2.0` crates fail. The about report is still
-  NOT GENERATED. See `evidence/reports/build-status.md` for the reason.
+- Read `evidence/reports/cargo-deny-linux.txt` (current Linux run) and
+  `evidence/reports/cargo-about.html`. On Linux 2026-12-07, `cargo deny check`
+  passes advisories, bans, licenses and sources after `serde_json` 1.0.157.
+  `MPL-2.0` is allowed by decision for the three gpui-reachable crates.
+  `cargo-about.html` was generated on Linux the same day.
 - Read `evidence/reports/licence-scan.md` for the current findings.
 - Read `evidence/reports/system-libraries.md`. It maps each sys crate to its
   system library. cargo-deny and cargo-about do not read system libraries.

@@ -1,10 +1,6 @@
 # Licence closure review
 
-Status: PARTIAL on Linux (2026-12-07 Asia/Shanghai). `cargo deny 0.22.3`
-passes advisories, bans, licenses and sources after a targeted
-`cargo update -p serde_json` (1.0.154 → 1.0.157), authorized on this date.
-The `gpui = "=0.2.2"` pin is unchanged. Parent commit:
-`e48559c379631a1cac5d8f43e6351b35ec4a1fc2`.
+Status: Dependency review PASS on Linux for the current pin (2026-12-07 Asia/Shanghai). M0 overall remains PARTIAL for other kill gates. `cargo deny 0.22.3` passes advisories, bans, licenses and sources after a targeted `cargo update -p serde_json` (1.0.154 → 1.0.157), authorized on this date. The `gpui = "=0.2.2"` pin is unchanged. Parent of the serde commit: `e48559c379631a1cac5d8f43e6351b35ec4a1fc2`.
 
 The Windows-era PASS note below is historical. The full Linux deny output is
 in `cargo-deny-linux.txt`. `cargo-about.html` was last regenerated earlier

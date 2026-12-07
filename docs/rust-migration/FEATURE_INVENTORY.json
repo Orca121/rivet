@@ -7,7 +7,8 @@
   "coverage": {
     "matrix_rows": 93,
     "exported_items": 0,
-    "complete": false
+    "complete": false,
+    "note": null
   },
   "sources": [
     {
@@ -50,6 +51,13 @@
       "kind": "test_data",
       "path": "platform/vcs-log/graph/testData/",
       "note": "8 directories; graph differential fixtures"
+    },
+    {
+      "kind": "plugin_xml",
+      "path": "plugins/git4idea/localHistory/resources/intellij.vcs.git.localHistory.xml",
+      "actions": 0,
+      "groups": 2,
+      "note": "static seed 2026-12-07; wires LocalHistory into Git UI; not a runtime export"
     }
   ],
   "items": []
