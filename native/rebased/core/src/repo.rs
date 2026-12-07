@@ -1,0 +1,917 @@
+//! Read-only repository session over the `git-cli` adapter.
+//!
+//! `RepositorySession` opens a work tree or a bare repository and reads
+//! status, the commit log, one commit, and a text diff. Every read runs the
+//! Git CLI with `GIT_OPTIONAL_LOCKS=0` so that a read cannot take a lock.
+//!
+//! The module uses the standard library only. It does not link `gix`.
+
+use std::fmt;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use crate::diff::DiffLine;
+use crate::git_compat::{detect_repo, RepoGitFacts};
+
+/// A failure in a read-only repository operation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RepoError {
+    /// The `git` executable could not be started.
+    Spawn(String),
+    /// The Git command exited with a non-zero status.
+    Git { args: String, stderr: String },
+    /// The Git output does not have the documented shape.
+    Format(String),
+}
+
+impl fmt::Display for RepoError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Spawn(message) => f.write_str(message),
+            Self::Git { args, stderr } => write!(f, "`git {args}` failed: {stderr}"),
+            Self::Format(message) => f.write_str(message),
+        }
+    }
+}
+
+impl std::error::Error for RepoError {}
+
+/// One entry of `git status --porcelain=v1`.
+///
+/// `index` and `worktree` hold the two status characters of the entry. Git
+/// uses `?` for an untracked file and `!` for an ignored file. A space means
+/// "unchanged". `original_path` is set for a rename or a copy.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StatusEntry {
+    /// Status of the index, the first character of `XY`.
+    pub index: char,
+    /// Status of the work tree, the second character of `XY`.
+    pub worktree: char,
+    /// Path relative to the work tree root.
+    pub path: String,
+    /// Source path of a rename or a copy.
+    pub original_path: Option<String>,
+}
+
+impl StatusEntry {
+    /// Return the two status characters in the order of `git status`.
+    pub fn code(&self) -> [char; 2] {
+        [self.index, self.worktree]
+    }
+
+    /// Render the entry in the `git status --porcelain=v1` text form.
+    ///
+    /// A rename renders as `XY <new path> <- <original path>`. The NUL form
+    /// of Git stores the new path first and the original path second.
+    pub fn render(&self) -> String {
+        let mut text = format!("{}{} {}", self.index, self.worktree, self.path);
+        if let Some(original) = &self.original_path {
+            text.push_str(" <- ");
+            text.push_str(original);
+        }
+        text
+    }
+}
+
+/// One commit of `git log`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommitSummary {
+    /// Full object ID.
+    pub oid: String,
+    /// Abbreviated object ID, as `git log` shows it.
+    pub short_oid: String,
+    /// First line of the commit message.
+    pub subject: String,
+    /// Author name.
+    pub author_name: String,
+    /// Author date in strict ISO 8601 form.
+    pub author_time: String,
+}
+
+/// One commit with its message body, parents, and changed paths.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommitDetail {
+    /// The commit fields that `log` shows.
+    pub summary: CommitSummary,
+    /// Commit message without the subject line. Empty when there is none.
+    pub body: String,
+    /// Parent object IDs in order.
+    pub parents: Vec<String>,
+    /// Paths that differ from the first parent. Root commits list every path.
+    pub changed_paths: Vec<String>,
+}
+
+/// One content line of a parsed text diff.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RepoDiffLine {
+    /// The line without the `+`, `-`, or space prefix.
+    pub text: String,
+    /// The line number in the old file for an unchanged or a removed line.
+    pub old_line: Option<usize>,
+    /// The line number in the new file for an unchanged or an added line.
+    pub new_line: Option<usize>,
+}
+
+impl RepoDiffLine {
+    /// Convert the line to the `DiffLine` model of the diff surface.
+    pub fn to_diff_line(&self) -> DiffLine {
+        if self.old_line.is_none() {
+            DiffLine::Added(self.text.clone())
+        } else if self.new_line.is_none() {
+            DiffLine::Removed(self.text.clone())
+        } else {
+            DiffLine::Context(self.text.clone())
+        }
+    }
+}
+
+/// A parsed text diff.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct RepoDiff {
+    /// Content lines in diff order.
+    pub lines: Vec<RepoDiffLine>,
+}
+
+impl RepoDiff {
+    /// Parse the text form of `git diff`.
+    ///
+    /// The parser reads the hunk headers and the content lines. It ignores
+    /// the file headers, the index line, and the "no newline" markers.
+    pub fn parse(text: &str) -> Result<Self, RepoError> {
+        let mut lines = Vec::new();
+        let mut old_line = 0usize;
+        let mut new_line = 0usize;
+
+        for raw in text.lines() {
+            if raw.starts_with("@@ ") {
+                let (old, new) = parse_hunk_header(raw)?;
+                old_line = old;
+                new_line = new;
+                continue;
+            }
+            if old_line == 0 && new_line == 0 {
+                continue;
+            }
+            let (prefix, rest) = match raw.chars().next() {
+                Some(prefix @ (' ' | '+' | '-')) => (prefix, &raw[1..]),
+                _ => continue,
+            };
+            let line = match prefix {
+                '+' => {
+                    let line = RepoDiffLine {
+                        text: rest.to_string(),
+                        old_line: None,
+                        new_line: Some(new_line),
+                    };
+                    new_line += 1;
+                    line
+                }
+                '-' => {
+                    let line = RepoDiffLine {
+                        text: rest.to_string(),
+                        old_line: Some(old_line),
+                        new_line: None,
+                    };
+                    old_line += 1;
+                    line
+                }
+                _ => {
+                    let line = RepoDiffLine {
+                        text: rest.to_string(),
+                        old_line: Some(old_line),
+                        new_line: Some(new_line),
+                    };
+                    old_line += 1;
+                    new_line += 1;
+                    line
+                }
+            };
+            lines.push(line);
+        }
+
+        Ok(Self { lines })
+    }
+
+    /// Convert every line to the `DiffLine` model of the diff surface.
+    pub fn diff_lines(&self) -> Vec<DiffLine> {
+        self.lines.iter().map(RepoDiffLine::to_diff_line).collect()
+    }
+}
+
+fn parse_hunk_header(header: &str) -> Result<(usize, usize), RepoError> {
+    let mut fields = header.splitn(4, ' ');
+    let marker = fields.next();
+    let old = fields.next();
+    let new = fields.next();
+    let (Some("@@"), Some(old), Some(new)) = (marker, old, new) else {
+        return Err(RepoError::Format(format!("unexpected diff hunk header: {header}")));
+    };
+    Ok((parse_hunk_range(old, '-')?, parse_hunk_range(new, '+')?))
+}
+
+fn parse_hunk_range(field: &str, prefix: char) -> Result<usize, RepoError> {
+    let field = field
+        .strip_prefix(prefix)
+        .ok_or_else(|| RepoError::Format(format!("unexpected diff hunk range: {field}")))?;
+    let start = field.split_once(',').map_or(field, |(start, _count)| start);
+    start
+        .parse::<usize>()
+        .map_err(|_| RepoError::Format(format!("unexpected diff hunk range: {field}")))
+}
+
+/// A read-only session on one Git repository.
+#[derive(Debug, Clone)]
+pub struct RepositorySession {
+    path: PathBuf,
+    facts: RepoGitFacts,
+}
+
+impl RepositorySession {
+    /// Open a work tree or a bare repository.
+    ///
+    /// The Git CLI decides whether `path` is a repository. A path that is not
+    /// a repository returns a `RepoError::Git` error.
+    pub fn open(path: &Path) -> Result<Self, RepoError> {
+        let facts = detect_repo(path).map_err(|message| RepoError::Git {
+            args: "rev-parse".to_string(),
+            stderr: message,
+        })?;
+        Ok(Self {
+            path: path.to_path_buf(),
+            facts,
+        })
+    }
+
+    /// The path that the session was opened on.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// The repository facts from the `git-cli` adapter.
+    pub fn facts(&self) -> &RepoGitFacts {
+        &self.facts
+    }
+
+    /// Read `git status --porcelain=v1 -z`.
+    ///
+    /// A rename or a copy is one entry. The NUL form stores the new path
+    /// first and the original path second. A bare repository has no work
+    /// tree, so its status is empty.
+    pub fn status(&self) -> Result<Vec<StatusEntry>, RepoError> {
+        if self.facts.bare {
+            return Ok(Vec::new());
+        }
+        let output = run_git(&self.path, &["status", "--porcelain=v1", "-z"])?;
+        let text = String::from_utf8_lossy(&output).into_owned();
+        parse_status(&text)
+    }
+
+    /// Read a page of the commit log, newest first.
+    ///
+    /// `skip` is the number of commits to omit from the newest end. `limit`
+    /// is the maximum number of commits to return. An empty repository
+    /// returns an empty vector.
+    pub fn log(&self, skip: usize, limit: usize) -> Result<Vec<CommitSummary>, RepoError> {
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
+        let Some(start) = self.head_revision()? else {
+            return Ok(Vec::new());
+        };
+
+        let args = log_args(&start, skip, limit);
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        let output = run_git(&self.path, &args)?;
+        parse_log(&String::from_utf8_lossy(&output))
+    }
+
+    /// Read one commit by any revision that `git log` accepts.
+    pub fn commit_detail(&self, oid: &str) -> Result<CommitDetail, RepoError> {
+        let summary = self.commit_summary(oid)?;
+        let body = self.commit_body(oid)?;
+        let parents = self.commit_parents(oid)?;
+        let changed_paths = self.commit_paths(oid)?;
+        Ok(CommitDetail {
+            summary,
+            body,
+            parents,
+            changed_paths,
+        })
+    }
+
+    /// Read a text diff with the format of `git diff`.
+    ///
+    /// `path` limits the diff to one path. The output keeps the lines of Git
+    /// and is not trimmed.
+    pub fn text_diff(&self, old_rev: &str, new_rev: &str, path: Option<&str>) -> Result<String, RepoError> {
+        let mut args = vec!["diff", "--no-ext-diff", "--no-color", old_rev, new_rev, "--"];
+        if let Some(path) = path {
+            args.push(path);
+        }
+        let output = run_git(&self.path, &args)?;
+        String::from_utf8(output).map_err(|_| RepoError::Format("diff output is not valid UTF-8".to_string()))
+    }
+
+    /// Read a text diff and parse it into the `DiffLine` model.
+    pub fn text_diff_lines(&self, old_rev: &str, new_rev: &str, path: Option<&str>) -> Result<Vec<DiffLine>, RepoError> {
+        let text = self.text_diff(old_rev, new_rev, path)?;
+        Ok(RepoDiff::parse(&text)?.diff_lines())
+    }
+
+    /// Resolve the commit that the log starts from.
+    ///
+    /// A bare repository has `HEAD` on its default branch. A push to another
+    /// branch leaves `HEAD` unborn. In that case the first local branch in
+    /// name order is the start, so the log is still readable. `None` means
+    /// the repository has no commit.
+    fn head_revision(&self) -> Result<Option<String>, RepoError> {
+        let output = Command::new("git")
+            .arg("-C")
+            .arg(&self.path)
+            .env("GIT_OPTIONAL_LOCKS", "0")
+            .args(["rev-parse", "--verify", "--quiet", "HEAD"])
+            .output()
+            .map_err(|error| RepoError::Spawn(format!("failed to run `git rev-parse`: {error}")))?;
+        if output.status.success() {
+            return Ok(Some("HEAD".to_string()));
+        }
+
+        let args = ["for-each-ref", "--format=%(refname)", "refs/heads"];
+        let output = run_git(&self.path, &args)?;
+        Ok(String::from_utf8_lossy(&output)
+            .lines()
+            .find(|line| !line.is_empty())
+            .map(str::to_string))
+    }
+
+    fn commit_summary(&self, oid: &str) -> Result<CommitSummary, RepoError> {
+        let args = ["log", "-1", "--format=%H%x1f%h%x1f%s%x1f%an%x1f%aI", "--end-of-options", oid];
+        let output = run_git(&self.path, &args)?;
+        let mut commits = parse_log(&String::from_utf8_lossy(&output))?;
+        if commits.len() != 1 {
+            return Err(RepoError::Format(format!("expected one commit for {oid}, found {}", commits.len())));
+        }
+        Ok(commits.remove(0))
+    }
+
+    fn commit_body(&self, oid: &str) -> Result<String, RepoError> {
+        let args = ["show", "-s", "--format=%B", "--end-of-options", oid];
+        let output = run_git(&self.path, &args)?;
+        let message = String::from_utf8(output).map_err(|_| RepoError::Format("commit message is not valid UTF-8".to_string()))?;
+        Ok(strip_trailing_newlines(&message).to_string())
+    }
+
+    fn commit_parents(&self, oid: &str) -> Result<Vec<String>, RepoError> {
+        let range = format!("{oid}^@");
+        let args = ["rev-parse", "--verify", "--quiet", "--end-of-options", &range];
+        let invocation = args.join(" ");
+        let output = Command::new("git")
+            .arg("-C")
+            .arg(&self.path)
+            .env("GIT_OPTIONAL_LOCKS", "0")
+            .args(args)
+            .output()
+            .map_err(|error| RepoError::Spawn(format!("failed to run `git {invocation}`: {error}")))?;
+        // `--quiet` makes a root commit exit non-zero with empty output.
+        Ok(String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .filter(|line| !line.is_empty())
+            .map(str::to_string)
+            .collect())
+    }
+
+    fn commit_paths(&self, oid: &str) -> Result<Vec<String>, RepoError> {
+        let range = format!("{oid}~0");
+        let args = [
+            "diff-tree",
+            "--always",
+            "--root",
+            "-r",
+            "--name-only",
+            "-z",
+            "--end-of-options",
+            &range,
+        ];
+        let output = run_git(&self.path, &args)?;
+        let text = String::from_utf8_lossy(&output);
+        let mut fields = text.trim_end_matches('\0').split('\0');
+        fields.next();
+        Ok(fields.filter(|path| !path.is_empty()).map(str::to_string).collect())
+    }
+}
+
+fn log_args(start: &str, skip: usize, limit: usize) -> Vec<String> {
+    vec![
+        "log".to_string(),
+        "-z".to_string(),
+        "--format=%H%x1f%h%x1f%s%x1f%an%x1f%aI%x1e".to_string(),
+        format!("--skip={skip}"),
+        format!("--max-count={limit}"),
+        start.to_string(),
+    ]
+}
+
+fn run_git(repo: &Path, args: &[&str]) -> Result<Vec<u8>, RepoError> {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(repo)
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .args(args)
+        .output()
+        .map_err(|error| RepoError::Spawn(format!("failed to run `git {}`: {error}", args.join(" "))))?;
+    if !output.status.success() {
+        return Err(RepoError::Git {
+            args: args.join(" "),
+            stderr: String::from_utf8_lossy(&output.stderr).trim().to_string(),
+        });
+    }
+    Ok(output.stdout)
+}
+
+fn parse_status(text: &str) -> Result<Vec<StatusEntry>, RepoError> {
+    let mut entries = Vec::new();
+    let mut fields = text.split('\0');
+    while let Some(field) = fields.next() {
+        if field.is_empty() {
+            continue;
+        }
+        let mut chars = field.chars();
+        let (Some(index), Some(worktree), Some(_separator)) = (chars.next(), chars.next(), chars.next()) else {
+            return Err(RepoError::Format(format!("unexpected status entry: {field}")));
+        };
+        let path = chars.as_str().strip_prefix(' ').unwrap_or(chars.as_str());
+        if path.is_empty() {
+            return Err(RepoError::Format(format!("unexpected status entry: {field}")));
+        }
+        let original_path = if index == 'R' || index == 'C' {
+            let original = fields
+                .next()
+                .ok_or_else(|| RepoError::Format(format!("rename without an original path: {field}")))?;
+            Some(original.to_string())
+        } else {
+            None
+        };
+        entries.push(StatusEntry {
+            index,
+            worktree,
+            path: path.to_string(),
+            original_path,
+        });
+    }
+    Ok(entries)
+}
+
+fn parse_log(text: &str) -> Result<Vec<CommitSummary>, RepoError> {
+    let mut commits = Vec::new();
+    for record in text.split('\0') {
+        let record = record.trim_start_matches('\u{1e}').trim_end_matches('\u{1e}');
+        if record.is_empty() {
+            continue;
+        }
+        let mut fields = record.split('\u{1f}');
+        let (Some(oid), Some(short_oid), Some(subject), Some(author_name), Some(author_time), None) = (
+            fields.next(),
+            fields.next(),
+            fields.next(),
+            fields.next(),
+            fields.next(),
+            fields.next(),
+        ) else {
+            return Err(RepoError::Format(format!("unexpected log record: {record}")));
+        };
+        commits.push(CommitSummary {
+            oid: oid.to_string(),
+            short_oid: short_oid.to_string(),
+            subject: subject.to_string(),
+            author_name: author_name.to_string(),
+            author_time: author_time.to_string(),
+        });
+    }
+    Ok(commits)
+}
+
+fn strip_trailing_newlines(text: &str) -> &str {
+    text.trim_end_matches('\n')
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::diff::diff_lines;
+    use crate::git_compat::{host_git_version, init_bare_repo, init_repo, specialty_available};
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    struct TempDir {
+        path: PathBuf,
+    }
+
+    impl TempDir {
+        fn new(label: &str) -> Self {
+            static COUNTER: AtomicU64 = AtomicU64::new(0);
+            let count = COUNTER.fetch_add(1, Ordering::Relaxed);
+            let nanos = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("system clock is after the epoch")
+                .as_nanos();
+            let path = std::env::temp_dir().join(format!("rebased_core_repo_{label}_{}_{count}_{nanos}", std::process::id()));
+            std::fs::create_dir_all(&path).expect("create temporary directory");
+            Self { path }
+        }
+
+        fn path(&self) -> &Path {
+            &self.path
+        }
+
+        fn join(&self, name: &str) -> PathBuf {
+            self.path.join(name)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.path);
+        }
+    }
+
+    fn raw_git(repo: &Path, args: &[&str]) -> String {
+        let output = Command::new("git").arg("-C").arg(repo).args(args).output().expect("run git");
+        assert!(
+            output.status.success(),
+            "git {} failed: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8_lossy(&output.stdout).trim().to_string()
+    }
+
+    fn raw_git_bytes(repo: &Path, args: &[&str]) -> Vec<u8> {
+        let output = Command::new("git").arg("-C").arg(repo).args(args).output().expect("run git");
+        assert!(
+            output.status.success(),
+            "git {} failed: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        output.stdout
+    }
+
+    fn commit_all(repo: &Path, message: &str) {
+        raw_git(
+            repo,
+            &[
+                "-c",
+                "user.name=Maintainer",
+                "-c",
+                "user.email=maintainer@example.invalid",
+                "add",
+                "-A",
+            ],
+        );
+        raw_git(
+            repo,
+            &[
+                "-c",
+                "user.name=Maintainer",
+                "-c",
+                "user.email=maintainer@example.invalid",
+                "commit",
+                "-q",
+                "-m",
+                message,
+            ],
+        );
+    }
+
+    fn init_with_commits(label: &str) -> (TempDir, RepositorySession) {
+        let dir = TempDir::new(label);
+        init_repo(dir.path(), None, None).expect("git init in a fresh directory");
+        std::fs::write(dir.path().join("one.txt"), "one\n").expect("write one.txt");
+        commit_all(dir.path(), "first commit");
+        std::fs::write(dir.path().join("two.txt"), "two\n").expect("write two.txt");
+        commit_all(dir.path(), "second commit\n\nsecond body");
+        std::fs::write(dir.path().join("one.txt"), "one\nchanged\n").expect("change one.txt");
+        commit_all(dir.path(), "third commit");
+        let session = RepositorySession::open(dir.path()).expect("open the work tree");
+        (dir, session)
+    }
+
+    fn host_supports_object_format(format: &str) -> bool {
+        let probe = TempDir::new("object_format_probe");
+        if init_repo(probe.path(), None, Some(format)).is_err() {
+            return false;
+        }
+        let output = Command::new("git")
+            .arg("-C")
+            .arg(probe.path())
+            .args(["rev-parse", "--show-object-format"])
+            .output();
+        match output {
+            Ok(output) => output.status.success() && String::from_utf8_lossy(&output.stdout).trim() == format,
+            Err(_) => false,
+        }
+    }
+
+    #[test]
+    fn open_rejects_a_directory_that_is_not_a_repository() {
+        let dir = TempDir::new("not_repo");
+        let error = RepositorySession::open(dir.path()).expect_err("a plain directory is not a repository");
+        assert!(matches!(error, RepoError::Git { .. }), "unexpected error: {error}");
+    }
+
+    #[test]
+    fn open_reads_the_facts_of_a_worktree() {
+        let (dir, session) = init_with_commits("worktree_facts");
+        assert_eq!(session.path(), dir.path());
+        assert_eq!(session.facts().ref_format, "files");
+        assert_eq!(session.facts().object_format, "sha1");
+        assert!(!session.facts().bare);
+        assert_eq!(session.facts(), &detect_repo(dir.path()).unwrap());
+    }
+
+    #[test]
+    fn status_matches_git_status_porcelain_v1() {
+        let (dir, session) = init_with_commits("status");
+        std::fs::write(dir.path().join("one.txt"), "one\nchanged again\n").expect("modify one.txt");
+        std::fs::write(dir.path().join("new.txt"), "new\n").expect("write an untracked file");
+        raw_git(dir.path(), &["mv", "two.txt", "renamed.txt"]);
+
+        let entries = session.status().unwrap();
+        assert_eq!(entries.len(), 3, "entries: {entries:?}");
+
+        let mut expected = Vec::new();
+        let null = raw_git_bytes(dir.path(), &["status", "--porcelain=v1", "-z"]);
+        let text = String::from_utf8_lossy(&null);
+        let mut fields = text.split('\0');
+        while let Some(field) = fields.next() {
+            if field.is_empty() {
+                continue;
+            }
+            let code: Vec<char> = field.chars().take(2).collect();
+            let path: String = field.chars().skip(3).collect();
+            let original_path = if code[0] == 'R' || code[0] == 'C' {
+                Some(fields.next().expect("rename source").to_string())
+            } else {
+                None
+            };
+            expected.push(StatusEntry {
+                index: code[0],
+                worktree: code[1],
+                path,
+                original_path,
+            });
+        }
+        assert_eq!(entries, expected);
+
+        let renamed = entries
+            .iter()
+            .find(|entry| entry.original_path.as_deref() == Some("two.txt"))
+            .expect("the rename is in the status");
+        assert_eq!(renamed.path, "renamed.txt");
+        assert_eq!(renamed.code(), ['R', ' ']);
+        assert_eq!(renamed.render(), "R  renamed.txt <- two.txt");
+
+        let untracked = entries.iter().find(|entry| entry.path == "new.txt").expect("new.txt is untracked");
+        assert_eq!(untracked.code(), ['?', '?']);
+    }
+
+    #[test]
+    fn status_of_a_bare_repository_is_empty() {
+        let dir = TempDir::new("bare_status");
+        init_bare_repo(dir.path(), None, None).expect("git init --bare");
+        let session = RepositorySession::open(dir.path()).expect("open the bare repository");
+        assert!(session.facts().bare);
+        assert!(session.status().unwrap().is_empty());
+    }
+
+    #[test]
+    fn log_pages_match_git_log() {
+        let (dir, session) = init_with_commits("log");
+        let all = session.log(0, 1000).unwrap();
+        assert_eq!(all.len(), 3);
+        assert_eq!(raw_git(dir.path(), &["rev-list", "--count", "HEAD"]), "3");
+        assert_eq!(all[0].oid, raw_git(dir.path(), &["rev-parse", "HEAD"]));
+        assert_eq!(all[0].subject, "third commit");
+        assert_eq!(all[0].author_name, "Maintainer");
+        assert_eq!(all[2].subject, "first commit");
+
+        let raw = raw_git(dir.path(), &["log", "--format=%H%x1f%h%x1f%s%x1f%an%x1f%aI%x1e", "HEAD"]);
+        assert!(raw.contains('\u{1e}'), "the record marker separates the commits");
+        let expected: Vec<String> = raw
+            .split('\u{1e}')
+            .filter(|record| !record.is_empty())
+            .map(|record| record.trim_start_matches('\n').to_string())
+            .collect();
+        assert_eq!(
+            expected,
+            all.iter()
+                .map(|commit| format!(
+                    "{}\u{1f}{}\u{1f}{}\u{1f}{}\u{1f}{}",
+                    commit.oid, commit.short_oid, commit.subject, commit.author_name, commit.author_time
+                ))
+                .collect::<Vec<_>>()
+        );
+
+        for commit in &all {
+            assert_eq!(
+                raw_git(dir.path(), &["rev-parse", &format!("{}^{{commit}}", commit.oid)]),
+                commit.oid
+            );
+            assert_eq!(commit.short_oid, raw_git(dir.path(), &["rev-parse", "--short", &commit.oid]));
+            assert!(commit.oid.starts_with(&commit.short_oid));
+            assert_eq!(commit.author_time, raw_git(dir.path(), &["log", "-1", "--format=%aI", &commit.oid]));
+            assert_eq!(raw_git(dir.path(), &["log", "-1", "--format=%s", &commit.oid]), commit.subject);
+        }
+
+        let page = session.log(1, 1).unwrap();
+        assert_eq!(page.len(), 1);
+        assert_eq!(page[0], all[1]);
+        assert_eq!(session.log(2, 10).unwrap().len(), 1);
+        assert_eq!(session.log(3, 10).unwrap().len(), 0);
+        assert_eq!(session.log(0, 0).unwrap().len(), 0);
+    }
+
+    #[test]
+    fn empty_repository_has_no_log() {
+        let dir = TempDir::new("empty_log");
+        init_repo(dir.path(), None, None).expect("git init in a fresh directory");
+        let session = RepositorySession::open(dir.path()).expect("open the empty repository");
+        assert!(session.log(0, 10).unwrap().is_empty());
+        assert!(session.status().unwrap().is_empty());
+    }
+
+    #[test]
+    fn commit_detail_matches_git_show_and_cat_file() {
+        let (dir, session) = init_with_commits("detail");
+        let head = raw_git(dir.path(), &["rev-parse", "HEAD"]);
+        let detail = session.commit_detail(&head).unwrap();
+        assert_eq!(detail.summary.oid, head);
+        assert_eq!(detail.summary.subject, "third commit");
+        assert_eq!(detail.body, "third commit");
+        assert_eq!(detail.parents, vec![raw_git(dir.path(), &["rev-parse", "HEAD~1"])]);
+        assert_eq!(detail.changed_paths, vec!["one.txt"]);
+
+        let first = raw_git(dir.path(), &["rev-parse", "HEAD~2"]);
+        let detail = session.commit_detail(&first).unwrap();
+        assert!(detail.parents.is_empty(), "a root commit has no parent: {:?}", detail.parents);
+        assert_eq!(detail.changed_paths, vec!["one.txt"]);
+
+        let second = raw_git(dir.path(), &["rev-parse", "HEAD~1"]);
+        let detail = session.commit_detail(&second).unwrap();
+        assert_eq!(detail.body, "second commit\n\nsecond body");
+        let path_list = raw_git(dir.path(), &["diff-tree", "--always", "--root", "-r", "--name-only", &second]);
+        let mut paths = path_list.lines();
+        // The text form starts with the tree header, which the NUL form stores
+        // as a field that the adapter skips.
+        paths.next();
+        assert_eq!(detail.changed_paths, paths.map(str::to_string).collect::<Vec<_>>());
+        let cat_file = raw_git(dir.path(), &["cat-file", "-p", &second]);
+        assert!(
+            cat_file.contains(&format!("author Maintainer <maintainer@example.invalid>")),
+            "cat-file lost the author line: {cat_file}"
+        );
+        assert!(cat_file.contains(&format!(
+            "tree {}",
+            raw_git(dir.path(), &["rev-parse", &format!("{second}^{{tree}}")])
+        )));
+        assert!(cat_file.ends_with("second commit\n\nsecond body"));
+        let message = raw_git(dir.path(), &["show", "-s", "--format=%B", &second]);
+        assert_eq!(detail.body, message.trim_end_matches('\n'));
+    }
+
+    #[test]
+    fn text_diff_matches_git_diff() {
+        let (dir, session) = init_with_commits("text_diff");
+        std::fs::write(dir.path().join("three.txt"), "three\n").expect("write three.txt");
+        commit_all(dir.path(), "fourth commit");
+
+        let old = raw_git(dir.path(), &["rev-parse", "HEAD~1"]);
+        let new = raw_git(dir.path(), &["rev-parse", "HEAD"]);
+
+        for path in [None, Some("one.txt")] {
+            let mut args = vec!["diff", "--no-ext-diff", "--no-color", old.as_str(), new.as_str(), "--"];
+            if let Some(path) = path {
+                args.push(path);
+            }
+            let expected = String::from_utf8(raw_git_bytes(dir.path(), &args)).unwrap();
+            assert_eq!(session.text_diff(&old, &new, path).unwrap(), expected);
+        }
+
+        let none = session.text_diff(&old, &new, Some("two.txt")).unwrap();
+        assert!(none.is_empty(), "a path without changes has an empty diff: {none:?}");
+    }
+
+    #[test]
+    fn parsed_diff_lines_match_the_diff_surface() {
+        let repo = TempDir::new("parse_diff");
+        init_repo(repo.path(), None, None).expect("git init in a fresh directory");
+        std::fs::write(repo.path().join("file.txt"), "a\nb\nc\n").expect("write the old blob");
+        commit_all(repo.path(), "old");
+        std::fs::write(repo.path().join("file.txt"), "a\nB\nc\nd\n").expect("write the new blob");
+        commit_all(repo.path(), "new");
+
+        let session = RepositorySession::open(repo.path()).unwrap();
+        let old = raw_git(repo.path(), &["rev-parse", "HEAD~1"]);
+        let new = raw_git(repo.path(), &["rev-parse", "HEAD"]);
+        let parsed = RepoDiff::parse(&session.text_diff(&old, &new, None).unwrap()).unwrap();
+
+        let old_blob = raw_git(repo.path(), &["show", &format!("{old}:file.txt")]);
+        let new_blob = raw_git(repo.path(), &["show", &format!("{new}:file.txt")]);
+        let mut expected = diff_lines(&format!("{old_blob}\n"), &format!("{new_blob}\n"));
+        expected.retain(|line| !matches!(line, DiffLine::Context(text) if text.is_empty()));
+        let actual: Vec<DiffLine> = parsed
+            .diff_lines()
+            .into_iter()
+            .filter(|line| !matches!(line, DiffLine::Context(text) if text.is_empty()))
+            .collect();
+        assert_eq!(actual, expected);
+        assert_eq!(session.text_diff_lines(&old, &new, None).unwrap().len(), actual.len());
+        assert_eq!(parsed.lines.len(), 5, "three context lines, one removal and one addition");
+
+        let added = parsed.lines.iter().find(|line| line.new_line.is_none()).unwrap();
+        assert_eq!(added.text, "b");
+        assert_eq!(added.old_line, Some(2));
+        let removed = parsed.lines.iter().find(|line| line.old_line.is_none()).unwrap();
+        assert_eq!(removed.text, "B");
+        assert_eq!(removed.new_line, Some(2));
+    }
+
+    #[test]
+    fn reftable_repository_reads_status_and_log() {
+        let Ok(host) = host_git_version() else {
+            return;
+        };
+        if !specialty_available("INIT_SUPPORTS_REFTABLE_FORMAT", &host).unwrap_or(false) {
+            eprintln!("SKIP reftable read: host Git {} does not support reftable", host);
+            return;
+        }
+
+        let dir = TempDir::new("reftable_read");
+        assert!(
+            init_repo(dir.path(), Some("reftable"), None).is_ok(),
+            "host Git {} advertises reftable, so the fixture must exist",
+            host
+        );
+        std::fs::write(dir.path().join("a.txt"), "a\n").expect("write a.txt");
+        commit_all(dir.path(), "reftable commit");
+        std::fs::write(dir.path().join("a.txt"), "a\nb\n").expect("modify a.txt");
+
+        let session = RepositorySession::open(dir.path()).expect("open the reftable repository");
+        assert_eq!(session.facts().ref_format, "reftable");
+        let entries = session.status().unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].code(), [' ', 'M']);
+
+        let log = session.log(0, 10).unwrap();
+        assert_eq!(log.len(), 1);
+        assert_eq!(log[0].subject, "reftable commit");
+        let detail = session.commit_detail(&log[0].oid).unwrap();
+        assert_eq!(detail.changed_paths, vec!["a.txt"]);
+    }
+
+    #[test]
+    fn sha256_repository_reads_status_and_log() {
+        if !host_supports_object_format("sha256") {
+            eprintln!("SKIP sha256 read: host Git does not support object format sha256");
+            return;
+        }
+        let dir = TempDir::new("sha256_read");
+        init_repo(dir.path(), None, Some("sha256")).expect("host Git supports sha256");
+        std::fs::write(dir.path().join("a.txt"), "a\n").expect("write a.txt");
+        commit_all(dir.path(), "sha256 commit");
+        std::fs::write(dir.path().join("b.txt"), "b\n").expect("write b.txt");
+
+        let session = RepositorySession::open(dir.path()).expect("open the sha256 repository");
+        assert_eq!(session.facts().object_format, "sha256");
+        let entries = session.status().unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].path, "b.txt");
+        assert_eq!(entries[0].code(), ['?', '?']);
+
+        let log = session.log(0, 10).unwrap();
+        assert_eq!(log.len(), 1);
+        assert_eq!(log[0].oid.len(), 64);
+        assert_eq!(log[0].subject, "sha256 commit");
+        assert_eq!(log[0].oid, raw_git(dir.path(), &["rev-parse", "HEAD"]));
+    }
+
+    #[test]
+    fn bare_repository_reads_the_log() {
+        let dir = TempDir::new("bare_log_source");
+        init_repo(dir.path(), None, None).expect("git init in a fresh directory");
+        std::fs::write(dir.path().join("a.txt"), "a\n").expect("write a.txt");
+        commit_all(dir.path(), "bare source");
+
+        let bare = TempDir::new("bare_log");
+        init_bare_repo(bare.path(), None, None).expect("git init --bare");
+        raw_git(dir.path(), &["push", bare.path().to_str().unwrap(), "HEAD:refs/heads/main"]);
+
+        let session = RepositorySession::open(bare.path()).expect("open the bare repository");
+        assert!(session.facts().bare);
+        let log = session.log(0, 10).unwrap();
+        assert_eq!(log.len(), 1);
+        assert_eq!(log[0].subject, "bare source");
+        let detail = session.commit_detail(&log[0].oid).unwrap();
+        assert_eq!(detail.changed_paths, vec!["a.txt"]);
+    }
+}
