@@ -43,6 +43,6 @@ pub use repo::{CommitDetail, CommitSummary, RepoDiff, RepoDiffLine, RepoError, R
 pub use topology::{disk_topology, DiskTopology, PackInfo};
 pub use write_ops::{
     abort_merge, conflicted_paths, create_branch, create_commit, detect_credential_ssh, list_branches, merge_branch, remote_add,
-    remote_list, stage_patch, stage_path, switch_branch, unstage_path, BranchInfo, CommitResult, CredentialSshFacts,
-    MergeResult as WriteMergeResult, MergeStatus,
+    remote_list, stage_patch, stage_path, switch_branch, unified_patch_for_hunk, unified_patch_for_selected_lines, unstage_path,
+    worktree_unified_diff, BranchInfo, CommitResult, CredentialSshFacts, MergeResult as WriteMergeResult, MergeStatus,
 };

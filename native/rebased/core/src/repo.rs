@@ -335,6 +335,41 @@ impl RepositorySession {
         crate::write_ops::stage_patch(&self.path, patch).map_err(|message| adapter_error("apply --cached", message))
     }
 
+    /// Read the HEAD to work-tree diff for one path as unified diff text.
+    pub fn worktree_unified_diff(&self, path: &str) -> Result<String, RepoError> {
+        crate::write_ops::worktree_unified_diff(&self.path, path).map_err(|message| adapter_error("diff HEAD", message))
+    }
+
+    /// Stage one whole hunk of the HEAD to work-tree diff.
+    ///
+    /// `hunk_index` counts the hunks of the diff for `path`. The method parses
+    /// the diff, builds a patch for that hunk, and applies it with
+    /// `git apply --cached`.
+    pub fn stage_hunk_from_worktree(&self, path: &str, hunk_index: usize) -> Result<(), RepoError> {
+        let text = self.worktree_unified_diff(path)?;
+        let page = crate::diff::paged_hunks(&text, hunk_index, 1);
+        let Some(hunk) = page.hunks.first() else {
+            return Err(RepoError::Format(format!("diff for {path} has no hunk {hunk_index}")));
+        };
+        let patch = crate::write_ops::unified_patch_for_hunk(path, hunk);
+        self.stage_patch(&patch)
+    }
+
+    /// Stage the selected lines of one hunk of the HEAD to work-tree diff.
+    ///
+    /// `line_indices` are indices into `hunk.lines`. The method builds a patch
+    /// that holds only the selected added or removed lines and applies it with
+    /// `git apply --cached`.
+    pub fn stage_lines_from_worktree(&self, path: &str, hunk_index: usize, line_indices: &[usize]) -> Result<(), RepoError> {
+        let text = self.worktree_unified_diff(path)?;
+        let page = crate::diff::paged_hunks(&text, hunk_index, 1);
+        let Some(hunk) = page.hunks.first() else {
+            return Err(RepoError::Format(format!("diff for {path} has no hunk {hunk_index}")));
+        };
+        let patch = crate::write_ops::unified_patch_for_selected_lines(path, hunk, line_indices).map_err(RepoError::Format)?;
+        self.stage_patch(&patch)
+    }
+
     /// Unstage a path from the index.
     pub fn unstage_path(&self, path: &str) -> Result<(), RepoError> {
         crate::write_ops::unstage_path(&self.path, path).map_err(|message| adapter_error("restore --staged", message))

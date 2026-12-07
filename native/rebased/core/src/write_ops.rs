@@ -9,6 +9,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use crate::diff::{DiffHunk, DiffLine};
+
 /// One local or remote-tracking branch from `git for-each-ref`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BranchInfo {
@@ -148,6 +150,108 @@ pub fn stage_patch(repo: &Path, patch: &str) -> Result<(), String> {
         ));
     }
     Ok(())
+}
+
+/// Read the HEAD to work-tree diff for one path as unified diff text.
+///
+/// The output includes staged and unstaged changes. `--no-ext-diff` and
+/// `--no-color` keep the text stable for a parser. An untracked path has no
+/// diff, because Git does not compare an untracked file with HEAD.
+pub fn worktree_unified_diff(repo: &Path, path: &str) -> Result<String, String> {
+    if path.is_empty() || path.starts_with('-') {
+        return Err("path must be a non-empty relative path".to_string());
+    }
+    git_stdout(repo, &["diff", "--no-ext-diff", "--no-color", "HEAD", "--", path])
+}
+
+/// Build a patch that stages one whole hunk of a work-tree diff.
+///
+/// The patch carries the `diff --git`, `---`, and `+++` headers and the
+/// original `@@` header, so `git apply --cached` applies it to the index.
+pub fn unified_patch_for_hunk(path: &str, hunk: &DiffHunk) -> String {
+    let mut patch = String::new();
+    patch.push_str(&format!("diff --git a/{path} b/{path}\n"));
+    patch.push_str(&format!("--- a/{path}\n"));
+    patch.push_str(&format!("+++ b/{path}\n"));
+    patch.push_str(&hunk.header);
+    patch.push('\n');
+    for line in &hunk.lines {
+        let (sign, text) = match line {
+            DiffLine::Context(text) => (' ', text),
+            DiffLine::Added(text) => ('+', text),
+            DiffLine::Removed(text) => ('-', text),
+        };
+        patch.push(sign);
+        patch.push_str(text);
+        patch.push('\n');
+    }
+    patch
+}
+
+/// Build a patch that stages only the selected lines of one hunk.
+///
+/// `selected` holds indices into `hunk.lines`. A selected added or removed
+/// line enters the patch. An unselected added line is left out, so it does
+/// not enter the index. An unselected removed line becomes a context line,
+/// so it stays in the old file and the patch can still apply. The function
+/// recalculates the `@@` counts from the emitted lines and starts them at the
+/// old hunk position, because the index still matches HEAD.
+///
+/// An empty selection is an error. A selection with no added or removed line
+/// is also an error, because it would stage nothing.
+pub fn unified_patch_for_selected_lines(path: &str, hunk: &DiffHunk, selected: &[usize]) -> Result<String, String> {
+    if selected.is_empty() {
+        return Err("line selection must not be empty".to_string());
+    }
+    for &index in selected {
+        if index >= hunk.lines.len() {
+            return Err(format!("line index {index} is outside a hunk with {} lines", hunk.lines.len()));
+        }
+    }
+    let mut body = String::new();
+    let mut old_count = 0usize;
+    let mut new_count = 0usize;
+    let mut changed = false;
+    for (index, line) in hunk.lines.iter().enumerate() {
+        match line {
+            DiffLine::Context(text) => {
+                body.push(' ');
+                body.push_str(text);
+                body.push('\n');
+                old_count += 1;
+                new_count += 1;
+            }
+            DiffLine::Removed(text) => {
+                if selected.contains(&index) {
+                    body.push('-');
+                    old_count += 1;
+                    changed = true;
+                } else {
+                    body.push(' ');
+                    old_count += 1;
+                    new_count += 1;
+                }
+                body.push_str(text);
+                body.push('\n');
+            }
+            DiffLine::Added(text) => {
+                if selected.contains(&index) {
+                    body.push('+');
+                    body.push_str(text);
+                    body.push('\n');
+                    new_count += 1;
+                    changed = true;
+                }
+            }
+        }
+    }
+    if !changed {
+        return Err("line selection holds no added or removed line".to_string());
+    }
+    let start = hunk.old_start;
+    Ok(format!(
+        "diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n@@ -{start},{old_count} +{start},{new_count} @@\n{body}"
+    ))
 }
 
 /// List local branches (`refs/heads/*`).
@@ -433,6 +537,10 @@ mod tests {
         git_stdout(repo, &["status", "--porcelain"]).expect("status")
     }
 
+    fn numbered_lines(count: usize) -> String {
+        (1..=count).map(|index| format!("line{index}\n")).collect()
+    }
+
     #[test]
     fn create_commit_branch_and_remote() {
         let repo = TempRepo::new("commit_branch");
@@ -457,6 +565,128 @@ mod tests {
         assert!(remotes
             .iter()
             .any(|(n, u, k)| n == "origin" && u.contains("demo.git") && k == "fetch"));
+    }
+
+    #[test]
+    fn stage_hunk_from_worktree_stages_one_of_two_hunks() {
+        use crate::RepositorySession;
+        let repo = TempRepo::new("hunk_stage");
+        let session = RepositorySession::open(repo.path()).unwrap();
+        fs::write(repo.path().join("p.txt"), numbered_lines(24)).unwrap();
+        stage_path(repo.path(), "p.txt", false).unwrap();
+        create_commit(repo.path(), "base").unwrap();
+
+        let mut lines: Vec<String> = Vec::new();
+        for index in 1..=24 {
+            if index == 2 {
+                lines.push("line2 changed".to_string());
+                lines.push("line2 added".to_string());
+            } else if index == 18 {
+                lines.push("line18 changed".to_string());
+            } else {
+                lines.push(format!("line{index}"));
+            }
+        }
+        let worktree: String = lines.iter().map(|line| format!("{line}\n")).collect();
+        fs::write(repo.path().join("p.txt"), &worktree).unwrap();
+
+        let raw = worktree_unified_diff(repo.path(), "p.txt").unwrap();
+        assert!(raw.contains("diff --git a/p.txt b/p.txt"), "raw={raw}");
+        let page = crate::diff::paged_hunks(&raw, 0, 10);
+        assert_eq!(page.total_hunks, 2, "raw={raw}");
+        assert_eq!(page.hunks[0].path.as_deref(), Some("p.txt"));
+
+        session.stage_hunk_from_worktree("p.txt", 0).unwrap();
+        let cached = git_stdout(repo.path(), &["diff", "--cached", "--", "p.txt"]).unwrap();
+        assert!(cached.contains("+line2 changed"), "cached={cached}");
+        assert!(cached.contains("+line2 added"), "cached={cached}");
+        assert!(!cached.contains("line18 changed"), "cached={cached}");
+        let indexed = git_stdout(repo.path(), &["show", ":p.txt"]).unwrap();
+        assert!(indexed.contains("line2 changed"));
+        assert!(!indexed.contains("line18 changed"));
+        assert!(fs::read_to_string(repo.path().join("p.txt")).unwrap().contains("line18 changed"));
+
+        session.stage_hunk_from_worktree("p.txt", 1).unwrap();
+        let indexed = git_stdout(repo.path(), &["show", ":p.txt"]).unwrap();
+        assert!(indexed.contains("line2 changed") && indexed.contains("line18 changed"));
+    }
+
+    #[test]
+    fn stage_lines_from_worktree_stages_one_change_of_a_hunk() {
+        use crate::RepositorySession;
+        let repo = TempRepo::new("line_stage");
+        let session = RepositorySession::open(repo.path()).unwrap();
+        fs::write(repo.path().join("q.txt"), "alpha\nbeta\ngamma\ndelta\nepsilon\n").unwrap();
+        stage_path(repo.path(), "q.txt", false).unwrap();
+        create_commit(repo.path(), "base").unwrap();
+        fs::write(repo.path().join("q.txt"), "ALPHA\nbeta\nGAMMA\ndelta\nepsilon\n").unwrap();
+
+        let raw = worktree_unified_diff(repo.path(), "q.txt").unwrap();
+        let page = crate::diff::paged_hunks(&raw, 0, 10);
+        assert_eq!(page.total_hunks, 1, "raw={raw}");
+        let hunk = &page.hunks[0];
+        let mut selected = Vec::new();
+        for (index, line) in hunk.lines.iter().enumerate() {
+            match line {
+                crate::diff::DiffLine::Removed(text) if text == "alpha" => selected.push(index),
+                crate::diff::DiffLine::Added(text) if text == "ALPHA" => selected.push(index),
+                _ => {}
+            }
+        }
+        assert_eq!(selected.len(), 2, "hunk={hunk:?}");
+
+        session.stage_lines_from_worktree("q.txt", 0, &selected).unwrap();
+        let indexed = git_stdout(repo.path(), &["show", ":q.txt"]).unwrap();
+        assert_eq!(indexed, "ALPHA\nbeta\ngamma\ndelta\nepsilon");
+        let cached = git_stdout(repo.path(), &["diff", "--cached", "--", "q.txt"]).unwrap();
+        assert!(cached.contains("+ALPHA"), "cached={cached}");
+        assert!(!cached.contains("GAMMA"), "cached={cached}");
+    }
+
+    #[test]
+    fn stage_lines_from_worktree_rejects_an_empty_selection() {
+        use crate::RepositorySession;
+        let repo = TempRepo::new("empty_selection");
+        let session = RepositorySession::open(repo.path()).unwrap();
+        fs::write(repo.path().join("r.txt"), "one\ntwo\nthree\n").unwrap();
+        stage_path(repo.path(), "r.txt", false).unwrap();
+        create_commit(repo.path(), "base").unwrap();
+        fs::write(repo.path().join("r.txt"), "one\nTWO\nthree\n").unwrap();
+
+        let hunk = crate::diff::DiffHunk {
+            path: Some("r.txt".to_string()),
+            header: "@@ -1,3 +1,3 @@".to_string(),
+            old_start: 1,
+            old_lines: 3,
+            new_start: 1,
+            new_lines: 3,
+            lines: vec![
+                crate::diff::DiffLine::Context("one".to_string()),
+                crate::diff::DiffLine::Removed("two".to_string()),
+                crate::diff::DiffLine::Added("TWO".to_string()),
+            ],
+        };
+        assert!(unified_patch_for_selected_lines("r.txt", &hunk, &[]).is_err());
+        assert!(unified_patch_for_selected_lines("r.txt", &hunk, &[3]).is_err());
+        let error = session.stage_lines_from_worktree("r.txt", 0, &[]).unwrap_err();
+        assert!(matches!(error, crate::RepoError::Format(_)), "error={error:?}");
+    }
+
+    #[test]
+    fn session_stages_a_hunk_from_the_worktree() {
+        use crate::RepositorySession;
+        let repo = TempRepo::new("session_stage_lines");
+        let session = RepositorySession::open(repo.path()).unwrap();
+        fs::write(repo.path().join("s.txt"), "alpha\nbeta\ngamma\ndelta\nepsilon\n").unwrap();
+        session.stage_path("s.txt", false).unwrap();
+        session.create_commit("base").unwrap();
+        fs::write(repo.path().join("s.txt"), "ALPHA\nbeta\ngamma\ndelta\nepsilon\n").unwrap();
+
+        let raw = session.worktree_unified_diff("s.txt").unwrap();
+        assert!(raw.contains("diff --git a/s.txt b/s.txt"), "raw={raw}");
+        session.stage_hunk_from_worktree("s.txt", 0).unwrap();
+        let indexed = git_stdout(repo.path(), &["show", ":s.txt"]).unwrap();
+        assert_eq!(indexed, "ALPHA\nbeta\ngamma\ndelta\nepsilon");
     }
 
     #[test]
