@@ -48,6 +48,37 @@ unsparse): `plugins/textmate`, `platform/platform-resources/src/fonts`,
 | AS-007b | `plugins/git4idea/frontend/resources/messages/GitFrontendBundle.properties`, `plugins/git4idea/terminal/resources/messages/GitTerminalBundle.properties` | Project string bundles. | **Cleared** under AS-001 as a copy reference. Not embedded. |
 | AS-003c | `community-resources/resources/rebased.svg` | 64×64 product mark. No copyright or SPDX header. | **Not cleared**. Do not embed. |
 
+## M1 deeper sampling, second pass, 2026-12-07
+
+Additional sparse paths: `plugins/git4idea/resources/licenses`,
+`libraries/joni`, `plugins/textmate/lib/bundles/hcl`, and
+`plugins/textmate/lib/bundles/terraform`. No full unsparse.
+
+| ID | Path | Finding | State |
+|---|---|---|---|
+| AS-005b | `platform/platform-resources/src/fonts/Roboto-Light.ttf` | The font name table contains "Font data copyright Google 2012" and "Licensed under the Apache License, Version 2.0". `git ls-files` finds no `LICENSE`, `COPYING`, `NOTICE`, or `OFL` file for Roboto in the tracked tree. The root `LICENSE.txt` only links to the Apache text; it does not include the text. | **Not cleared** for embedding. The notice is evidence of the intended licence, not a complete licence file. Do not embed. |
+| AS-004d | `plugins/textmate/lib/bundles/hcl/{package.json,LICENSE}` | Bundle `hcl` 0.6.0. `license` is `MPL-2.0`. The `LICENSE` file has an IBM copyright line and the full Mozilla Public License 2.0 text. | **Not cleared**. MPL-2.0 is a file-level copyleft. An embedding decision needs the source-availability plan first. Do not embed. |
+| AS-004e | `plugins/textmate/lib/bundles/terraform/{package.json,LICENSE}` | Bundle `terraform` 2.39.2. `license` is `MPL-2.0`. The `LICENSE` file has an IBM copyright line and the full Mozilla Public License 2.0 text. | **Not cleared**. Same MPL-2.0 rule as AS-004d. Do not embed. |
+| AS-004f | `plugins/textmate/lib/bundles/{jsp,vue}` | Both have no `license` field. `jsp/LICENSE` is MIT. `vue` is `volar` 3.2.6, and `vue/LICENSE` is MIT with a Johnson Chu copyright line. | **Cleared** as MIT with the notice. |
+| AS-004g | `plugins/textmate/core` | Kotlin source under `org.jetbrains.plugins.textmate`. The sampled files have no per-file header. `OWNERSHIP` says `IJPL`. | **Cleared** under AS-001 as project source. Not third-party bundle content. Not embedded. |
+| AS-004h | `plugins/textmate/joni/src` | Two Kotlin bridge files that import `org.joni`. No per-file header. | **Cleared** under AS-001 as project source. Not embedded. |
+| AS-004i | `libraries/joni` | The module imports Maven `org.jruby.joni:joni:2.2.7` and `org.jruby.jcodings:jcodings:1.0.64`. The sparse tree has no licence or notice file for these jars. The jar files are not in the tree. | **Not cleared**. The local tree does not carry the licence text. Do not embed. |
+| AS-003f | `plugins/git4idea/backend/resources/icons/{signed,verified,signed_dark,verified_dark,signed@2x,signed@2x_dark}.svg` | Full read of `signed.svg` and `verified.svg`: no comment, SPDX line, or copyright line. The other four files of the family have no header in the earlier sample. `plugins/git4idea/resources/licenses/NOTICE` lists only `git-revise` under MIT. No notice covers these icons. | **Still not cleared**. Do not embed. |
+| AS-003g | `community-resources/resources/rebased.svg`, `rebased_16.svg`, `rebased_16@2x.svg` | Three product-mark sizes. Each starts with `<svg`; none has a comment or licence line. `git ls-files` finds no `LICENSE` or `NOTICE` under `community-resources`. | **Still not cleared**. Do not embed. |
+| AS-004j | TextMate bundle licence count | 65 bundle directories. 14 ship a licence file. 63 have a `license` field: 58 MIT, 3 Apache-2.0, 2 MPL-2.0. `jsp` and `vue` have no field but ship MIT text. | The MIT and Apache-2.0 set is **cleared** for reference with the notice. The MPL-2.0 set stays **not cleared**. |
+| AS-007c | Language packs | The sparse Rebased layout has no language-pack module or bundle. `git ls-files` matches only project localization classes and TextMate `language-configuration.json` files. | `source_gap`. No language-pack licence was reviewed. Do not claim coverage. |
+
+Open points:
+
+- Roboto needs a retained Apache-2.0 licence file and a notice before an
+  embedding decision. The font data alone is not enough.
+- The MPL-2.0 bundles need a written decision because the GPUI prototype is not
+  a source distribution channel.
+- The `joni` and `jcodings` jars need their upstream licence files before any
+  JVM path can use them. The GPUI slice does not use them.
+- The six signed and verified icons and the three product marks stay outside
+  the UI.
+
 ## M1 embedding rule
 
 The GPUI app in `native/rebased/app` embeds no font, icon, theme, or
