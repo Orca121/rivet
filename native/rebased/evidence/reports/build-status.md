@@ -1,14 +1,37 @@
 # Build and tool status
 
-Status: PARTIAL on this machine. The crates fetch and the app compile check pass. The release build stops in the `gpui` build script because `fxc.exe` is missing.
+Status: PARTIAL on the Windows machine. The crates fetch and the app compile check pass. Its release build stops in the `gpui` build script because `fxc.exe` is missing. The Linux release build passes; see the Linux section.
 
-## App compile check
+## Linux
+
+Date: 2026-12-07 (Asia/Shanghai). Oracle commit: `578a2c695f5f8696fbc2da4754474493e6e918eb`.
+
+Command: `cargo build --release -p rebased-app`
+Result: pass in 53.29 s. Produced `target/release/rebased-app`, 25,151,616 bytes, SHA-256 `1b7a6134ba0fe87242407e618919526203c5b2b3c331d703525c87b151ed36e2`.
+
+Command: `cargo tree -i xattr`
+Result: `xattr v0.2.3 (/home/box/repos/rivet/native/rebased/vendor/xattr-0.2.3)`, reached via `zed-async-tar v0.5.0-zed` -> `gpui_http_client v0.2.2` -> `gpui v0.2.2` -> `rebased-app`.
+
+### xattr patch
+
+`xattr 0.2.3` defines `ENOATTR` as `::libc::ENOATTR` on every platform. On Linux and Android, `libc 0.2.191` no longer exports `ENOATTR`; the equivalent errno is `ENODATA`, so the release build failed while compiling that crate.
+
+Fix: the crates.io source is vendored at `vendor/xattr-0.2.3`, and `src/sys/mod.rs` maps `ENOATTR` to `::libc::ENODATA` on Linux/Android while macOS and the BSDs keep `::libc::ENOATTR`. The workspace `Cargo.toml` adds:
+
+    [patch.crates-io]
+    xattr = { path = "vendor/xattr-0.2.3" }
+
+No `cargo update` was run. The `gpui = "=0.2.2"` pin is unchanged. `Cargo.lock` changed only for the patched package: its `source` and `checksum` lines are gone, and its version stays `0.2.3`. No further system packages or compile fixes were needed.
+
+## Windows
+
+### App compile check
 
 Command: `cargo check -p rebased-app`
 Result: pass in 1.72 s, after three explicit type annotations in the `cx.processor` closures (`app/src/main.rs`).
 Date: 2026-12-07. Oracle commit: `578a2c695f5f`.
 
-## Release build
+### Release build
 
 Command: `cargo build --release -p rebased-app`
 Result: fail in the `gpui v0.2.2` build script.
@@ -24,33 +47,33 @@ Fix: install the Windows SDK, or set `GPUI_FXC_PATH` to an existing `fxc.exe`.
 
 The build script default path is `C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\x64\fxc.exe`.
 
-## Measurement probe
+### Measurement probe
 
 Command: `probe.exe sample --pid 0 --interval-ms 10 --duration-ms 2000 --out FILE --gpu`
 Result: 201 raw samples. Working set, peak working set, pagefile and private bytes are read at 10 ms.
 GPU: `QueryVideoMemoryInfo failed, HRESULT 0x887a0001` (DXGI_ERROR_INVALID_CALL). This machine has a virtual display. S0 cannot report a GPU allocation figure here.
 Date: 2026-12-07.
 
-## Dependency tree
+### Dependency tree
 
 `cargo tree --offline -e features` failed on the same missing crate. See
 `dependency-tree.txt`. The full crate list is in `dependency-list.txt`.
 
-## Duplicate versions
+### Duplicate versions
 
 `duplicate-versions.txt` records 71 crate names that appear with more than one
 version in `Cargo.lock`. `gpui` appears once, at 0.2.2. The `deny.toml` bans
 section sets `multiple-versions = "warn"`, so a connected `cargo deny check`
 will list them too. None is left unrecorded.
 
-## Audit tools
+### Audit tools
 
 cargo-deny and cargo-about were not installed. The install commands timed out
 against the stalled CDN. Their configs (`deny.toml`, `about.toml` and
 `about.hbs`) are in the tree. Placeholder outputs are in `cargo-deny.txt` and
 `cargo-about.html`.
 
-## Verified offline
+### Verified offline
 
 - `cargo generate-lockfile`: done, 713 packages.
 - `cargo fmt --check`: clean.
