@@ -44,6 +44,13 @@ enum LogLayout {
     ToolWindow,
 }
 
+/// Maximum number of commit summaries that the Commit log surface keeps.
+///
+/// The S1 fixture has 1000 commits, so the surface holds the complete history
+/// of that fixture. A larger repository keeps the newest 10,000 rows. The
+/// header shows the total when the cap hides older rows.
+const COMMIT_LOG_LIMIT: usize = 10_000;
+
 const DIFF_OLD: &str = "first line\nsecond line\nthird line\n中文日志行: 缓存未命中\nfifth line";
 const DIFF_NEW: &str = "first line\nSECOND line\nthird line\n中文日志行: 缓存命中\ninserted line\nfifth line";
 const MERGE_BASE: &str = "header\nvalue = 1\nfooter";
@@ -100,6 +107,7 @@ struct GitPanel {
     error: Option<String>,
     status: Vec<StatusEntry>,
     commits: Vec<CommitSummary>,
+    log_total: usize,
     selected: Option<usize>,
     detail: Option<CommitDetail>,
     diff: Vec<DiffLine>,
@@ -119,6 +127,7 @@ impl GitPanel {
                         error: Some(error),
                         status: Vec::new(),
                         commits: Vec::new(),
+                        log_total: 0,
                         selected: None,
                         detail: None,
                         diff: Vec::new(),
@@ -134,6 +143,7 @@ impl GitPanel {
             error: None,
             status: Vec::new(),
             commits: Vec::new(),
+            log_total: 0,
             selected: None,
             detail: None,
             diff: Vec::new(),
@@ -157,7 +167,9 @@ impl GitPanel {
             Ok(status) => self.status = status,
             Err(error) => self.error = Some(format!("status: {error}")),
         }
-        match session.log(0, 100) {
+        self.log_total = session.commit_count().unwrap_or(0);
+        let limit = self.log_total.min(COMMIT_LOG_LIMIT);
+        match session.log(0, limit) {
             Ok(commits) => self.commits = commits,
             Err(error) => {
                 self.commits.clear();
@@ -601,16 +613,27 @@ impl RootView {
             None => detail.push(div().text_xs().text_color(rgb(0xf14c4c)).child("select a commit")),
         }
 
+        let header = if self.git.log_total > self.git.commits.len() {
+            format!(
+                "Commit log (git) — {} of {} commits kept (residency limit {COMMIT_LOG_LIMIT}) — {}",
+                self.git.commits.len(),
+                self.git.log_total,
+                self.git.repo_path.display()
+            )
+        } else {
+            format!(
+                "Commit log (git) — {} commits — {}",
+                self.git.commits.len(),
+                self.git.repo_path.display()
+            )
+        };
+
         div()
             .flex()
             .flex_col()
             .size_full()
             .gap_2()
-            .child(div().text_sm().child(format!(
-                "Commit log (git) — {} commits — {}",
-                self.git.commits.len(),
-                self.git.repo_path.display()
-            )))
+            .child(div().text_sm().child(header))
             .child(
                 div()
                     .flex()

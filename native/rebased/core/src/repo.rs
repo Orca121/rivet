@@ -323,6 +323,22 @@ impl RepositorySession {
         parse_log(&String::from_utf8_lossy(&output))
     }
 
+    /// Count the commits that the log addresses.
+    ///
+    /// An empty repository returns zero. The count is the number of revisions
+    /// that `git rev-list --count` reports, so a surface can show a total and
+    /// an honest residency limit.
+    pub fn commit_count(&self) -> Result<usize, RepoError> {
+        let Some(start) = self.head_revision()? else {
+            return Ok(0);
+        };
+        let output = run_git(&self.path, &["rev-list", "--count", &start])?;
+        let text = String::from_utf8_lossy(&output);
+        text.trim()
+            .parse::<usize>()
+            .map_err(|_| RepoError::Format(format!("unexpected `git rev-list --count` output: {}", text.trim())))
+    }
+
     /// Read one commit by any revision that `git log` accepts.
     pub fn commit_detail(&self, oid: &str) -> Result<CommitDetail, RepoError> {
         let summary = self.commit_summary(oid)?;
