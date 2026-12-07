@@ -12,6 +12,11 @@
 //! directory in the `REBASED_REPO` environment variable. Without it, the app
 //! creates a small temporary fixture with three commits.
 //!
+//! M3 write surfaces use the `RepositorySession` write adapters:
+//! `Diff (write)` shows the HEAD to work-tree diff of the selected status
+//! path. `Merge (git)` lists local branches, merges a branch into HEAD, and
+//! aborts a merge. The Status surface stages, unstages, and commits.
+//!
 //! The data for every surface comes from `rebased-core`. The app crate holds
 //! only rendering and interaction.
 
@@ -23,8 +28,8 @@ use gpui::{
     ScrollStrategy, SharedString, UniformListScrollHandle, Window, WindowBounds, WindowKind, WindowOptions,
 };
 use rebased_core::{
-    diff_lines, init_repo, merge, paged_rows, CommitDetail, CommitSummary, DiffLine, LargeFile, MergeHunk, MergeResult, RepositorySession,
-    Resolution, SampleFile, StatusEntry, VirtualLog, DEFAULT_LOG_LINES,
+    diff_lines, init_repo, merge, paged_rows, BranchInfo, CommitDetail, CommitSummary, DiffLine, LargeFile, MergeHunk, MergeResult,
+    MergeStatus, RepositorySession, Resolution, SampleFile, StatusEntry, VirtualLog, WriteMergeResult, DEFAULT_LOG_LINES,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -32,6 +37,8 @@ enum Surface {
     Status,
     CommitLog,
     CommitDiff,
+    WriteDiff,
+    WriteMerge,
     Log,
     Editor,
     Diff,
@@ -108,6 +115,17 @@ fn commit_diff_rows(lines: &[DiffLine]) -> Vec<gpui::Div> {
     lines.iter().map(commit_diff_row).collect()
 }
 
+/// One short line that names the outcome of `git merge`.
+fn merge_note(branch: &str, result: &WriteMergeResult) -> String {
+    let oid = result.oid.as_deref().map(|oid| &oid[..oid.len().min(12)]).unwrap_or("");
+    match result.status {
+        MergeStatus::FastForward => format!("merge {branch}: fast-forward to {oid}"),
+        MergeStatus::CreatedCommit => format!("merge {branch}: merge commit {oid}"),
+        MergeStatus::AlreadyUpToDate => format!("merge {branch}: already up to date"),
+        MergeStatus::Conflicts => format!("merge {branch}: {} conflicted path(s)", result.conflicted_paths.len()),
+    }
+}
+
 fn main() {
     Application::new().run(|cx: &mut App| {
         let bounds = Bounds::centered(None, size(px(1920.0), px(1080.0)), cx);
@@ -141,9 +159,11 @@ struct RootView {
     status_scroll: ScrollHandle,
     commit_scroll: UniformListScrollHandle,
     diff_scroll: UniformListScrollHandle,
+    write_diff_scroll: UniformListScrollHandle,
+    merge_scroll: ScrollHandle,
 }
 
-/// The read state of the M1 Git surfaces.
+/// The read state of the M1 Git surfaces and the M3 write state.
 struct GitPanel {
     repo_path: PathBuf,
     repo_source: &'static str,
@@ -158,6 +178,14 @@ struct GitPanel {
     detail: Option<CommitDetail>,
     diff: Vec<DiffLine>,
     diff_page: Option<DiffPageState>,
+    write_message: String,
+    write_diff: Vec<DiffLine>,
+    write_diff_path: Option<String>,
+    branches: Vec<BranchInfo>,
+    merge_selected: Option<usize>,
+    merge_result_note: Option<String>,
+    conflicted: Vec<String>,
+    last_write_note: Option<String>,
 }
 
 impl GitPanel {
@@ -181,6 +209,14 @@ impl GitPanel {
                         detail: None,
                         diff: Vec::new(),
                         diff_page: None,
+                        write_message: "m3 write commit".to_string(),
+                        write_diff: Vec::new(),
+                        write_diff_path: None,
+                        branches: Vec::new(),
+                        merge_selected: None,
+                        merge_result_note: None,
+                        conflicted: Vec::new(),
+                        last_write_note: None,
                     };
                 }
             },
@@ -200,6 +236,14 @@ impl GitPanel {
             detail: None,
             diff: Vec::new(),
             diff_page: None,
+            write_message: "m3 write commit".to_string(),
+            write_diff: Vec::new(),
+            write_diff_path: None,
+            branches: Vec::new(),
+            merge_selected: None,
+            merge_result_note: None,
+            conflicted: Vec::new(),
+            last_write_note: None,
         };
         match RepositorySession::open(&panel.repo_path) {
             Ok(session) => {
@@ -216,10 +260,13 @@ impl GitPanel {
             return;
         };
         self.error = None;
+        let previous_path = self.selected_status_path();
         match session.status() {
             Ok(status) => {
-                self.status_selected = if status.is_empty() { None } else { Some(0) };
                 self.status = status;
+                self.status_selected = previous_path
+                    .and_then(|path| self.status.iter().position(|entry| entry.path == path))
+                    .or_else(|| if self.status.is_empty() { None } else { Some(0) });
             }
             Err(error) => self.error = Some(format!("status: {error}")),
         }
@@ -361,6 +408,166 @@ impl GitPanel {
         });
         true
     }
+
+    /// Path of the selected Status entry.
+    fn selected_status_path(&self) -> Option<String> {
+        self.status_selected
+            .and_then(|index| self.status.get(index))
+            .map(|entry| entry.path.clone())
+    }
+
+    /// Read the HEAD to work-tree diff for `write_diff_path`.
+    fn load_write_diff(&mut self) {
+        let Some(path) = self.write_diff_path.clone() else {
+            self.write_diff.clear();
+            return;
+        };
+        let Some(session) = self.session.clone() else {
+            self.write_diff.clear();
+            return;
+        };
+        match session.worktree_diff_lines(&path) {
+            Ok(lines) => self.write_diff = lines,
+            Err(error) => {
+                self.write_diff.clear();
+                self.last_write_note = Some(format!("diff {path}: {error}"));
+            }
+        }
+    }
+
+    /// Copy the Status selection into the write diff and read the diff.
+    fn sync_write_diff(&mut self) {
+        self.write_diff_path = self.selected_status_path();
+        self.load_write_diff();
+    }
+
+    fn stage_selected(&mut self) {
+        let Some(session) = self.session.clone() else {
+            return;
+        };
+        let Some(path) = self.selected_status_path() else {
+            self.last_write_note = Some("stage: no path selected".to_string());
+            return;
+        };
+        self.last_write_note = Some(match session.stage_path(&path, false) {
+            Ok(()) => format!("staged {path}"),
+            Err(error) => format!("stage {path}: {error}"),
+        });
+        self.refresh();
+    }
+
+    fn unstage_selected(&mut self) {
+        let Some(session) = self.session.clone() else {
+            return;
+        };
+        let Some(path) = self.selected_status_path() else {
+            self.last_write_note = Some("unstage: no path selected".to_string());
+            return;
+        };
+        self.last_write_note = Some(match session.unstage_path(&path) {
+            Ok(()) => format!("unstaged {path}"),
+            Err(error) => format!("unstage {path}: {error}"),
+        });
+        self.refresh();
+    }
+
+    fn commit_index(&mut self) {
+        let Some(session) = self.session.clone() else {
+            return;
+        };
+        self.last_write_note = Some(match session.create_commit(&self.write_message) {
+            Ok(result) => format!("commit {}", result.short_oid),
+            Err(error) => format!("commit: {error}"),
+        });
+        self.refresh();
+    }
+
+    /// Load local branches and keep the selected branch when it still exists.
+    fn load_branches(&mut self) {
+        let previous = self
+            .merge_selected
+            .and_then(|index| self.branches.get(index))
+            .map(|branch| branch.name.clone());
+        let Some(session) = self.session.clone() else {
+            self.branches.clear();
+            self.merge_selected = None;
+            return;
+        };
+        match session.branches() {
+            Ok(branches) => {
+                self.branches = branches;
+                self.merge_selected = previous
+                    .and_then(|name| self.branches.iter().position(|branch| branch.name == name))
+                    .or_else(|| self.branches.iter().position(|branch| !branch.current))
+                    .or_else(|| (!self.branches.is_empty()).then_some(0));
+            }
+            Err(error) => {
+                self.branches.clear();
+                self.merge_selected = None;
+                self.merge_result_note = Some(format!("branches: {error}"));
+            }
+        }
+    }
+
+    fn load_conflicted(&mut self) {
+        let Some(session) = self.session.clone() else {
+            self.conflicted.clear();
+            return;
+        };
+        match session.conflicted_paths() {
+            Ok(paths) => self.conflicted = paths,
+            Err(error) => {
+                self.conflicted.clear();
+                self.merge_result_note = Some(format!("conflicts: {error}"));
+            }
+        }
+    }
+
+    /// Refresh the branch list and the unmerged paths for the Merge surface.
+    fn enter_write_merge(&mut self) {
+        self.load_branches();
+        self.load_conflicted();
+    }
+
+    fn merge_selected_branch(&mut self) {
+        let Some(session) = self.session.clone() else {
+            return;
+        };
+        let Some(index) = self.merge_selected else {
+            self.merge_result_note = Some("merge: no branch selected".to_string());
+            return;
+        };
+        let Some(branch) = self.branches.get(index).cloned() else {
+            self.merge_result_note = Some("merge: no branch selected".to_string());
+            return;
+        };
+        self.merge_result_note = Some(match session.merge_branch(&branch.name, Some("m3 merge")) {
+            Ok(result) => {
+                self.conflicted = result.conflicted_paths.clone();
+                merge_note(&branch.name, &result)
+            }
+            Err(error) => format!("merge {}: {error}", branch.name),
+        });
+        self.refresh();
+        self.load_branches();
+        self.load_conflicted();
+    }
+
+    fn abort_merge(&mut self) {
+        let Some(session) = self.session.clone() else {
+            return;
+        };
+        self.merge_result_note = Some(match session.abort_merge() {
+            Ok(()) => {
+                self.conflicted.clear();
+                "merge aborted".to_string()
+            }
+            Err(error) => format!("abort: {error}"),
+        });
+        self.refresh();
+        self.load_branches();
+        self.load_conflicted();
+    }
 }
 
 /// Create a repository with three commits and a dirty work tree.
@@ -446,20 +653,32 @@ impl RootView {
             status_scroll: ScrollHandle::new(),
             commit_scroll: UniformListScrollHandle::new(),
             diff_scroll: UniformListScrollHandle::new(),
+            write_diff_scroll: UniformListScrollHandle::new(),
+            merge_scroll: ScrollHandle::new(),
         }
     }
 
     fn set_surface(&mut self, surface: Surface, cx: &mut Context<Self>) {
         self.surface = surface;
+        match surface {
+            Surface::WriteDiff => self.git.sync_write_diff(),
+            Surface::WriteMerge => self.git.enter_write_merge(),
+            _ => {}
+        }
         cx.notify();
     }
 
-    /// Handle one key press of the read-only navigation model.
+    /// Handle one key press of the navigation and write model.
     ///
-    /// Bindings: `1` Status, `2` Commit log, `3` Commit diff, Tab cycles the
-    /// three read surfaces. Up/Down or `k`/`j` move the selection. Home/End
-    /// jump to the first or last row. PageUp/PageDown page. Enter opens the
-    /// selected commit in Commit diff. Escape returns to Commit log.
+    /// Bindings: `1` Status, `2` Commit log, `3` Commit diff, `4` Diff
+    /// (write), `5` Merge (git). Tab cycles Status, Commit log, Commit diff,
+    /// Diff (write), Merge (git), and back to Status. Up/Down or `k`/`j`
+    /// move the selection. Home/End jump to the first or last row.
+    /// PageUp/PageDown page. Enter opens the selected commit in Commit diff
+    /// and merges the selected branch in Merge (git). On Status, `s` stages
+    /// the selected path, `u` unstages it, and `c` commits the index with
+    /// `write_message`. On Merge (git), `a` aborts the merge. Escape returns
+    /// to the parent surface.
     fn handle_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
         let modifiers = event.keystroke.modifiers;
         if modifiers.control || modifiers.alt || modifiers.platform {
@@ -469,10 +688,15 @@ impl RootView {
             "1" => self.set_surface(Surface::Status, cx),
             "2" => self.set_surface(Surface::CommitLog, cx),
             "3" => self.set_surface(Surface::CommitDiff, cx),
+            "4" => self.set_surface(Surface::WriteDiff, cx),
+            "5" => self.set_surface(Surface::WriteMerge, cx),
             "tab" => {
                 let next = match self.surface {
                     Surface::Status => Surface::CommitLog,
                     Surface::CommitLog => Surface::CommitDiff,
+                    Surface::CommitDiff => Surface::WriteDiff,
+                    Surface::WriteDiff => Surface::WriteMerge,
+                    Surface::WriteMerge => Surface::Status,
                     _ => Surface::Status,
                 };
                 self.set_surface(next, cx);
@@ -481,22 +705,18 @@ impl RootView {
             "down" | "j" => self.move_selection(1, cx),
             "home" => self.jump_selection(false, cx),
             "end" => self.jump_selection(true, cx),
-            "pageup" => {
-                if self.surface == Surface::CommitDiff {
-                    self.scroll_diff(-40, cx);
-                } else {
-                    self.move_selection(-20, cx);
-                }
-            }
-            "pagedown" => {
-                if self.surface == Surface::CommitDiff {
-                    self.scroll_diff(40, cx);
-                } else {
-                    self.move_selection(20, cx);
-                }
-            }
-            "enter" => {
-                if self.surface == Surface::CommitLog {
+            "pageup" => match self.surface {
+                Surface::CommitDiff => self.scroll_diff(-40, cx),
+                Surface::WriteDiff => self.scroll_write_diff(-40, cx),
+                _ => self.move_selection(-20, cx),
+            },
+            "pagedown" => match self.surface {
+                Surface::CommitDiff => self.scroll_diff(40, cx),
+                Surface::WriteDiff => self.scroll_write_diff(40, cx),
+                _ => self.move_selection(20, cx),
+            },
+            "enter" => match self.surface {
+                Surface::CommitLog => {
                     if let Some(index) = self.git.selected {
                         self.git.load_commit(index);
                         if let Some(page) = self.git.diff_page.as_mut() {
@@ -506,12 +726,33 @@ impl RootView {
                         self.set_surface(Surface::CommitDiff, cx);
                     }
                 }
-            }
-            "escape" => {
-                if self.surface == Surface::CommitDiff {
-                    self.set_surface(Surface::CommitLog, cx);
+                Surface::WriteMerge => {
+                    self.git.merge_selected_branch();
+                    cx.notify();
                 }
+                _ => {}
+            },
+            "s" if self.surface == Surface::Status => {
+                self.git.stage_selected();
+                cx.notify();
             }
+            "u" if self.surface == Surface::Status => {
+                self.git.unstage_selected();
+                cx.notify();
+            }
+            "c" if self.surface == Surface::Status => {
+                self.git.commit_index();
+                cx.notify();
+            }
+            "a" if self.surface == Surface::WriteMerge => {
+                self.git.abort_merge();
+                cx.notify();
+            }
+            "escape" => match self.surface {
+                Surface::CommitDiff => self.set_surface(Surface::CommitLog, cx),
+                Surface::WriteDiff | Surface::WriteMerge => self.set_surface(Surface::Status, cx),
+                _ => {}
+            },
             _ => {}
         }
     }
@@ -539,6 +780,19 @@ impl RootView {
             Surface::CommitDiff => {
                 self.scroll_diff(if delta > 0 { 1 } else { -1 }, cx);
             }
+            Surface::WriteDiff => {
+                self.scroll_write_diff(if delta > 0 { 1 } else { -1 }, cx);
+            }
+            Surface::WriteMerge => {
+                if self.git.branches.is_empty() {
+                    return;
+                }
+                let current = self.git.merge_selected.unwrap_or(0) as isize;
+                let next = (current + delta).clamp(0, self.git.branches.len() as isize - 1) as usize;
+                self.git.merge_selected = Some(next);
+                self.merge_scroll.scroll_to_item(next);
+                cx.notify();
+            }
             _ => {}
         }
     }
@@ -560,6 +814,21 @@ impl RootView {
                 }
                 let index = if to_end { self.git.log_total - 1 } else { 0 };
                 self.select_commit(index, cx);
+            }
+            Surface::WriteDiff => {
+                let last = self.git.write_diff.len().saturating_sub(1);
+                self.write_diff_scroll
+                    .scroll_to_item_strict(if to_end { last } else { 0 }, ScrollStrategy::Top);
+                cx.notify();
+            }
+            Surface::WriteMerge => {
+                if self.git.branches.is_empty() {
+                    return;
+                }
+                let index = if to_end { self.git.branches.len() - 1 } else { 0 };
+                self.git.merge_selected = Some(index);
+                self.merge_scroll.scroll_to_item(index);
+                cx.notify();
             }
             _ => {}
         }
@@ -604,6 +873,18 @@ impl RootView {
         cx.notify();
     }
 
+    /// Move the write diff viewport by `delta` rows.
+    fn scroll_write_diff(&mut self, delta: isize, cx: &mut Context<Self>) {
+        if self.git.write_diff.is_empty() {
+            return;
+        }
+        let top = self.write_diff_scroll.0.borrow().base_handle.top_item();
+        let last = self.git.write_diff.len().saturating_sub(1);
+        let target = (top as isize + delta).clamp(0, last as isize) as usize;
+        self.write_diff_scroll.scroll_to_item_strict(target, ScrollStrategy::Top);
+        cx.notify();
+    }
+
     fn surface_button(label: &'static str, target: Surface, active: bool, cx: &Context<Self>) -> impl IntoElement {
         div()
             .id(SharedString::from(label))
@@ -614,8 +895,7 @@ impl RootView {
             .text_sm()
             .child(label)
             .on_click(cx.listener(move |this, _, _, cx| {
-                this.surface = target;
-                cx.notify();
+                this.set_surface(target, cx);
             }))
     }
 
@@ -644,6 +924,18 @@ impl RootView {
                 "Commit diff",
                 Surface::CommitDiff,
                 self.surface == Surface::CommitDiff,
+                cx,
+            ))
+            .child(Self::surface_button(
+                "Diff (write)",
+                Surface::WriteDiff,
+                self.surface == Surface::WriteDiff,
+                cx,
+            ))
+            .child(Self::surface_button(
+                "Merge (git)",
+                Surface::WriteMerge,
+                self.surface == Surface::WriteMerge,
                 cx,
             ))
             .child(Self::surface_button(
@@ -759,6 +1051,12 @@ impl RootView {
             Surface::CommitDiff => {
                 container = container.child(self.commit_diff_panel(cx));
             }
+            Surface::WriteDiff => {
+                container = container.child(self.write_diff_panel(cx));
+            }
+            Surface::WriteMerge => {
+                container = container.child(self.write_merge_panel(cx));
+            }
             Surface::Log => match self.log_layout {
                 LogLayout::EditorArea => {
                     container = container
@@ -858,16 +1156,22 @@ impl RootView {
             .size_full()
             .gap_2()
             .child(div().text_sm().child(format!(
-                "Status (git) — {} entries — {}",
+                "Status (git) — {} entries — {} — commit message: {}{}",
                 self.git.status.len(),
-                self.git.repo_path.display()
+                self.git.repo_path.display(),
+                self.git.write_message,
+                self.git
+                    .last_write_note
+                    .as_deref()
+                    .map(|note| format!(" — {note}"))
+                    .unwrap_or_default()
             )))
             .child(
                 div()
                     .px_2()
                     .text_xs()
                     .text_color(rgb(0x8a8a8a))
-                    .child("index worktree  path  (?? untracked, M modified, D deleted) — Up/Down moves the selection"),
+                    .child("index worktree  path  (?? untracked, M modified, D deleted) — Up/Down select · s stage · u unstage · c commit"),
             )
             .child(
                 div()
@@ -1084,6 +1388,234 @@ impl RootView {
             )
     }
 
+    fn write_diff_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let path = self.git.write_diff_path.clone();
+        let header = match &path {
+            Some(path) => format!("Diff (write) — HEAD to work tree — {path}"),
+            None => "Diff (write) — no path selected".to_string(),
+        };
+        let rows = self.git.write_diff.len();
+        let hint = if path.is_none() {
+            Some("Select a path in Status, then press 4.")
+        } else if rows == 0 {
+            Some("No diff: the path is untracked or unchanged.")
+        } else {
+            None
+        };
+        let mut panel = div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .gap_2()
+            .child(div().text_sm().child(header))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(0x8a8a8a))
+                    .child(format!("{}  —  {rows} diff rows", self.git.repo_path.display())),
+            )
+            .child(
+                div()
+                    .px_2()
+                    .text_xs()
+                    .text_color(rgb(0x8a8a8a))
+                    .child("Up/Down or PageUp/PageDown scroll · Esc returns to Status"),
+            );
+        if let Some(hint) = hint {
+            panel = panel.child(div().px_2().text_xs().text_color(rgb(0xcca700)).child(hint));
+        }
+        panel.child(
+            div()
+                .id("write-diff")
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h(px(0.0))
+                .border_1()
+                .border_color(rgb(0x3c3c3c))
+                .child(
+                    uniform_list(
+                        "write-diff-lines",
+                        rows,
+                        cx.processor(|this, range: std::ops::Range<usize>, _, _| {
+                            range.map(|index| commit_diff_row(&this.git.write_diff[index])).collect::<Vec<_>>()
+                        }),
+                    )
+                    .track_scroll(self.write_diff_scroll.clone())
+                    .h_full(),
+                ),
+        )
+    }
+
+    fn write_merge_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut branch_rows = Vec::<gpui::AnyElement>::new();
+        for (index, branch) in self.git.branches.iter().enumerate() {
+            let selected = self.git.merge_selected == Some(index);
+            let marker = if branch.current { "*" } else { " " };
+            let short = &branch.oid[..branch.oid.len().min(12)];
+            let head = if branch.current { "  (HEAD)" } else { "" };
+            branch_rows.push(
+                div()
+                    .id(SharedString::from(format!("branch-{index}")))
+                    .px_2()
+                    .py_1()
+                    .cursor_pointer()
+                    .text_xs()
+                    .bg(if selected { rgb(0x094771) } else { rgb(0x1e1e1e) })
+                    .text_color(if branch.current { rgb(0x4ec9b0) } else { rgb(0xd4d4d4) })
+                    .child(format!("{marker} {short}  {}{head}", branch.name))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.git.merge_selected = Some(index);
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+            );
+        }
+        if branch_rows.is_empty() {
+            branch_rows.push(
+                div()
+                    .px_2()
+                    .text_xs()
+                    .text_color(rgb(0xcca700))
+                    .child("no local branches")
+                    .into_any_element(),
+            );
+        }
+
+        let mut detail = Vec::<gpui::AnyElement>::new();
+        match &self.git.merge_result_note {
+            Some(note) => detail.push(
+                div()
+                    .px_2()
+                    .text_sm()
+                    .text_color(if self.git.conflicted.is_empty() {
+                        rgb(0x4ec9b0)
+                    } else {
+                        rgb(0xf14c4c)
+                    })
+                    .child(note.clone())
+                    .into_any_element(),
+            ),
+            None => detail.push(
+                div()
+                    .px_2()
+                    .text_xs()
+                    .text_color(rgb(0x8a8a8a))
+                    .child("select a branch and press Enter to merge")
+                    .into_any_element(),
+            ),
+        }
+        if self.git.conflicted.is_empty() {
+            detail.push(
+                div()
+                    .px_2()
+                    .text_xs()
+                    .text_color(rgb(0x8a8a8a))
+                    .child("no unmerged paths")
+                    .into_any_element(),
+            );
+        } else {
+            detail.push(
+                div()
+                    .px_2()
+                    .text_xs()
+                    .text_color(rgb(0xf14c4c))
+                    .child("conflicted paths:")
+                    .into_any_element(),
+            );
+            for path in &self.git.conflicted {
+                detail.push(
+                    div()
+                        .px_2()
+                        .text_xs()
+                        .text_color(rgb(0xf14c4c))
+                        .child(path.clone())
+                        .into_any_element(),
+                );
+            }
+        }
+
+        div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .gap_2()
+            .child(div().text_sm().child(format!(
+                "Merge (git) — {} local branch(es) — {}",
+                self.git.branches.len(),
+                self.git.repo_path.display()
+            )))
+            .child(div().px_2().text_xs().text_color(rgb(0x8a8a8a)).child(
+                "Up/Down select · Enter merges into HEAD with message \"m3 merge\" · a aborts · Esc returns to Status · local refs only",
+            ))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .gap_2()
+                    .child(
+                        div()
+                            .id("branch-list")
+                            .w(px(460.0))
+                            .flex_none()
+                            .overflow_y_scroll()
+                            .border_1()
+                            .border_color(rgb(0x3c3c3c))
+                            .track_scroll(&self.merge_scroll)
+                            .children(branch_rows),
+                    )
+                    .child(
+                        div()
+                            .id("merge-detail")
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .gap_1()
+                            .border_1()
+                            .border_color(rgb(0x3c3c3c))
+                            .children(detail),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap_2()
+                    .child(
+                        div()
+                            .id("merge-selected")
+                            .px_2()
+                            .py_1()
+                            .cursor_pointer()
+                            .rounded_sm()
+                            .bg(rgb(0x0e639c))
+                            .text_xs()
+                            .child("Merge selected (Enter)")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.git.merge_selected_branch();
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        div()
+                            .id("abort-merge")
+                            .px_2()
+                            .py_1()
+                            .cursor_pointer()
+                            .rounded_sm()
+                            .bg(rgb(0x3a3d41))
+                            .text_xs()
+                            .child("Abort merge (a)")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.git.abort_merge();
+                                cx.notify();
+                            })),
+                    ),
+            )
+    }
+
     fn chrome_bar(&self) -> impl IntoElement {
         let facts = self
             .git
@@ -1108,7 +1640,7 @@ impl RootView {
             .child(
                 div()
                     .text_xs()
-                    .child("keys: 1 Status · 2 Commit log · 3 Commit diff · Up/Down select · Enter open · Esc back"),
+                    .child("keys: 1 Status · 2 Commit log · 3 Commit diff · 4 Diff (write) · 5 Merge (git) · Tab cycles · Esc back"),
             )
     }
 

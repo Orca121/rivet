@@ -31,6 +31,27 @@ three-way merge model as `MergeResult`, so the write type is exported as
 
 Stash and interactive rebase are not started. They do not block M3.
 
+## Write UI surfaces
+
+`app/src/main.rs` adds the M3 write surfaces:
+
+| Surface | Key | Actions |
+|---|---|---|
+| `Status (git)` | `1` | `s` stages the selected path, `u` unstages it, `c` commits the index with the write message |
+| `Diff (write)` | `4` | Shows the selected status path as a HEAD to work-tree diff in commit-diff rows |
+| `Merge (git)` | `5` | Lists local branches, Enter merges the selected branch, `a` aborts the merge |
+
+Tab cycles `Status`, `Commit log`, `Commit diff`, `Diff (write)`,
+`Merge (git)`, and back to `Status`. Escape returns from a write surface to
+`Status`. The Status header shows the last write note. The Merge surface shows
+the merge note and the conflicted paths. It offers no network operation.
+
+`RepositorySession::worktree_diff_lines` reads `git diff HEAD -- path` and
+parses the result with `RepoDiff`. The diff covers staged and unstaged changes.
+A unit test covers both states.
+
+Screenshots of the write surfaces may follow.
+
 ## Tests (fresh run)
 
 ```
@@ -57,7 +78,7 @@ The merge tests cover a created merge commit with `-m`, an
 ```
 cargo test -p rebased-core --lib
 ```
-135 tests passed; 0 failed (after the broader write coverage).
+136 tests passed; 0 failed (after the work-tree diff test).
 
 ```
 cargo check -p rebased-app
@@ -67,7 +88,7 @@ for `proc-macro-error2 v2.0.1`.
 
 ## Still open for M3
 
-- Diff/Merge write UI surfaces
+- Screenshots of the write surfaces
 - Broader write matrix rows vs original
 - Fetch / pull / push (need approved network fixtures)
 - Full credential helper exercise without copying secrets
