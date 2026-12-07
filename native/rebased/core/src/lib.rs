@@ -8,6 +8,7 @@
 pub mod diff;
 pub mod file;
 pub mod git_compat;
+pub mod index;
 pub mod log;
 pub mod merge;
 pub mod repo;
@@ -15,11 +16,15 @@ pub mod repo;
 pub use diff::{diff_lines, DiffLine};
 pub use file::{LargeFile, SampleFile};
 pub use git_compat::{
-    alternates_file, detect_alternates, detect_fsmonitor, detect_object_format, detect_partial_clone, detect_ref_format, detect_repo,
-    host_git_version, init_bare_repo, init_repo, is_bare_repository, is_shallow_repository, list_attributes, list_remotes, list_submodules,
-    list_worktrees, ls_files, migrate_ref_format, replace_refs, sparse_checkout_list, specialty_available, submodule_status, GitVersion,
-    PartialCloneFacts, RemoteUrl, ReplaceRef, RepoGitFacts, SubmoduleInfo, SubmoduleStatus, WorktreeEntry,
+    alternates_file, case_collisions, detect_alternates, detect_fsmonitor, detect_index, detect_lfs, detect_object_format,
+    detect_partial_clone, detect_racy_index, detect_ref_format, detect_repo, detect_sparse_index, detect_untracked_cache, grafts_file,
+    host_git_version, index_executable_paths, init_bare_repo, init_repo, is_bare_repository, is_shallow_repository,
+    is_windows_reserved_path, list_attributes, list_remotes, list_submodules, list_worktrees, ls_files, migrate_ref_format, read_index,
+    ref_namespaces, replace_refs, sparse_checkout_list, specialty_available, submodule_status, windows_reserved_paths, CaseCollision,
+    GitVersion, GraftEntry, IndexFacts, LfsFacts, PartialCloneFacts, RacyIndexFacts, RemoteUrl, ReplaceRef, RepoGitFacts, SubmoduleInfo,
+    SubmoduleStatus, UntrackedCacheFacts, WorktreeEntry,
 };
+pub use index::{IndexEntry, IndexExtension, IndexFile};
 pub use log::{VirtualLog, DEFAULT_LOG_LINES};
 pub use merge::{merge, MergeError, MergeHunk, MergeResult, Resolution};
 pub use repo::{CommitDetail, CommitSummary, RepoDiff, RepoDiffLine, RepoError, RepositorySession, StatusEntry};

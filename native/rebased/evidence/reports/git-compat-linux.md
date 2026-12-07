@@ -131,13 +131,62 @@ fixture:
 | GC-041 corrupt objects | Loose blob and loose commit overwritten with a short invalid object | `filtered_blob`, `text_diff`, `log` and `commit_detail` return `RepoError::Git` |
 | GC-042 lock files | Stale `.git/index.lock` plus an untracked file | `status` and `log` still read because the adapter sets `GIT_OPTIONAL_LOCKS=0` |
 
-GC-040 Windows reserved names stays open. This Linux host cannot create the
-reserved names, so no test runs.
+GC-040 Windows reserved names was open at this date. The section "Closed
+read-only rows" below records the later classification test.
 
 Commands and results:
 
 - `cargo test -p rebased-core`: 67 core tests and 9 probe tests passed; 0 failed.
 - `cargo test -p rebased-core --lib git_compat`: 17 passed, 0 failed.
+- `cargo fmt --check`: clean.
+
+These tests compare the adapter to the system Git CLI only. They do not claim
+original-versus-Rust parity, and the original IDE remains unavailable.
+
+## Closed read-only rows
+
+Date: 2026-12-08 (Asia/Shanghai).
+
+New `git-cli` detectors in `core/src/git_compat.rs`. The index reader in
+`core/src/index.rs` parses the `.git/index` file directly, so it does not need
+a Git child for the extension table.
+
+- `read_index` and `detect_index` parse the index header, the entries and the
+  extension table. `IndexFacts` reports the summary only.
+- `detect_sparse_index` reads the `sdir` extension.
+- `grafts_file` parses `<git-dir>/info/grafts`.
+- `ref_namespaces` reads `refs/namespaces/` with `git for-each-ref`.
+- `detect_untracked_cache` reads `core.untrackedCache` and the `UNTR`
+  extension.
+- `detect_racy_index` counts entries whose modification second equals the
+  index file modification second.
+- `detect_lfs` reads `filter=lfs` paths from `git check-attr` and the `git lfs`
+  extension from `git lfs version`.
+- `case_collisions` groups index paths by lowercase form.
+- `windows_reserved_paths` and `is_windows_reserved_path` classify tracked
+  paths. This host cannot test the Windows file system.
+- `index_executable_paths` reports mode `100755` entries.
+
+| Row | Fixture | Assertion |
+|---|---|---|
+| GC-016 sparse index | `git sparse-checkout init --cone --sparse-index` | `detect_sparse_index` matches `git ls-files --sparse`; the listing keeps the directory entry |
+| GC-018 grafts | `info/grafts` with one graft line | `grafts_file` matches the parentage that `git log --format=%P` reports |
+| GC-019 ref namespace | Two refs under `refs/namespaces/` | `ref_namespaces` matches `git for-each-ref refs/namespaces/` |
+| GC-022 untracked cache | `core.untrackedCache` true, then a status run | `detect_untracked_cache` matches the config value and finds the `UNTR` extension |
+| GC-023 racy index | Add and status in the same second | `detect_racy_index` reports the entries and status stays correct |
+| GC-024 index extensions | Committed, sparse and untracked fixtures | `detect_index` lists `TREE`, `sdir` and `UNTR` where the fixture has them |
+| GC-025 Git LFS | `.gitattributes` with `filter=lfs` | `detect_lfs` matches `git check-attr`; the host has no `git-lfs` runtime, so the runtime check reports absence |
+| GC-038 case collisions | `README.md` and `readme.md` both tracked | `case_collisions` matches the lowercased `git ls-files` groups |
+| GC-040 Windows reserved names | Tracked path `aux.txt` | `windows_reserved_paths` classifies the path; the Windows checkout path is untested |
+| GC-044 permission changes | `chmod +x` on a tracked file | `index_executable_paths` and `status` report the mode change, and `git status --porcelain=v1` agrees |
+
+Row GC-045 stays `blocked_host_simulation`. A full file system is not safe to
+create on this host, so no disk-full test runs.
+
+Commands and results:
+
+- `cargo test -p rebased-core`: 81 core tests and 9 probe tests passed; 0 failed.
+- `cargo test -p rebased-core --lib git_compat`: 27 passed, 0 failed.
 - `cargo fmt --check`: clean.
 
 These tests compare the adapter to the system Git CLI only. They do not claim

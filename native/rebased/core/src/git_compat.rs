@@ -16,8 +16,11 @@
 
 use std::fmt;
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
+
+use crate::index::{IndexEntry, IndexFile};
 
 /// A Git version with four numeric components.
 ///
@@ -617,6 +620,341 @@ pub fn list_remotes(repo: &Path) -> Result<Vec<RemoteUrl>, String> {
 pub fn ls_files(repo: &Path) -> Result<Vec<String>, String> {
     let output = git_repo_output(repo, &["ls-files"])?;
     Ok(output.lines().filter(|line| !line.is_empty()).map(str::to_string).collect())
+}
+
+/// Read the index file of `repo`.
+///
+/// The helper finds the index with `git rev-parse --git-path index` and reads
+/// the object ID length with `git rev-parse --show-object-format`. It returns
+/// `None` when the repository has no index yet. The parser never writes the
+/// index, so a read cannot expand a sparse index as a side effect.
+pub fn read_index(repo: &Path) -> Result<Option<IndexFile>, String> {
+    let git_path = git_repo_output(repo, &["rev-parse", "--git-path", "index"])?;
+    let path = Path::new(&git_path);
+    let path = if path.is_absolute() { path.to_path_buf() } else { repo.join(path) };
+    if !path.exists() {
+        return Ok(None);
+    }
+    let object_format = detect_object_format(repo)?;
+    let object_id_len = match object_format.as_str() {
+        "sha256" => 32,
+        _ => 20,
+    };
+    IndexFile::read(&path, object_id_len).map(Some)
+}
+
+/// Index facts that the read surfaces use.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IndexFacts {
+    /// Index version from the header.
+    pub version: u32,
+    /// Number of entries.
+    pub entries: usize,
+    /// Extension signatures in file order.
+    pub extensions: Vec<String>,
+    /// True when the `sdir` extension marks a sparse index.
+    pub sparse: bool,
+    /// Number of entries in the same second as the index file.
+    pub racy_entries: usize,
+}
+
+/// Read the index facts of `repo`. `None` means the repository has no index.
+pub fn detect_index(repo: &Path) -> Result<Option<IndexFacts>, String> {
+    let Some(index) = read_index(repo)? else {
+        return Ok(None);
+    };
+    Ok(Some(IndexFacts {
+        version: index.version,
+        entries: index.entries.len(),
+        extensions: index.extensions.iter().map(|extension| extension.signature.clone()).collect(),
+        sparse: index.is_sparse(),
+        racy_entries: index.racy_entries(),
+    }))
+}
+
+/// Racy-index facts of one repository.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RacyIndexFacts {
+    /// Index version from the header.
+    pub version: u32,
+    /// Number of entries.
+    pub entries: usize,
+    /// Number of entries in the same second as the index file.
+    pub racy_entries: usize,
+}
+
+/// Read the racy-index condition of `repo`. `None` means no index.
+pub fn detect_racy_index(repo: &Path) -> Result<Option<RacyIndexFacts>, String> {
+    let Some(index) = read_index(repo)? else {
+        return Ok(None);
+    };
+    Ok(Some(RacyIndexFacts {
+        version: index.version,
+        entries: index.entries.len(),
+        racy_entries: index.racy_entries(),
+    }))
+}
+
+/// True when `repo` has a sparse index (`sdir` extension).
+pub fn detect_sparse_index(repo: &Path) -> Result<bool, String> {
+    Ok(read_index(repo)?.is_some_and(|index| index.is_sparse()))
+}
+
+/// One line of `<git-dir>/info/grafts`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GraftEntry {
+    /// Commit whose parents the graft replaces.
+    pub commit: String,
+    /// Replacement parents in file order.
+    pub parents: Vec<String>,
+}
+
+/// Read the deprecated graft file of `repo`.
+///
+/// Git stores grafts in `<git-dir>/info/grafts`. The helper returns `None`
+/// when the file is absent or empty. Git 2.47 still honours the file and
+/// prints a deprecation hint on stderr.
+pub fn grafts_file(repo: &Path) -> Result<Option<Vec<GraftEntry>>, String> {
+    let git_path = git_repo_output(repo, &["rev-parse", "--git-path", "info/grafts"])?;
+    let path = Path::new(&git_path);
+    let path = if path.is_absolute() { path.to_path_buf() } else { repo.join(path) };
+    if !path.exists() {
+        return Ok(None);
+    }
+    let text = fs::read_to_string(&path).map_err(|error| format!("cannot read {}: {error}", path.display()))?;
+    let mut entries = Vec::new();
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let mut fields = line.split_whitespace();
+        let Some(commit) = fields.next() else {
+            continue;
+        };
+        entries.push(GraftEntry {
+            commit: commit.to_string(),
+            parents: fields.map(str::to_string).collect(),
+        });
+    }
+    if entries.is_empty() {
+        Ok(None)
+    } else {
+        Ok(Some(entries))
+    }
+}
+
+/// List the ref namespaces of `repo` from `refs/namespaces/`.
+///
+/// A Git namespace stores its refs under `refs/namespaces/<name>/refs/`. The
+/// helper returns each `<name>` once, in name order. An empty vector means the
+/// repository uses no namespace ref.
+pub fn ref_namespaces(repo: &Path) -> Result<Vec<String>, String> {
+    let output = git_repo_output(repo, &["for-each-ref", "--format=%(refname)", "refs/namespaces/"])?;
+    let mut namespaces = Vec::new();
+    for line in output.lines().filter(|line| !line.is_empty()) {
+        let Some(rest) = line.strip_prefix("refs/namespaces/") else {
+            continue;
+        };
+        let Some((name, _ref)) = rest.split_once("/refs/") else {
+            continue;
+        };
+        if !namespaces.iter().any(|existing| existing == name) {
+            namespaces.push(name.to_string());
+        }
+    }
+    namespaces.sort();
+    Ok(namespaces)
+}
+
+/// The untracked cache state of `repo`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UntrackedCacheFacts {
+    /// Value of `core.untrackedCache` when Git reports a boolean.
+    pub config: Option<bool>,
+    /// True when the index has the `UNTR` extension.
+    pub index_extension: bool,
+}
+
+/// Read `core.untrackedCache` and the index `UNTR` extension.
+///
+/// Git writes the `UNTR` extension only after a status run with the cache
+/// enabled. A true config without the extension means the cache is configured
+/// but not written yet.
+pub fn detect_untracked_cache(repo: &Path) -> Result<UntrackedCacheFacts, String> {
+    let config = match git_repo_output_optional(repo, &["config", "--bool", "core.untrackedCache"])? {
+        Some(value) => Some(parse_git_bool(value.trim(), "config --bool core.untrackedCache")?),
+        None => None,
+    };
+    let index_extension = read_index(repo)?.is_some_and(|index| index.has_extension("UNTR"));
+    Ok(UntrackedCacheFacts { config, index_extension })
+}
+
+/// Git LFS facts that a read surface can report.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LfsFacts {
+    /// Tracked paths whose `filter` attribute is `lfs`.
+    pub attribute_paths: Vec<String>,
+    /// `git lfs version` output when the extension is installed.
+    pub runtime: Option<String>,
+}
+
+/// Detect the Git LFS attributes and the `git-lfs` extension of `repo`.
+///
+/// The helper does not run a smudge filter and does not download an object.
+/// It reads `filter=lfs` from `git check-attr` and reports whether
+/// `git lfs version` succeeds. A missing extension leaves `runtime` as `None`.
+pub fn detect_lfs(repo: &Path) -> Result<LfsFacts, String> {
+    let paths = ls_files(repo)?;
+    let mut attribute_paths = Vec::new();
+    if !paths.is_empty() {
+        let mut child = Command::new("git")
+            .arg("-C")
+            .arg(repo)
+            .env("GIT_OPTIONAL_LOCKS", "0")
+            .args(["check-attr", "-z", "--stdin", "filter"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|error| format!("failed to run `git check-attr`: {error}"))?;
+        if let Some(mut stdin) = child.stdin.take() {
+            for path in &paths {
+                stdin
+                    .write_all(path.as_bytes())
+                    .and_then(|_| stdin.write_all(b"\0"))
+                    .map_err(|error| format!("cannot write to `git check-attr`: {error}"))?;
+            }
+        }
+        let output = child
+            .wait_with_output()
+            .map_err(|error| format!("cannot wait for `git check-attr`: {error}"))?;
+        if !output.status.success() {
+            return Err(format!(
+                "`git check-attr` failed in {}: {}",
+                repo.display(),
+                String::from_utf8_lossy(&output.stderr).trim()
+            ));
+        }
+        let mut fields = output.stdout.split(|byte| *byte == 0);
+        loop {
+            let (Some(path), Some(attribute), Some(value)) = (fields.next(), fields.next(), fields.next()) else {
+                break;
+            };
+            if path.is_empty() {
+                break;
+            }
+            if attribute == b"filter" && value == b"lfs" {
+                attribute_paths.push(String::from_utf8_lossy(path).into_owned());
+            }
+        }
+    }
+    let runtime = Command::new("git")
+        .arg("lfs")
+        .arg("version")
+        .output()
+        .ok()
+        .filter(|output| output.status.success())
+        .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_string())
+        .filter(|text| !text.is_empty());
+    Ok(LfsFacts { attribute_paths, runtime })
+}
+
+/// Paths that differ only by case.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CaseCollision {
+    /// Lowercase form that the paths share.
+    pub key: String,
+    /// Colliding paths in index order.
+    pub paths: Vec<String>,
+}
+
+/// Report tracked paths that collide when case is ignored.
+///
+/// The helper reads the index and groups paths by lowercase form. On a
+/// case-sensitive file system both paths can exist at once, so this is a real
+/// collision for a case-insensitive checkout.
+pub fn case_collisions(repo: &Path) -> Result<Vec<CaseCollision>, String> {
+    let Some(index) = read_index(repo)? else {
+        return Ok(Vec::new());
+    };
+    let mut groups: Vec<(String, Vec<String>)> = Vec::new();
+    for entry in &index.entries {
+        if entry.mode & 0o170000 == 0o040000 {
+            continue;
+        }
+        let key = entry.path.to_lowercase();
+        match groups.iter_mut().find(|(existing, _)| existing == &key) {
+            Some((_, paths)) => paths.push(entry.path.clone()),
+            None => groups.push((key, vec![entry.path.clone()])),
+        }
+    }
+    Ok(groups
+        .into_iter()
+        .filter(|(_, paths)| paths.len() > 1)
+        .map(|(key, paths)| CaseCollision { key, paths })
+        .collect())
+}
+
+/// True when a path component has a name that Windows reserves.
+///
+/// The check covers `CON`, `PRN`, `AUX`, `NUL`, `COM1` to `COM9`, `LPT1` to
+/// `LPT9`, a trailing dot or space, and the characters `<`, `>`, `:`, `"`,
+/// `|`, `?`, and `*`. It is a classification only. This Linux host cannot test
+/// the Windows file system behaviour.
+pub fn is_windows_reserved_path(path: &str) -> bool {
+    const RESERVED: &[&str] = &[
+        "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9", "LPT1", "LPT2", "LPT3", "LPT4",
+        "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+    ];
+    path.split('/').any(|component| {
+        if component.is_empty() {
+            return false;
+        }
+        if component.ends_with('.') || component.ends_with(' ') {
+            return true;
+        }
+        if component
+            .chars()
+            .any(|character| matches!(character, '<' | '>' | ':' | '"' | '|' | '?' | '*') || character.is_control())
+        {
+            return true;
+        }
+        let base = component.split('.').next().unwrap_or(component);
+        RESERVED.iter().any(|reserved| base.eq_ignore_ascii_case(reserved))
+    })
+}
+
+/// List tracked paths that Windows would reject.
+///
+/// The list gives review evidence only. It does not test a Windows checkout.
+pub fn windows_reserved_paths(repo: &Path) -> Result<Vec<String>, String> {
+    let paths = match read_index(repo)? {
+        Some(index) => index
+            .entries
+            .into_iter()
+            .filter(|entry| entry.mode & 0o170000 != 0o040000)
+            .map(|entry| entry.path)
+            .collect::<Vec<_>>(),
+        None => Vec::new(),
+    };
+    Ok(paths.into_iter().filter(|path| is_windows_reserved_path(path)).collect())
+}
+
+/// One index entry with executable mode information.
+pub fn index_executable_paths(repo: &Path) -> Result<Vec<String>, String> {
+    let Some(index) = read_index(repo)? else {
+        return Ok(Vec::new());
+    };
+    Ok(executable_paths_from_entries(&index.entries))
+}
+
+fn executable_paths_from_entries(entries: &[IndexEntry]) -> Vec<String> {
+    entries
+        .iter()
+        .filter(|entry| entry.mode & 0o111 != 0)
+        .map(|entry| entry.path.clone())
+        .collect()
 }
 
 /// One `refs/replace/` reference.
@@ -1341,5 +1679,294 @@ mod tests {
                 .join("\n"),
             raw_git(repo.path(), &["for-each-ref", "--format=%(refname) %(objectname)", "refs/replace/"])
         );
+    }
+
+    #[test]
+    fn gc_016_sparse_index_matches_sparse_listing() {
+        let Ok(_host) = host_git_version() else {
+            return;
+        };
+
+        let repo = TempRepo::new("gc016_sparse_index");
+        init_repo(repo.path(), None, None).expect("git init in a fresh directory");
+        std::fs::create_dir_all(repo.path().join("keep")).expect("create the keep directory");
+        std::fs::write(repo.path().join("keep/a.txt"), "a\n").expect("write keep/a.txt");
+        std::fs::create_dir_all(repo.path().join("outside")).expect("create the outside directory");
+        std::fs::write(repo.path().join("outside/b.txt"), "outside\n").expect("write outside/b.txt");
+        commit_all(repo.path(), "sparse source");
+
+        assert!(!detect_sparse_index(repo.path()).unwrap());
+        let init = Command::new("git")
+            .arg("-C")
+            .arg(repo.path())
+            .args(["sparse-checkout", "init", "--cone", "--sparse-index"])
+            .output()
+            .expect("run git sparse-checkout init");
+        if !init.status.success() {
+            return;
+        }
+        let set = Command::new("git")
+            .arg("-C")
+            .arg(repo.path())
+            .args(["sparse-checkout", "set", "keep"])
+            .output()
+            .expect("run git sparse-checkout set");
+        if !set.status.success() {
+            return;
+        }
+
+        assert!(
+            detect_sparse_index(repo.path()).unwrap(),
+            "the sdir extension must mark a sparse index"
+        );
+        let listed = raw_git(repo.path(), &["ls-files", "--sparse"]);
+        assert!(
+            listed.lines().any(|line| line.ends_with('/')),
+            "raw sparse listing lost the directory entry: {listed}"
+        );
+    }
+
+    #[test]
+    fn gc_018_graft_file_matches_git_log_parentage() {
+        let Ok(_host) = host_git_version() else {
+            return;
+        };
+
+        let repo = TempRepo::new("gc018_grafts");
+        init_repo(repo.path(), None, None).expect("git init in a fresh directory");
+        std::fs::write(repo.path().join("a.txt"), "a\n").expect("write a.txt");
+        commit_all(repo.path(), "graft A");
+        let grafted = raw_git(repo.path(), &["rev-parse", "HEAD"]);
+
+        raw_git(repo.path(), &["checkout", "-q", "--orphan", "other"]);
+        raw_git(repo.path(), &["rm", "-q", "-rf", "."]);
+        std::fs::write(repo.path().join("c.txt"), "c\n").expect("write c.txt");
+        commit_all(repo.path(), "graft C");
+        let child = raw_git(repo.path(), &["rev-parse", "HEAD"]);
+        raw_git(repo.path(), &["checkout", "-q", "master"]);
+
+        assert_eq!(grafts_file(repo.path()).unwrap(), None);
+        std::fs::create_dir_all(repo.path().join(".git/info")).expect("create info directory");
+        std::fs::write(repo.path().join(".git/info/grafts"), format!("{child} {grafted}\n")).expect("write the graft file");
+
+        let entries = grafts_file(repo.path()).unwrap().expect("the graft file is present");
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].commit, child);
+        assert_eq!(entries[0].parents, vec![grafted.clone()]);
+        assert_eq!(
+            raw_git(repo.path(), &["log", "-1", "--format=%H %P", &child]),
+            format!("{child} {grafted}")
+        );
+
+        let without = Command::new("git")
+            .arg("-C")
+            .arg(repo.path())
+            .env("GIT_GRAFT_FILE", "/dev/null")
+            .args(["log", "-1", "--format=%H %P", &child])
+            .output()
+            .expect("run git log without grafts");
+        assert!(without.status.success(), "{}", String::from_utf8_lossy(&without.stderr));
+        assert_eq!(String::from_utf8_lossy(&without.stdout).trim(), child);
+    }
+
+    #[test]
+    fn gc_019_ref_namespace_matches_for_each_ref() {
+        let Ok(_host) = host_git_version() else {
+            return;
+        };
+
+        let repo = TempRepo::new("gc019_namespace");
+        init_repo(repo.path(), None, None).expect("git init in a fresh directory");
+        std::fs::write(repo.path().join("a.txt"), "a\n").expect("write a.txt");
+        commit_all(repo.path(), "namespace source");
+        let oid = raw_git(repo.path(), &["rev-parse", "HEAD"]);
+
+        assert!(ref_namespaces(repo.path()).unwrap().is_empty());
+        raw_git(repo.path(), &["update-ref", "refs/namespaces/foo/refs/heads/main", &oid]);
+        raw_git(repo.path(), &["update-ref", "refs/namespaces/bar/refs/heads/main", &oid]);
+        assert_eq!(ref_namespaces(repo.path()).unwrap(), vec!["bar".to_string(), "foo".to_string()]);
+        assert_eq!(
+            raw_git(repo.path(), &["for-each-ref", "--format=%(refname)", "refs/namespaces/"]),
+            "refs/namespaces/bar/refs/heads/main\nrefs/namespaces/foo/refs/heads/main"
+        );
+    }
+
+    #[test]
+    fn gc_022_untracked_cache_matches_config_and_index() {
+        let Ok(_host) = host_git_version() else {
+            return;
+        };
+
+        let repo = TempRepo::new("gc022_untracked");
+        init_repo(repo.path(), None, None).expect("git init in a fresh directory");
+        std::fs::write(repo.path().join("a.txt"), "a\n").expect("write a.txt");
+        commit_all(repo.path(), "untracked source");
+        assert_eq!(detect_untracked_cache(repo.path()).unwrap().config, None);
+
+        raw_git(repo.path(), &["config", "core.untrackedCache", "true"]);
+        std::fs::write(repo.path().join("untracked.txt"), "untracked\n").expect("write the untracked file");
+        raw_git(repo.path(), &["status", "--porcelain"]);
+
+        let facts = detect_untracked_cache(repo.path()).unwrap();
+        assert_eq!(facts.config, Some(true));
+        assert!(facts.index_extension, "the status run must write the UNTR extension");
+        let index = detect_index(repo.path()).unwrap().expect("the index is present");
+        assert!(index.extensions.iter().any(|signature| signature == "UNTR"));
+    }
+
+    #[test]
+    fn gc_023_racy_index_keeps_status_correct() {
+        let Ok(_host) = host_git_version() else {
+            return;
+        };
+
+        let repo = TempRepo::new("gc023_racy");
+        init_repo(repo.path(), None, None).expect("git init in a fresh directory");
+        std::fs::write(repo.path().join("a.txt"), "a\n").expect("write a.txt");
+        commit_all(repo.path(), "racy source");
+        std::fs::write(repo.path().join("a.txt"), "a\nb\n").expect("write a second line");
+
+        let mut racy = 0;
+        for _ in 0..5 {
+            raw_git(repo.path(), &["add", "a.txt"]);
+            let index = detect_index(repo.path()).unwrap().expect("the index is present");
+            racy = index.racy_entries;
+            if racy > 0 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(racy > 0, "the fixture must have an entry in the same second as the index");
+
+        let status = raw_git(repo.path(), &["status", "--porcelain=v1"]);
+        assert!(status.is_empty() || status == "M  a.txt", "unexpected raw status: {status:?}");
+        let session = crate::repo::RepositorySession::open(repo.path()).expect("open the work tree");
+        assert_eq!(session.status().unwrap().is_empty(), status.is_empty());
+    }
+
+    #[test]
+    fn gc_024_index_extensions_match_known_fixture_state() {
+        let Ok(_host) = host_git_version() else {
+            return;
+        };
+
+        let repo = TempRepo::new("gc024_extensions");
+        init_repo(repo.path(), None, None).expect("git init in a fresh directory");
+        std::fs::write(repo.path().join("a.txt"), "a\n").expect("write a.txt");
+        commit_all(repo.path(), "extensions source");
+
+        let facts = detect_index(repo.path()).unwrap().expect("the index is present");
+        assert!(matches!(facts.version, 2 | 3));
+        assert_eq!(facts.entries, 1);
+        assert!(facts.extensions.iter().any(|signature| signature == "TREE"));
+        assert!(!facts.sparse);
+        assert_eq!(
+            facts.extensions.len(),
+            facts.extensions.iter().collect::<std::collections::BTreeSet<_>>().len()
+        );
+        for signature in &facts.extensions {
+            assert_eq!(signature.len(), 4);
+        }
+    }
+
+    #[test]
+    fn gc_025_lfs_attributes_without_runtime_match_git() {
+        let Ok(_host) = host_git_version() else {
+            return;
+        };
+
+        let repo = TempRepo::new("gc025_lfs");
+        init_repo(repo.path(), None, None).expect("git init in a fresh directory");
+        std::fs::write(repo.path().join(".gitattributes"), "*.bin filter=lfs diff=lfs merge=lfs -text\n").expect("write .gitattributes");
+        std::fs::write(repo.path().join("asset.bin"), "not a real lfs object\n").expect("write asset.bin");
+        std::fs::write(repo.path().join("plain.txt"), "plain\n").expect("write plain.txt");
+        commit_all(repo.path(), "lfs attributes");
+
+        let facts = detect_lfs(repo.path()).unwrap();
+        assert_eq!(facts.attribute_paths, vec!["asset.bin".to_string()]);
+        assert_eq!(
+            raw_git(repo.path(), &["check-attr", "filter", "--", "asset.bin"]),
+            "asset.bin: filter: lfs"
+        );
+        let runtime = Command::new("git").arg("lfs").arg("version").output().expect("run git lfs version");
+        assert_eq!(facts.runtime.is_some(), runtime.status.success());
+    }
+
+    #[test]
+    fn gc_038_case_collisions_match_ls_files() {
+        let Ok(_host) = host_git_version() else {
+            return;
+        };
+
+        let repo = TempRepo::new("gc038_case");
+        init_repo(repo.path(), None, None).expect("git init in a fresh directory");
+        std::fs::write(repo.path().join("README.md"), "upper\n").expect("write the upper path");
+        std::fs::write(repo.path().join("readme.md"), "lower\n").expect("write the lower path");
+        commit_all(repo.path(), "case collision");
+
+        assert_eq!(raw_git(repo.path(), &["ls-files"]), "README.md\nreadme.md");
+        let collisions = case_collisions(repo.path()).unwrap();
+        assert_eq!(collisions.len(), 1);
+        assert_eq!(collisions[0].key, "readme.md");
+        assert_eq!(collisions[0].paths, vec!["README.md".to_string(), "readme.md".to_string()]);
+        assert!(case_collisions(&repo.path().join("missing")).is_err());
+    }
+
+    #[test]
+    fn gc_040_windows_reserved_name_classification() {
+        let Ok(_host) = host_git_version() else {
+            return;
+        };
+
+        let repo = TempRepo::new("gc040_reserved");
+        init_repo(repo.path(), None, None).expect("git init in a fresh directory");
+        for name in ["CON", "aux.txt", "normal.txt", "trailing."] {
+            std::fs::write(repo.path().join(name), "x\n").expect("write the fixture path");
+        }
+        commit_all(repo.path(), "reserved names");
+
+        assert!(is_windows_reserved_path("CON"));
+        assert!(is_windows_reserved_path("aux.txt"));
+        assert!(is_windows_reserved_path("dir/NUL.txt"));
+        assert!(is_windows_reserved_path("trailing."));
+        assert!(is_windows_reserved_path("bad:name"));
+        assert!(!is_windows_reserved_path("normal.txt"));
+        assert_eq!(
+            windows_reserved_paths(repo.path()).unwrap(),
+            vec!["CON".to_string(), "aux.txt".to_string(), "trailing.".to_string()]
+        );
+    }
+
+    #[test]
+    fn gc_044_permission_bit_change_matches_git_status() {
+        let Ok(_host) = host_git_version() else {
+            return;
+        };
+        if !cfg!(unix) {
+            return;
+        }
+
+        let repo = TempRepo::new("gc044_permission");
+        init_repo(repo.path(), None, None).expect("git init in a fresh directory");
+        std::fs::write(repo.path().join("run.sh"), "#!/bin/sh\n").expect("write run.sh");
+        commit_all(repo.path(), "permission source");
+        assert!(index_executable_paths(repo.path()).unwrap().is_empty());
+
+        let path = repo.path().join("run.sh");
+        let mut permissions = std::fs::metadata(&path).expect("stat run.sh").permissions();
+        use std::os::unix::fs::PermissionsExt;
+        permissions.set_mode(0o755);
+        std::fs::set_permissions(&path, permissions).expect("set the executable bit");
+
+        assert_eq!(raw_git(repo.path(), &["status", "--porcelain=v1"]), "M run.sh");
+        assert!(
+            index_executable_paths(repo.path()).unwrap().is_empty(),
+            "the index keeps the old mode"
+        );
+        let session = crate::repo::RepositorySession::open(repo.path()).expect("open the work tree");
+        let status = session.status().unwrap();
+        assert_eq!(status.len(), 1);
+        assert_eq!(status[0].code(), [' ', 'M']);
+        assert_eq!(status[0].path, "run.sh");
     }
 }
