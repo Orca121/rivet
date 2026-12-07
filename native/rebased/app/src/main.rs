@@ -186,7 +186,9 @@ impl GitPanel {
                 let parent = detail.parents.first().cloned().or_else(|| session.empty_tree_oid().ok());
                 self.detail = Some(detail);
                 self.diff = match parent {
-                    Some(parent) => session.text_diff_lines(&parent, &summary.oid, None).unwrap_or_default(),
+                    Some(parent) => session
+                        .text_diff_lines_honoring_attributes(&parent, &summary.oid, None)
+                        .unwrap_or_default(),
                     None => Vec::new(),
                 };
             }

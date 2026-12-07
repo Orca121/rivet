@@ -302,9 +302,51 @@ impl RepositorySession {
     /// Read a text diff with the format of `git diff`.
     ///
     /// `path` limits the diff to one path. The output keeps the lines of Git
-    /// and is not trimmed.
+    /// and is not trimmed. This helper passes `--no-ext-diff`, so it ignores
+    /// an external diff program. Use [`Self::text_diff_honoring_attributes`]
+    /// when the diff must follow the repository configuration.
     pub fn text_diff(&self, old_rev: &str, new_rev: &str, path: Option<&str>) -> Result<String, RepoError> {
-        let mut args = vec!["diff", "--no-ext-diff", "--no-color", old_rev, new_rev, "--"];
+        self.diff_with_flags(&["--no-ext-diff"], old_rev, new_rev, path)
+    }
+
+    /// Read a text diff and parse it into the `DiffLine` model.
+    pub fn text_diff_lines(&self, old_rev: &str, new_rev: &str, path: Option<&str>) -> Result<Vec<DiffLine>, RepoError> {
+        let text = self.text_diff(old_rev, new_rev, path)?;
+        Ok(RepoDiff::parse(&text)?.diff_lines())
+    }
+
+    /// Read a text diff that follows the repository configuration.
+    ///
+    /// Unlike [`Self::text_diff`], this helper does not pass `--no-ext-diff`.
+    /// Git runs `diff.<driver>.command` or `diff.external` when configured.
+    pub fn text_diff_honoring_attributes(&self, old_rev: &str, new_rev: &str, path: Option<&str>) -> Result<String, RepoError> {
+        self.diff_with_flags(&[], old_rev, new_rev, path)
+    }
+
+    /// Read a text diff that follows the repository configuration and parse
+    /// it into the `DiffLine` model.
+    pub fn text_diff_lines_honoring_attributes(
+        &self,
+        old_rev: &str,
+        new_rev: &str,
+        path: Option<&str>,
+    ) -> Result<Vec<DiffLine>, RepoError> {
+        let text = self.text_diff_honoring_attributes(old_rev, new_rev, path)?;
+        Ok(RepoDiff::parse(&text)?.diff_lines())
+    }
+
+    /// Read a text diff with the text conversion driver of the path applied.
+    ///
+    /// This helper passes `--textconv`. Git uses `diff.<driver>.textconv` for
+    /// a path that `.gitattributes` assigns to the driver.
+    pub fn text_diff_with_textconv(&self, old_rev: &str, new_rev: &str, path: Option<&str>) -> Result<String, RepoError> {
+        self.diff_with_flags(&["--textconv"], old_rev, new_rev, path)
+    }
+
+    fn diff_with_flags(&self, flags: &[&str], old_rev: &str, new_rev: &str, path: Option<&str>) -> Result<String, RepoError> {
+        let mut args = vec!["diff"];
+        args.extend_from_slice(flags);
+        args.extend_from_slice(&["--no-color", old_rev, new_rev, "--"]);
         if let Some(path) = path {
             args.push(path);
         }
@@ -312,10 +354,28 @@ impl RepositorySession {
         String::from_utf8(output).map_err(|_| RepoError::Format("diff output is not valid UTF-8".to_string()))
     }
 
-    /// Read a text diff and parse it into the `DiffLine` model.
-    pub fn text_diff_lines(&self, old_rev: &str, new_rev: &str, path: Option<&str>) -> Result<Vec<DiffLine>, RepoError> {
-        let text = self.text_diff(old_rev, new_rev, path)?;
-        Ok(RepoDiff::parse(&text)?.diff_lines())
+    /// Read the content of `rev:path` with the Git filters applied.
+    ///
+    /// The read runs `git cat-file --filters`, so the content follows the
+    /// `filter` attributes and the `filter.<driver>` configuration.
+    pub fn filtered_blob(&self, rev: &str, path: &str) -> Result<Vec<u8>, RepoError> {
+        self.cat_file_with(&["--filters"], rev, path)
+    }
+
+    /// Read the content of `rev:path` with the text conversion driver applied.
+    ///
+    /// The read runs `git cat-file --textconv`, so the content follows the
+    /// `diff.<driver>.textconv` configuration.
+    pub fn textconv_blob(&self, rev: &str, path: &str) -> Result<Vec<u8>, RepoError> {
+        self.cat_file_with(&["--textconv"], rev, path)
+    }
+
+    fn cat_file_with(&self, mode: &[&str], rev: &str, path: &str) -> Result<Vec<u8>, RepoError> {
+        let spec = format!("{rev}:{path}");
+        let mut args = vec!["cat-file"];
+        args.extend_from_slice(mode);
+        args.push(&spec);
+        run_git(&self.path, &args)
     }
 
     /// Resolve the object ID of the empty tree in the object format of the
@@ -830,6 +890,96 @@ mod tests {
 
         let none = session.text_diff(&old, &new, Some("two.txt")).unwrap();
         assert!(none.is_empty(), "a path without changes has an empty diff: {none:?}");
+    }
+
+    #[test]
+    fn filtered_blob_matches_git_cat_file_filters() {
+        let dir = TempDir::new("filters");
+        init_repo(dir.path(), None, None).expect("git init in a fresh directory");
+        std::fs::write(dir.path().join(".gitattributes"), "*.txt filter=upper\n").expect("write .gitattributes");
+        raw_git(dir.path(), &["config", "filter.upper.clean", "tr a-z A-Z"]);
+        raw_git(dir.path(), &["config", "filter.upper.smudge", "tr A-Z a-z"]);
+        std::fs::write(dir.path().join("notes.txt"), "hello\n").expect("write notes.txt");
+        commit_all(dir.path(), "filtered");
+
+        let session = RepositorySession::open(dir.path()).unwrap();
+        let blob = session.filtered_blob("HEAD", "notes.txt").unwrap();
+        assert_eq!(blob, raw_git_bytes(dir.path(), &["cat-file", "--filters", "HEAD:notes.txt"]));
+        assert_eq!(String::from_utf8(blob).unwrap(), "hello\n");
+        assert_eq!(raw_git(dir.path(), &["show", "HEAD:notes.txt"]), "HELLO");
+    }
+
+    #[test]
+    fn textconv_blob_matches_git_cat_file_textconv() {
+        let dir = TempDir::new("textconv_blob");
+        init_repo(dir.path(), None, None).expect("git init in a fresh directory");
+        std::fs::write(dir.path().join(".gitattributes"), "*.up diff=updrv\n").expect("write .gitattributes");
+        raw_git(dir.path(), &["config", "diff.updrv.textconv", "git hash-object"]);
+        std::fs::write(dir.path().join("a.up"), "HELLO\n").expect("write a.up");
+        commit_all(dir.path(), "textconv");
+
+        let session = RepositorySession::open(dir.path()).unwrap();
+        let blob = session.textconv_blob("HEAD", "a.up").unwrap();
+        assert_eq!(blob, raw_git_bytes(dir.path(), &["cat-file", "--textconv", "HEAD:a.up"]));
+        let text = String::from_utf8(blob).unwrap();
+        assert_eq!(text, format!("{}\n", raw_git(dir.path(), &["hash-object", "a.up"])));
+        assert_ne!(text, "HELLO\n", "the textconv command replaced the plain content");
+    }
+
+    #[test]
+    fn honoring_diff_runs_the_external_diff_command() {
+        let dir = TempDir::new("external_diff");
+        init_repo(dir.path(), None, None).expect("git init in a fresh directory");
+        std::fs::write(dir.path().join(".gitattributes"), "*.ext diff=myext\n").expect("write .gitattributes");
+        std::fs::write(dir.path().join("a.ext"), "one\n").expect("write a.ext");
+        commit_all(dir.path(), "one");
+        std::fs::write(dir.path().join("a.ext"), "two\n").expect("change a.ext");
+        commit_all(dir.path(), "two");
+        raw_git(dir.path(), &["config", "diff.myext.command", "printf EXTERNAL-DIFF"]);
+
+        let session = RepositorySession::open(dir.path()).unwrap();
+        let old = raw_git(dir.path(), &["rev-parse", "HEAD~1"]);
+        let new = raw_git(dir.path(), &["rev-parse", "HEAD"]);
+
+        let honoring = session.text_diff_honoring_attributes(&old, &new, Some("a.ext")).unwrap();
+        let expected = String::from_utf8(raw_git_bytes(dir.path(), &["diff", "--no-color", &old, &new, "--", "a.ext"])).unwrap();
+        assert_eq!(honoring, expected);
+        assert_eq!(honoring, "EXTERNAL-DIFF");
+
+        let plain = session.text_diff(&old, &new, Some("a.ext")).unwrap();
+        assert!(
+            plain.starts_with("diff --git"),
+            "the no-ext helper keeps a structural diff: {plain}"
+        );
+        assert!(!plain.contains("EXTERNAL-DIFF"));
+    }
+
+    #[test]
+    fn textconv_diff_matches_git_diff_textconv() {
+        let dir = TempDir::new("textconv_diff");
+        init_repo(dir.path(), None, None).expect("git init in a fresh directory");
+        std::fs::write(dir.path().join(".gitattributes"), "*.up diff=updrv\n").expect("write .gitattributes");
+        raw_git(dir.path(), &["config", "diff.updrv.textconv", "git hash-object"]);
+        std::fs::write(dir.path().join("a.up"), "HELLO\n").expect("write a.up");
+        commit_all(dir.path(), "old");
+        std::fs::write(dir.path().join("a.up"), "BYE\n").expect("change a.up");
+        commit_all(dir.path(), "new");
+
+        let session = RepositorySession::open(dir.path()).unwrap();
+        let old = raw_git(dir.path(), &["rev-parse", "HEAD~1"]);
+        let new = raw_git(dir.path(), &["rev-parse", "HEAD"]);
+
+        let text = session.text_diff_with_textconv(&old, &new, Some("a.up")).unwrap();
+        let expected = String::from_utf8(raw_git_bytes(
+            dir.path(),
+            &["diff", "--textconv", "--no-color", &old, &new, "--", "a.up"],
+        ))
+        .unwrap();
+        assert_eq!(text, expected);
+        let old_blob = raw_git(dir.path(), &["rev-parse", "HEAD~1:a.up"]);
+        let new_blob = raw_git(dir.path(), &["rev-parse", "HEAD:a.up"]);
+        assert!(text.contains(&format!("-{old_blob}")), "textconv ran on the old blob: {text}");
+        assert!(text.contains(&format!("+{new_blob}")), "textconv ran on the new blob: {text}");
     }
 
     #[test]
