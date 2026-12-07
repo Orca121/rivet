@@ -1,8 +1,12 @@
 //! Git CLI compatibility adapter for the M0 kill-gate slice.
 //!
 //! This module detects the host Git version and the refs and object formats of
-//! a repository through the `git` executable. It is the read adapter named
-//! `git-cli`. It does not link `gix` and it does not write repository data.
+//! a repository through the `git` executable. It is the adapter named
+//! `git-cli`. It does not link `gix`.
+//!
+//! Detection is read-only. The write helpers (`init_repo`, `init_bare_repo`,
+//! and `migrate_ref_format`) drive the Git CLI to scaffold matrix fixtures.
+//! They are not a Rust reimplementation of repository writes.
 //!
 //! The version gates match `GitVersionSpecialty.kt` for the rows of the Git
 //! compatibility matrix that need one.
@@ -189,8 +193,24 @@ pub fn detect_repo(repo: &Path) -> Result<RepoGitFacts, String> {
 /// `--object-format=<value>` when present. The Git CLI rejects a format that
 /// the host does not support, and the error is returned to the caller.
 pub fn init_repo(dir: &Path, ref_format: Option<&str>, object_format: Option<&str>) -> Result<(), String> {
+    run_init(dir, false, ref_format, object_format)
+}
+
+/// Create a bare repository with `git init --bare`.
+///
+/// `ref_format` becomes `--ref-format=<value>` and `object_format` becomes
+/// `--object-format=<value>` when present. The Git CLI rejects a format that
+/// the host does not support, and the error is returned to the caller.
+pub fn init_bare_repo(dir: &Path, ref_format: Option<&str>, object_format: Option<&str>) -> Result<(), String> {
+    run_init(dir, true, ref_format, object_format)
+}
+
+fn run_init(dir: &Path, bare: bool, ref_format: Option<&str>, object_format: Option<&str>) -> Result<(), String> {
     let mut command = Command::new("git");
     command.arg("init");
+    if bare {
+        command.arg("--bare");
+    }
     if let Some(value) = ref_format {
         command.arg(format!("--ref-format={value}"));
     }
@@ -199,12 +219,36 @@ pub fn init_repo(dir: &Path, ref_format: Option<&str>, object_format: Option<&st
     }
     command.arg(dir);
 
-    let output = command.output().map_err(|error| format!("failed to run `git init`: {error}"))?;
+    let invocation = if bare { "git init --bare" } else { "git init" };
+    let output = command.output().map_err(|error| format!("failed to run `{invocation}`: {error}"))?;
     if !output.status.success() {
         return Err(format!(
-            "`git init` failed in {}: {}",
+            "`{invocation}` failed in {}: {}",
             dir.display(),
             String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    Ok(())
+}
+
+/// Migrate the refs backend of `repo` with
+/// `git refs migrate --ref-format=<ref_format>`.
+///
+/// The Git CLI rejects an unsupported target format or a repository with
+/// reflogs, and the failure carries both stderr and stdout to the caller.
+pub fn migrate_ref_format(repo: &Path, ref_format: &str) -> Result<(), String> {
+    let format_arg = format!("--ref-format={ref_format}");
+    let args = ["refs", "migrate", format_arg.as_str()];
+    let output = run_git(repo, &args)?;
+    if !output.status.success() {
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(format!(
+            "`git {}` failed in {}: stderr: {}; stdout: {}",
+            args.join(" "),
+            repo.display(),
+            stderr.trim(),
+            stdout.trim()
         ));
     }
     Ok(())
@@ -408,5 +452,84 @@ mod tests {
         assert_eq!(object_format, raw_git(repo.path(), &["rev-parse", "--show-object-format"]));
         assert_eq!(object_format, "sha256");
         assert_eq!(detect_repo(repo.path()).unwrap().object_format, "sha256");
+    }
+
+    #[test]
+    fn gc_005_write_reftable_repo_matches_git_cli() {
+        let Ok(_host) = host_git_version() else {
+            return;
+        };
+
+        let repo = TempRepo::new("gc005_write_reftable");
+        if init_repo(repo.path(), Some("reftable"), None).is_err() {
+            return;
+        }
+
+        let facts = detect_repo(repo.path()).unwrap();
+        assert_eq!(facts.ref_format, "reftable");
+        assert_eq!(facts.ref_format, raw_git(repo.path(), &["rev-parse", "--show-ref-format"]));
+        assert_eq!(facts.object_format, raw_git(repo.path(), &["rev-parse", "--show-object-format"]));
+    }
+
+    #[test]
+    fn gc_006_write_migrate_ref_format_matches_git_cli() {
+        let Ok(_host) = host_git_version() else {
+            return;
+        };
+
+        let repo = TempRepo::new("gc006_write_migrate");
+        init_repo(repo.path(), None, None).expect("git init in a fresh directory");
+        assert_eq!(detect_ref_format(repo.path()).unwrap(), "files");
+
+        if migrate_ref_format(repo.path(), "reftable").is_err() {
+            // A host whose `git refs migrate` cannot run on an empty repository
+            // may still support migration once a commit exists.
+            raw_git(
+                repo.path(),
+                &["-c", "user.email=a@b.c", "-c", "user.name=t", "commit", "--allow-empty", "-m", "t"],
+            );
+            if migrate_ref_format(repo.path(), "reftable").is_err() {
+                return;
+            }
+        }
+
+        let facts = detect_repo(repo.path()).unwrap();
+        assert_eq!(facts.ref_format, "reftable");
+        assert_eq!(facts.ref_format, raw_git(repo.path(), &["rev-parse", "--show-ref-format"]));
+    }
+
+    #[test]
+    fn gc_007_write_sha256_reftable_repo_matches_git_cli() {
+        let Ok(_host) = host_git_version() else {
+            return;
+        };
+
+        let repo = TempRepo::new("gc007_write_sha256_reftable");
+        if init_repo(repo.path(), Some("reftable"), Some("sha256")).is_err() {
+            return;
+        }
+
+        let facts = detect_repo(repo.path()).unwrap();
+        assert_eq!(facts.ref_format, "reftable");
+        assert_eq!(facts.object_format, "sha256");
+        assert_eq!(facts.ref_format, raw_git(repo.path(), &["rev-parse", "--show-ref-format"]));
+        assert_eq!(facts.object_format, raw_git(repo.path(), &["rev-parse", "--show-object-format"]));
+    }
+
+    #[test]
+    fn gc_008_write_bare_repo_matches_git_cli() {
+        let Ok(_host) = host_git_version() else {
+            return;
+        };
+
+        let repo = TempRepo::new("gc008_write_bare");
+        init_bare_repo(repo.path(), None, None).expect("git init --bare in a fresh directory");
+        assert_eq!(raw_git(repo.path(), &["rev-parse", "--is-bare-repository"]), "true");
+
+        let facts = detect_repo(repo.path()).unwrap();
+        assert_eq!(facts.ref_format, raw_git(repo.path(), &["rev-parse", "--show-ref-format"]));
+        assert_eq!(facts.ref_format, "files");
+        assert_eq!(facts.object_format, raw_git(repo.path(), &["rev-parse", "--show-object-format"]));
+        assert_eq!(facts.object_format, "sha1");
     }
 }
