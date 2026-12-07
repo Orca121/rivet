@@ -1,0 +1,56 @@
+# cargo-deny configuration for the M0 kill gate.
+# Validate this file with `cargo deny check` on a machine with a working crate
+# CDN. This tree could not run cargo-deny. See evidence/reports/licence-scan.md.
+
+[graph]
+# The lock is a cross-platform supergraph. Check all four target triples so
+# the Linux font stack is covered. No GPL-prone crate is hidden.
+targets = [
+    "x86_64-pc-windows-gnu",
+    "x86_64-unknown-linux-gnu",
+    "x86_64-apple-darwin",
+    "aarch64-apple-darwin",
+]
+
+[advisories]
+yanked = "deny"
+ignore = []
+
+[licenses]
+# An allow list. LGPL and GPL are NOT here. MPL-2.0 entered on 2026-12-07 by
+# an explicit decision: it is a file-level copyleft, and three crates reach
+# gpui under it (cbindgen, dwrote, option-ext). See
+# evidence/reports/licence-scan.md and HOW_TO_REVIEW.md.
+# The two crates that offer a GPL or LGPL option also offer Apache-2.0 or
+# MIT, so their OR expression resolves through a permissive branch. If a
+# future upgrade drops that branch, this check must fail.
+# Do not widen this list without a note in HOW_TO_REVIEW.md.
+allow = [
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "MIT",
+    "MIT-0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "0BSD",
+    "Unlicense",
+    "Unicode-3.0",
+    "Unicode-DFS-2016",
+    "CC0-1.0",
+    "BSL-1.0",
+    "MPL-2.0",
+]
+confidence-threshold = 0.8
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+highlight = "all"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

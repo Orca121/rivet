@@ -1,0 +1,56 @@
+{
+  "schema_version": 1,
+  "generated_at": null,
+  "generator": "static-seed",
+  "oracle_commit": "578a2c695f5f8696fbc2da4754474493e6e918eb",
+  "matrix_ref": "FEATURE_MATRIX.md",
+  "coverage": {
+    "matrix_rows": 93,
+    "exported_items": 0,
+    "complete": false
+  },
+  "sources": [
+    {
+      "kind": "plugin_xml",
+      "path": "plugins/git4idea/backend/resources/intellij.vcs.git.backend.xml",
+      "actions": 125,
+      "groups": 44,
+      "note": "static count"
+    },
+    {
+      "kind": "plugin_xml",
+      "path": "plugins/git4idea/frontend/resources/intellij.vcs.git.frontend.xml",
+      "actions": 1,
+      "groups": 2,
+      "note": "static count"
+    },
+    {
+      "kind": "plugin_xml",
+      "path": "platform/vcs/plugin/resources/META-INF/plugin.xml",
+      "actions": 0,
+      "groups": 0,
+      "note": "static count"
+    },
+    {
+      "kind": "product_layout",
+      "path": "platform/build-scripts/src/org/jetbrains/intellij/build/BaseIdeaProperties.kt",
+      "note": "REBASED_BUNDLED_PLUGINS at line 13"
+    },
+    {
+      "kind": "product_layout",
+      "path": "platform/build-scripts/src/org/jetbrains/intellij/build/productLayout/ProductModulesLayout.kt",
+      "note": "DEFAULT_BUNDLED_PLUGINS at line 93"
+    },
+    {
+      "kind": "module_set",
+      "path": "platform/build-scripts/src/org/jetbrains/intellij/build/productLayout/CommunityModuleSets.kt",
+      "note": "ideCommon() at line 434"
+    },
+    {
+      "kind": "test_data",
+      "path": "platform/vcs-log/graph/testData/",
+      "note": "8 directories; graph differential fixtures"
+    }
+  ],
+  "items": []
+}

@@ -1,0 +1,16 @@
+[package]
+name = "rebased-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "UI-independent data models for the M0 GPUI kill-gate slice."
+
+[lints]
+workspace = true
+
+# The core crate has no [dependencies]. It is pure std, so it builds and tests
+# offline. The probe binary uses raw OS FFI and adds no crate to the tree.
+[[bin]]
+name = "probe"
+path = "src/bin/probe.rs"

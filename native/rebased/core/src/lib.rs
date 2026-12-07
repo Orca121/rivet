@@ -1,0 +1,15 @@
+//! Data models for the M0 GPUI kill-gate slice.
+//!
+//! This crate has no UI dependency. It holds the four data models that the
+//! GPUI surfaces render: a virtual log, a large file view, a line diff and a
+//! three-way merge.
+
+pub mod diff;
+pub mod file;
+pub mod log;
+pub mod merge;
+
+pub use diff::{diff_lines, DiffLine};
+pub use file::{LargeFile, SampleFile};
+pub use log::{VirtualLog, DEFAULT_LOG_LINES};
+pub use merge::{merge, MergeError, MergeHunk, MergeResult, Resolution};
