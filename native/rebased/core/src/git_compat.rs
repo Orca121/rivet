@@ -619,6 +619,44 @@ pub fn ls_files(repo: &Path) -> Result<Vec<String>, String> {
     Ok(output.lines().filter(|line| !line.is_empty()).map(str::to_string).collect())
 }
 
+/// One `refs/replace/` reference.
+///
+/// `name` is the short reference name. `target` is the object that replaces
+/// the original object named by the suffix of `name`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReplaceRef {
+    pub name: String,
+    pub target: String,
+}
+
+/// List the replace references of `repo`.
+///
+/// The helper runs `git for-each-ref refs/replace/`, so it works for the
+/// `files` and `reftable` refs backends. An empty vector means Git reads the
+/// original objects.
+pub fn replace_refs(repo: &Path) -> Result<Vec<ReplaceRef>, String> {
+    let output = git_repo_output(repo, &["for-each-ref", "--format=%(refname) %(objectname)", "refs/replace/"])?;
+    Ok(output
+        .lines()
+        .filter(|line| !line.is_empty())
+        .map(|line| {
+            let (name, target) = line.split_once(' ').ok_or_else(|| format!("unexpected replace ref line: {line}"))?;
+            Ok(ReplaceRef {
+                name: name.to_string(),
+                target: target.to_string(),
+            })
+        })
+        .collect::<Result<Vec<_>, String>>()?)
+}
+
+/// Read `core.fsmonitor` of `repo`. `None` means the key is not set.
+///
+/// Git 2.36 or later accepts the boolean form. An older Git accepts only a
+/// hook path, so the value is returned unchanged.
+pub fn detect_fsmonitor(repo: &Path) -> Result<Option<String>, String> {
+    git_repo_output_optional(repo, &["config", "--get", "core.fsmonitor"])
+}
+
 /// Read all repository facts that the `git-cli` adapter exposes.
 pub fn detect_repo(repo: &Path) -> Result<RepoGitFacts, String> {
     Ok(RepoGitFacts {
@@ -1236,5 +1274,72 @@ mod tests {
         let listed = sparse_checkout_list(repo.path()).unwrap().expect("sparse checkout is enabled");
         assert_eq!(listed, vec!["keep".to_string()]);
         assert_eq!(listed.join("\n"), raw_git(repo.path(), &["sparse-checkout", "list"]));
+    }
+
+    #[test]
+    fn gc_021_fsmonitor_matches_git_config() {
+        let Ok(_host) = host_git_version() else {
+            return;
+        };
+
+        let repo = TempRepo::new("gc021_fsmonitor");
+        init_repo(repo.path(), None, None).expect("git init in a fresh directory");
+        assert_eq!(detect_fsmonitor(repo.path()).unwrap(), None);
+
+        raw_git(repo.path(), &["config", "core.fsmonitor", "true"]);
+        assert_eq!(detect_fsmonitor(repo.path()).unwrap(), Some("true".to_string()));
+        assert_eq!(
+            detect_fsmonitor(repo.path()).unwrap().unwrap(),
+            raw_git(repo.path(), &["config", "--get", "core.fsmonitor"])
+        );
+
+        raw_git(repo.path(), &["config", "core.fsmonitor", ".git/hooks/fsmonitor-watchman"]);
+        assert_eq!(
+            detect_fsmonitor(repo.path()).unwrap(),
+            Some(".git/hooks/fsmonitor-watchman".to_string())
+        );
+    }
+
+    #[test]
+    fn gc_017_replace_refs_match_git_for_each_ref() {
+        let Ok(_host) = host_git_version() else {
+            return;
+        };
+
+        let repo = TempRepo::new("gc017_replace_refs");
+        init_repo(repo.path(), None, None).expect("git init in a fresh directory");
+        std::fs::write(repo.path().join("a.txt"), "original\n").expect("write a.txt");
+        commit_all(repo.path(), "original subject");
+        let original = raw_git(repo.path(), &["rev-parse", "HEAD"]);
+
+        std::fs::write(repo.path().join("b.txt"), "replacement\n").expect("write b.txt");
+        raw_git(repo.path(), &["add", "-A"]);
+        let tree = raw_git(repo.path(), &["write-tree"]);
+        let replacement = raw_git(
+            repo.path(),
+            &[
+                "-c",
+                "user.name=Rebased",
+                "-c",
+                "user.email=rebased@example.invalid",
+                "commit-tree",
+                &tree,
+                "-m",
+                "replacement subject",
+            ],
+        );
+        raw_git(repo.path(), &["replace", &original, &replacement]);
+
+        let refs = replace_refs(repo.path()).unwrap();
+        assert_eq!(refs.len(), 1);
+        assert_eq!(refs[0].name, format!("refs/replace/{original}"));
+        assert_eq!(refs[0].target, replacement);
+        assert_eq!(
+            refs.iter()
+                .map(|reference| format!("{} {}", reference.name, reference.target))
+                .collect::<Vec<_>>()
+                .join("\n"),
+            raw_git(repo.path(), &["for-each-ref", "--format=%(refname) %(objectname)", "refs/replace/"])
+        );
     }
 }

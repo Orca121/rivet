@@ -104,3 +104,41 @@ Commands and results:
 - `cargo fmt --check`: clean.
 - `cargo test -p rebased-core --lib git_compat`: 15 passed, 0 failed (the 9 existing tests plus 6 new tests).
 - `cargo test -p rebased-core`: 35 core tests and 9 probe tests, all passed.
+
+## Remaining M1 read fixtures
+
+Date: 2026-12-07 (Asia/Shanghai).
+
+New `git-cli` detectors in `core/src/git_compat.rs`:
+
+- `replace_refs` with `git for-each-ref --format=%(refname) %(objectname) refs/replace/`.
+  The result is backend-neutral for `files` and `reftable`.
+- `detect_fsmonitor` with `git config --get core.fsmonitor`. It returns `None`
+  when the key is absent and the raw value otherwise.
+
+`RepositorySession::commit_count` uses `git rev-list --count <start>` so a
+surface can show the total and its residency limit.
+
+New differential tests compare the adapter with raw Git CLI output on the same
+fixture:
+
+| Row | Fixture | Assertion |
+|---|---|---|
+| GC-017 replace refs | Commit `A`, a tree-compatible replacement commit `B`, `git replace A B` | `replace_refs` matches `for-each-ref`; `session.log` reads `B`; `git --no-replace-objects log` reads `A` |
+| GC-021 fsmonitor | `core.fsmonitor` set to `true`, then to a hook path | `detect_fsmonitor` matches `git config --get` |
+| GC-028 CRLF | `*.txt text eol=crlf`, then a two-commit history | `filtered_blob` matches `git cat-file --filters` and contains CRLF; the parsed diff matches `git diff` |
+| GC-037 long paths | 22 nested path segments, over 260 bytes | status and log read; `ls_files` keeps the path; `filtered_blob` reads it |
+| GC-041 corrupt objects | Loose blob and loose commit overwritten with a short invalid object | `filtered_blob`, `text_diff`, `log` and `commit_detail` return `RepoError::Git` |
+| GC-042 lock files | Stale `.git/index.lock` plus an untracked file | `status` and `log` still read because the adapter sets `GIT_OPTIONAL_LOCKS=0` |
+
+GC-040 Windows reserved names stays open. This Linux host cannot create the
+reserved names, so no test runs.
+
+Commands and results:
+
+- `cargo test -p rebased-core`: 67 core tests and 9 probe tests passed; 0 failed.
+- `cargo test -p rebased-core --lib git_compat`: 17 passed, 0 failed.
+- `cargo fmt --check`: clean.
+
+These tests compare the adapter to the system Git CLI only. They do not claim
+original-versus-Rust parity, and the original IDE remains unavailable.

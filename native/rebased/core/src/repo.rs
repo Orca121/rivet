@@ -843,6 +843,7 @@ mod tests {
         let (dir, session) = init_with_commits("log");
         let all = session.log(0, 1000).unwrap();
         assert_eq!(all.len(), 3);
+        assert_eq!(session.commit_count().unwrap(), 3);
         assert_eq!(raw_git(dir.path(), &["rev-list", "--count", "HEAD"]), "3");
         assert_eq!(all[0].oid, raw_git(dir.path(), &["rev-parse", "HEAD"]));
         assert_eq!(all[0].subject, "third commit");
@@ -1396,6 +1397,193 @@ mod tests {
             .join("\n");
         assert_eq!(rendered, raw);
         assert!(remotes.iter().any(|remote| remote.name == "mirror"));
+    }
+
+    #[test]
+    fn gc_028_crlf_attributes_match_git_cli() {
+        let Ok(_host) = host_git_version() else {
+            return;
+        };
+        let dir = TempDir::new("gc028_crlf");
+        init_repo(dir.path(), None, None).expect("git init in a fresh directory");
+        std::fs::write(dir.path().join(".gitattributes"), "*.txt text eol=crlf\n").expect("write .gitattributes");
+        std::fs::write(dir.path().join("a.txt"), "one\ntwo\n").expect("write a.txt");
+        commit_all(dir.path(), "first");
+        let session = RepositorySession::open(dir.path()).expect("open the work tree");
+
+        let filtered = session.filtered_blob("HEAD", "a.txt").expect("read the filtered blob");
+        assert_eq!(
+            filtered,
+            raw_git_bytes(dir.path(), &["cat-file", "--filters", "HEAD:a.txt"]),
+            "the filtered read must match git cat-file --filters"
+        );
+        assert!(
+            filtered.windows(2).any(|window| window == b"\r\n"),
+            "eol=crlf must produce CRLF on checkout: {filtered:?}"
+        );
+
+        std::fs::write(dir.path().join("a.txt"), "one\ntwo\nthree\n").expect("extend a.txt");
+        commit_all(dir.path(), "second");
+        let text = session
+            .text_diff_honoring_attributes("HEAD~1", "HEAD", Some("a.txt"))
+            .expect("read the text diff");
+        assert_eq!(
+            text.trim_end_matches('\n'),
+            raw_git(dir.path(), &["diff", "--no-color", "HEAD~1", "HEAD", "--", "a.txt"])
+        );
+        let lines = session
+            .text_diff_lines_honoring_attributes("HEAD~1", "HEAD", Some("a.txt"))
+            .expect("parse the text diff");
+        assert!(
+            lines.iter().any(|line| matches!(line, DiffLine::Added(text) if text == "three")),
+            "the parsed diff must show the added line: {lines:?}"
+        );
+    }
+
+    #[test]
+    fn gc_017_replace_refs_choose_the_replaced_object() {
+        let Ok(_host) = host_git_version() else {
+            return;
+        };
+        let dir = TempDir::new("gc017_replace");
+        init_repo(dir.path(), None, None).expect("git init in a fresh directory");
+        std::fs::write(dir.path().join("a.txt"), "original\n").expect("write a.txt");
+        commit_all(dir.path(), "original subject");
+        let original = raw_git(dir.path(), &["rev-parse", "HEAD"]);
+
+        std::fs::write(dir.path().join("b.txt"), "replacement\n").expect("write b.txt");
+        raw_git(dir.path(), &["add", "-A"]);
+        let tree = raw_git(dir.path(), &["write-tree"]);
+        let replacement = raw_git(
+            dir.path(),
+            &[
+                "-c",
+                "user.name=Maintainer",
+                "-c",
+                "user.email=maintainer@example.invalid",
+                "commit-tree",
+                &tree,
+                "-m",
+                "replacement subject",
+            ],
+        );
+        raw_git(dir.path(), &["replace", &original, &replacement]);
+
+        let refs = crate::git_compat::replace_refs(dir.path()).expect("list replace refs");
+        assert_eq!(refs.len(), 1);
+        assert_eq!(refs[0].name, format!("refs/replace/{original}"));
+        assert_eq!(refs[0].target, replacement);
+
+        let session = RepositorySession::open(dir.path()).expect("open the work tree");
+        let log = session.log(0, 1).expect("read the log through replacements");
+        assert_eq!(log[0].oid, original, "git log keeps the original object ID");
+        assert_eq!(log[0].subject, "replacement subject", "git log follows the replacement by default");
+        assert_eq!(
+            raw_git(dir.path(), &["--no-replace-objects", "log", "-1", "--format=%s"]),
+            "original subject",
+            "--no-replace-objects must show the original commit"
+        );
+    }
+
+    #[test]
+    fn gc_041_corrupt_blob_returns_an_error() {
+        let Ok(_host) = host_git_version() else {
+            return;
+        };
+        let (dir, session) = init_with_commits("gc041_corrupt_blob");
+        let oid = raw_git(dir.path(), &["rev-parse", "HEAD:one.txt"]);
+        corrupt_object(dir.path(), &oid);
+        assert!(
+            matches!(session.filtered_blob("HEAD", "one.txt"), Err(RepoError::Git { .. })),
+            "a corrupt blob must return an error"
+        );
+        assert!(
+            matches!(session.text_diff("HEAD~1", "HEAD", Some("one.txt")), Err(RepoError::Git { .. })),
+            "a diff over a corrupt blob must return an error"
+        );
+    }
+
+    #[test]
+    fn gc_041_corrupt_commit_returns_an_error() {
+        let Ok(_host) = host_git_version() else {
+            return;
+        };
+        let dir = TempDir::new("gc041_corrupt_commit");
+        init_repo(dir.path(), None, None).expect("git init in a fresh directory");
+        std::fs::write(dir.path().join("a.txt"), "data\n").expect("write a.txt");
+        commit_all(dir.path(), "corrupt me");
+        let oid = raw_git(dir.path(), &["rev-parse", "HEAD"]);
+        corrupt_object(dir.path(), &oid);
+        let session = RepositorySession::open(dir.path()).expect("open the work tree");
+        assert!(
+            matches!(session.log(0, 1), Err(RepoError::Git { .. })),
+            "a corrupt commit must return an error from log"
+        );
+        assert!(
+            matches!(session.commit_detail(&oid), Err(RepoError::Git { .. })),
+            "a corrupt commit must return an error from commit_detail"
+        );
+    }
+
+    #[test]
+    fn gc_042_stale_index_lock_does_not_block_reads() {
+        let Ok(_host) = host_git_version() else {
+            return;
+        };
+        let (dir, session) = init_with_commits("gc042_lock");
+        let git_dir = PathBuf::from(raw_git(dir.path(), &["rev-parse", "--git-dir"]));
+        let git_dir = if git_dir.is_absolute() { git_dir } else { dir.path().join(git_dir) };
+        let lock = git_dir.join("index.lock");
+        std::fs::write(&lock, "stale lock\n").expect("write index.lock");
+        std::fs::write(dir.path().join("untracked.txt"), "new\n").expect("write an untracked file");
+
+        let status = session.status().expect("status must read with a stale index.lock");
+        assert_eq!(status.len(), 1, "the untracked file must be reported: {status:?}");
+        let log = session.log(0, 10).expect("log must read with a stale index.lock");
+        assert_eq!(log.len(), 3);
+        std::fs::remove_file(&lock).expect("remove index.lock");
+    }
+
+    #[test]
+    fn gc_037_long_paths_match_git_cli() {
+        let Ok(_host) = host_git_version() else {
+            return;
+        };
+        let dir = TempDir::new("gc037_long_path");
+        init_repo(dir.path(), None, None).expect("git init in a fresh directory");
+        let mut relative = PathBuf::new();
+        for index in 0..22 {
+            relative.push(format!("segment-{index:02}-padding"));
+        }
+        let file = relative.join("long.txt");
+        let path = file.to_string_lossy().into_owned();
+        assert!(
+            path.len() > 260,
+            "the fixture path must pass the Windows MAX_PATH limit: {}",
+            path.len()
+        );
+        std::fs::create_dir_all(dir.path().join(&relative)).expect("create the long directory chain");
+        std::fs::write(dir.path().join(&file), "long path\n").expect("write the long path");
+        commit_all(dir.path(), "long path");
+
+        let session = RepositorySession::open(dir.path()).expect("open the work tree");
+        assert_eq!(session.status().expect("status of the long path"), Vec::new());
+        assert_eq!(session.log(0, 10).expect("log of the long path").len(), 1);
+        let files = crate::git_compat::ls_files(dir.path()).expect("ls-files");
+        assert!(files.iter().any(|entry| entry == &path), "ls_files lost the long path");
+        assert_eq!(session.filtered_blob("HEAD", &path).expect("read the long path"), b"long path\n");
+    }
+
+    fn corrupt_object(repo: &Path, oid: &str) {
+        let git_dir = PathBuf::from(raw_git(repo, &["rev-parse", "--git-dir"]));
+        let git_dir = if git_dir.is_absolute() { git_dir } else { repo.join(git_dir) };
+        let path = git_dir.join("objects").join(&oid[..2]).join(&oid[2..]);
+        let mut permissions = std::fs::metadata(&path).expect("read the object permissions").permissions();
+        if permissions.readonly() {
+            permissions.set_readonly(false);
+            std::fs::set_permissions(&path, permissions).expect("make the object writable");
+        }
+        std::fs::write(&path, b"corrupt object\n").expect("overwrite the object file");
     }
 
     #[test]
