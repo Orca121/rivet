@@ -98,7 +98,7 @@
       "aspirational_100x": false,
       "lower_bound": null,
       "status": "not_measured",
-      "notes": null
+      "notes": "rust_only_measured: core process start to first status and log page median 23.986 ms on the 1000-commit fixture; GPUI cold start not measured; original IDE not runnable on this host; see native/rebased/evidence/reports/m1-s1-p4-p6.md"
     },
     {
       "id": "P5",
@@ -128,7 +128,7 @@
       "aspirational_100x": false,
       "lower_bound": null,
       "status": "not_measured",
-      "notes": null
+      "notes": "rust_only_measured: plain text diff median 1.533 ms for 100 changed lines and 1.637 ms for 1 changed line; original IDE not runnable on this host; 5 percent rule cannot be closed; see native/rebased/evidence/reports/m1-s1-p4-p6.md"
     },
     {
       "id": "P7",

@@ -11,7 +11,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use crate::diff::DiffLine;
-use crate::git_compat::{detect_repo, RepoGitFacts};
+use crate::git_compat::{
+    detect_alternates, detect_partial_clone, detect_repo, list_remotes, list_submodules, list_worktrees, submodule_status,
+    PartialCloneFacts, RemoteUrl, RepoGitFacts, SubmoduleInfo, SubmoduleStatus, WorktreeEntry,
+};
 
 /// A failure in a read-only repository operation.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -250,6 +253,41 @@ impl RepositorySession {
     /// The repository facts from the `git-cli` adapter.
     pub fn facts(&self) -> &RepoGitFacts {
         &self.facts
+    }
+
+    /// List the work trees with `git worktree list --porcelain`.
+    ///
+    /// A session that was opened on a linked work tree still lists every work
+    /// tree of the main repository.
+    pub fn worktrees(&self) -> Result<Vec<WorktreeEntry>, RepoError> {
+        list_worktrees(&self.path).map_err(|message| adapter_error("worktree list", message))
+    }
+
+    /// List the submodules that `.gitmodules` declares.
+    pub fn submodules(&self) -> Result<Vec<SubmoduleInfo>, RepoError> {
+        list_submodules(&self.path).map_err(|message| adapter_error("config -f .gitmodules", message))
+    }
+
+    /// Read `git submodule status` without recursion.
+    pub fn submodule_status(&self) -> Result<Vec<SubmoduleStatus>, RepoError> {
+        submodule_status(&self.path).map_err(|message| adapter_error("submodule status", message))
+    }
+
+    /// Read the partial clone state from the local config.
+    pub fn partial_clone(&self) -> Result<PartialCloneFacts, RepoError> {
+        detect_partial_clone(&self.path).map_err(|message| adapter_error("config --get-regexp", message))
+    }
+
+    /// Read the alternate object directories.
+    ///
+    /// `None` means the alternates file is absent or empty.
+    pub fn alternates(&self) -> Result<Option<Vec<String>>, RepoError> {
+        detect_alternates(&self.path).map_err(|message| adapter_error("rev-parse --git-path", message))
+    }
+
+    /// List the remote URLs with `git remote -v`.
+    pub fn remotes(&self) -> Result<Vec<RemoteUrl>, RepoError> {
+        list_remotes(&self.path).map_err(|message| adapter_error("remote -v", message))
     }
 
     /// Read `git status --porcelain=v1 -z`.
@@ -491,6 +529,13 @@ impl RepositorySession {
     }
 }
 
+fn adapter_error(args: &str, message: String) -> RepoError {
+    RepoError::Git {
+        args: args.to_string(),
+        stderr: message,
+    }
+}
+
 fn log_args(start: &str, skip: usize, limit: usize) -> Vec<String> {
     vec![
         "log".to_string(),
@@ -589,7 +634,9 @@ fn strip_trailing_newlines(text: &str) -> &str {
 mod tests {
     use super::*;
     use crate::diff::diff_lines;
-    use crate::git_compat::{host_git_version, init_bare_repo, init_repo, specialty_available};
+    use crate::git_compat::{
+        host_git_version, init_bare_repo, init_repo, list_remotes, list_submodules, specialty_available, submodule_status,
+    };
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -1111,5 +1158,277 @@ mod tests {
         assert_eq!(log[0].subject, "bare source");
         let detail = session.commit_detail(&log[0].oid).unwrap();
         assert_eq!(detail.changed_paths, vec!["a.txt"]);
+    }
+
+    #[test]
+    fn gc_013_worktree_list_and_linked_session_match_git_cli() {
+        let Ok(_host) = host_git_version() else {
+            return;
+        };
+
+        let dir = TempDir::new("gc013_worktree");
+        let main = dir.join("main");
+        std::fs::create_dir_all(&main).expect("create the main work tree");
+        init_repo(&main, None, None).expect("git init in the main work tree");
+        std::fs::write(main.join("a.txt"), "a\n").expect("write a.txt");
+        commit_all(&main, "base");
+
+        let linked = dir.join("linked");
+        raw_git(
+            &main,
+            &[
+                "worktree",
+                "add",
+                "-b",
+                "linked-branch",
+                linked.to_str().expect("linked path is UTF-8"),
+            ],
+        );
+
+        let session = RepositorySession::open(&main).expect("open the main work tree");
+        let trees = session.worktrees().expect("list work trees");
+        assert_eq!(trees.len(), 2);
+        assert_eq!(trees[0].path, main.canonicalize().expect("canonical main").display().to_string());
+        assert_eq!(
+            trees[1].path,
+            linked.canonicalize().expect("canonical linked work tree").display().to_string()
+        );
+        assert_eq!(trees[1].branch.as_deref(), Some("linked-branch"));
+        assert!(!trees[1].bare);
+
+        let raw = raw_git(&main, &["worktree", "list", "--porcelain"]);
+        assert_eq!(raw.matches("\nworktree ").count(), 1, "raw porcelain lost a work tree: {raw}");
+        assert_eq!(raw, {
+            let mut text = String::new();
+            for tree in &trees {
+                text.push_str(&format!("worktree {}\n", tree.path));
+                if let Some(head) = &tree.head {
+                    text.push_str(&format!("HEAD {head}\n"));
+                }
+                if let Some(branch) = &tree.branch {
+                    text.push_str(&format!("branch refs/heads/{branch}\n"));
+                }
+                if tree.bare {
+                    text.push_str("bare\n");
+                }
+                if tree.detached {
+                    text.push_str("detached\n");
+                }
+                text.push('\n');
+            }
+            text.trim_end().to_string()
+        });
+
+        let linked_session = RepositorySession::open(&linked).expect("open the linked work tree");
+        assert_eq!(linked_session.status().unwrap(), Vec::new());
+        let log = linked_session.log(0, 1).unwrap();
+        assert_eq!(log.len(), 1);
+        assert_eq!(log[0].subject, "base");
+        assert_eq!(linked_session.worktrees().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn gc_014_submodule_list_and_status_match_git_cli() {
+        let Ok(_host) = host_git_version() else {
+            return;
+        };
+
+        let dir = TempDir::new("gc014_submodule");
+        let origin = dir.join("origin");
+        std::fs::create_dir_all(&origin).expect("create the submodule origin");
+        init_repo(&origin, None, None).expect("git init the submodule origin");
+        std::fs::write(origin.join("sub.txt"), "sub\n").expect("write sub.txt");
+        commit_all(&origin, "submodule base");
+
+        let parent = dir.join("parent");
+        std::fs::create_dir_all(&parent).expect("create the parent work tree");
+        init_repo(&parent, None, None).expect("git init the parent work tree");
+        std::fs::write(parent.join("parent.txt"), "parent\n").expect("write parent.txt");
+        commit_all(&parent, "parent base");
+
+        let add = Command::new("git")
+            .arg("-C")
+            .arg(&parent)
+            .args(["-c", "protocol.file.allow=always", "submodule", "add"])
+            .arg(&origin)
+            .arg("modules/sub")
+            .output()
+            .expect("run git submodule add");
+        assert!(
+            add.status.success(),
+            "git submodule add failed: {}",
+            String::from_utf8_lossy(&add.stderr)
+        );
+        commit_all(&parent, "add submodule");
+
+        let session = RepositorySession::open(&parent).expect("open the parent work tree");
+        let modules = session.submodules().expect("list submodules");
+        assert_eq!(modules.len(), 1);
+        assert_eq!(modules[0].name, "modules/sub");
+        assert_eq!(modules[0].path, "modules/sub");
+        assert_eq!(modules[0].url, origin.display().to_string());
+        assert_eq!(list_submodules(&parent).unwrap(), modules);
+
+        let status = session.submodule_status().expect("read submodule status");
+        assert_eq!(status.len(), 1);
+        assert_eq!(status[0].state, ' ');
+        assert_eq!(status[0].path, "modules/sub");
+        assert_eq!(status[0].oid, raw_git(&parent, &["rev-parse", "HEAD:modules/sub"]));
+        assert_eq!(submodule_status(&parent).unwrap(), status);
+
+        let raw = raw_git(&parent, &["submodule", "status"]);
+        assert!(
+            raw.trim_start().starts_with(&format!("{} modules/sub", status[0].oid)),
+            "unexpected raw submodule status: {raw}"
+        );
+    }
+
+    #[test]
+    fn gc_011_partial_clone_detects_promisor_and_reads_bare_log() {
+        let Ok(_host) = host_git_version() else {
+            return;
+        };
+
+        let dir = TempDir::new("gc011_partial");
+        let source = dir.join("source");
+        std::fs::create_dir_all(&source).expect("create the source work tree");
+        init_repo(&source, None, None).expect("git init the source");
+        std::fs::write(source.join("a.txt"), "a\n").expect("write a.txt");
+        commit_all(&source, "partial source");
+
+        let origin = dir.join("origin.git");
+        raw_git(&source, &["clone", "--bare", source.to_str().unwrap(), origin.to_str().unwrap()]);
+        raw_git(&origin, &["config", "uploadpack.allowFilter", "true"]);
+
+        let partial = dir.join("partial.git");
+        let url = format!("file://{}", origin.display());
+        raw_git(&source, &["clone", "--bare", "--filter=blob:none", &url, partial.to_str().unwrap()]);
+
+        let session = RepositorySession::open(&partial).expect("open the partial clone");
+        let facts = session.partial_clone().expect("detect partial clone");
+        assert!(facts.partial);
+        assert_eq!(facts.promisor_remotes, vec!["origin".to_string()]);
+        assert_eq!(facts.filters, vec![("origin".to_string(), "blob:none".to_string())]);
+        assert_eq!(session.status().unwrap(), Vec::new());
+        let log = session.log(0, 1).unwrap();
+        assert_eq!(log.len(), 1);
+        assert_eq!(log[0].subject, "partial source");
+
+        let object = raw_git(&partial, &["rev-parse", "HEAD:a.txt"]);
+        raw_git(&partial, &["remote", "remove", "origin"]);
+        let missing = session.filtered_blob("HEAD", "a.txt");
+        assert!(missing.is_err(), "a missing blob must return an error, got {missing:?}");
+        assert!(!object.is_empty());
+    }
+
+    #[test]
+    fn gc_009_alternates_match_the_shared_clone() {
+        let Ok(_host) = host_git_version() else {
+            return;
+        };
+
+        let dir = TempDir::new("gc009_alternates");
+        let origin = dir.join("origin");
+        std::fs::create_dir_all(&origin).expect("create the origin work tree");
+        init_repo(&origin, None, None).expect("git init the origin");
+        std::fs::write(origin.join("a.txt"), "a\n").expect("write a.txt");
+        commit_all(&origin, "alternates source");
+
+        let shared = dir.join("shared");
+        raw_git(&origin, &["clone", "--shared", origin.to_str().unwrap(), shared.to_str().unwrap()]);
+        let session = RepositorySession::open(&shared).expect("open the shared clone");
+        let alternates = session.alternates().expect("read alternates");
+        let alternates = alternates.expect("a shared clone has an alternates file");
+        let raw_file = raw_git(&shared, &["rev-parse", "--git-path", "objects/info/alternates"]);
+        let raw_file = if Path::new(&raw_file).is_absolute() {
+            PathBuf::from(raw_file)
+        } else {
+            shared.join(raw_file)
+        };
+        let raw = std::fs::read_to_string(raw_file).expect("read the alternates file");
+        assert_eq!(
+            alternates,
+            raw.lines().map(str::trim).filter(|line| !line.is_empty()).collect::<Vec<_>>()
+        );
+        assert_eq!(session.status().unwrap(), Vec::new());
+        assert_eq!(session.log(0, 1).unwrap()[0].subject, "alternates source");
+    }
+
+    #[test]
+    fn gc_020_multiple_remotes_match_git_remote_verbose() {
+        let Ok(_host) = host_git_version() else {
+            return;
+        };
+
+        let dir = TempDir::new("gc020_remotes");
+        init_repo(dir.path(), None, None).expect("git init in a fresh directory");
+        raw_git(dir.path(), &["remote", "add", "origin", "https://example.invalid/one.git"]);
+        raw_git(dir.path(), &["remote", "add", "mirror", "https://example.invalid/two.git"]);
+        raw_git(
+            dir.path(),
+            &["remote", "set-url", "--push", "origin", "ssh://example.invalid/one.git"],
+        );
+
+        let session = RepositorySession::open(dir.path()).expect("open the work tree");
+        let remotes = session.remotes().expect("list remotes");
+        assert_eq!(list_remotes(dir.path()).unwrap(), remotes);
+        let raw = raw_git(dir.path(), &["remote", "-v"]);
+        let rendered = remotes
+            .iter()
+            .map(|remote| format!("{}\t{} ({})", remote.name, remote.url, remote.direction))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert_eq!(rendered, raw);
+        assert!(remotes.iter().any(|remote| remote.name == "mirror"));
+    }
+
+    #[test]
+    fn gc_012_missing_objects_return_an_error() {
+        let (_dir, session) = init_with_commits("gc012_missing");
+        let missing_oid = "0123456789abcdef0123456789abcdef01234567";
+        assert!(matches!(session.commit_detail(missing_oid), Err(RepoError::Git { .. })));
+        assert!(matches!(session.filtered_blob("HEAD", "absent.txt"), Err(RepoError::Git { .. })));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn gc_043_read_only_work_tree_reads_status_and_log() {
+        let Ok(_host) = host_git_version() else {
+            return;
+        };
+        let uid = Command::new("id").arg("-u").output().expect("run id -u");
+        if String::from_utf8_lossy(&uid.stdout).trim() == "0" {
+            return;
+        }
+
+        let (dir, session) = init_with_commits("gc043_read_only");
+        let root = dir.path().to_path_buf();
+        set_write_mode(&root, false);
+        let status = session.status();
+        let log = session.log(0, 10);
+        set_write_mode(&root, true);
+        assert_eq!(status.expect("status of a read-only work tree"), Vec::new());
+        assert_eq!(log.expect("log of a read-only work tree").len(), 3);
+    }
+
+    #[cfg(unix)]
+    fn set_write_mode(path: &Path, writable: bool) {
+        use std::os::unix::fs::PermissionsExt;
+        let Ok(metadata) = std::fs::symlink_metadata(path) else {
+            return;
+        };
+        let mut permissions = metadata.permissions();
+        let mode = permissions.mode();
+        let mode = if writable { mode | 0o200 } else { mode & !0o200 };
+        permissions.set_mode(mode);
+        let _ = std::fs::set_permissions(path, permissions);
+        if metadata.is_dir() {
+            let Ok(entries) = std::fs::read_dir(path) else {
+                return;
+            };
+            for entry in entries.flatten() {
+                set_write_mode(&entry.path(), writable);
+            }
+        }
     }
 }

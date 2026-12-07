@@ -15,7 +15,8 @@
 //! cannot take an optional lock.
 
 use std::fmt;
-use std::path::Path;
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// A Git version with four numeric components.
@@ -266,6 +267,350 @@ pub fn sparse_checkout_list(repo: &Path) -> Result<Option<Vec<String>>, String> 
 
     let listed = git_repo_output(repo, &["sparse-checkout", "list"])?;
     Ok(Some(listed.lines().filter(|line| !line.is_empty()).map(str::to_string).collect()))
+}
+
+/// One work tree entry of `git worktree list --porcelain`.
+///
+/// `path` is the work tree root. `branch` keeps the short branch name.
+/// A locked work tree keeps its reason in `locked`. A prunable work tree
+/// keeps the reason in `prunable`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorktreeEntry {
+    pub path: String,
+    pub head: Option<String>,
+    pub branch: Option<String>,
+    pub bare: bool,
+    pub detached: bool,
+    pub locked: Option<String>,
+    pub prunable: Option<String>,
+}
+
+/// List the work trees of `repo` with `git worktree list --porcelain`.
+///
+/// The main work tree comes first. Git reports one block for each work tree.
+pub fn list_worktrees(repo: &Path) -> Result<Vec<WorktreeEntry>, String> {
+    let output = git_repo_output(repo, &["worktree", "list", "--porcelain"])?;
+    parse_worktrees(&output)
+}
+
+fn parse_worktrees(text: &str) -> Result<Vec<WorktreeEntry>, String> {
+    let mut entries = Vec::new();
+    let mut current: Option<WorktreeEntry> = None;
+    for line in text.lines() {
+        if line.is_empty() {
+            if let Some(entry) = current.take() {
+                entries.push(entry);
+            }
+            continue;
+        }
+        let (key, value) = line.split_once(' ').unwrap_or((line, ""));
+        match key {
+            "worktree" => {
+                if value.is_empty() {
+                    return Err(format!("worktree entry without a path: {line}"));
+                }
+                if let Some(entry) = current.take() {
+                    entries.push(entry);
+                }
+                current = Some(WorktreeEntry {
+                    path: value.to_string(),
+                    head: None,
+                    branch: None,
+                    bare: false,
+                    detached: false,
+                    locked: None,
+                    prunable: None,
+                });
+            }
+            "HEAD" => {
+                let entry = current.as_mut().ok_or_else(|| format!("HEAD before a worktree: {line}"))?;
+                entry.head = Some(value.to_string());
+            }
+            "branch" => {
+                let entry = current.as_mut().ok_or_else(|| format!("branch before a worktree: {line}"))?;
+                entry.branch = Some(value.strip_prefix("refs/heads/").unwrap_or(value).to_string());
+            }
+            "bare" => {
+                let entry = current.as_mut().ok_or_else(|| format!("bare before a worktree: {line}"))?;
+                entry.bare = true;
+            }
+            "detached" => {
+                let entry = current.as_mut().ok_or_else(|| format!("detached before a worktree: {line}"))?;
+                entry.detached = true;
+            }
+            "locked" => {
+                let entry = current.as_mut().ok_or_else(|| format!("locked before a worktree: {line}"))?;
+                entry.locked = Some(value.to_string());
+            }
+            "prunable" => {
+                let entry = current.as_mut().ok_or_else(|| format!("prunable before a worktree: {line}"))?;
+                entry.prunable = Some(value.to_string());
+            }
+            _ => {}
+        }
+    }
+    if let Some(entry) = current {
+        entries.push(entry);
+    }
+    Ok(entries)
+}
+
+/// One submodule declaration of `.gitmodules`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SubmoduleInfo {
+    pub name: String,
+    pub path: String,
+    pub url: String,
+}
+
+/// List the submodules that `.gitmodules` declares.
+///
+/// The helper runs `git config -f .gitmodules --get-regexp` on the work tree
+/// root. A bare repository and a work tree without `.gitmodules` return an
+/// empty list. The result is sorted by name. An entry with a path but no URL
+/// is skipped, as the original reader does.
+pub fn list_submodules(repo: &Path) -> Result<Vec<SubmoduleInfo>, String> {
+    let Ok(root) = git_repo_output(repo, &["rev-parse", "--show-toplevel"]) else {
+        return Ok(Vec::new());
+    };
+    let file = PathBuf::from(root).join(".gitmodules");
+    if !file.exists() {
+        return Ok(Vec::new());
+    }
+
+    let output = run_git(
+        repo,
+        &[
+            "config",
+            "-f",
+            &file.display().to_string(),
+            "--get-regexp",
+            r"^submodule\..*\.(path|url)$",
+        ],
+    )?;
+    match output.status.code() {
+        Some(0) => {}
+        Some(1) => return Ok(Vec::new()),
+        _ => {
+            return Err(format!(
+                "`git config -f .gitmodules` failed in {}: {}",
+                repo.display(),
+                String::from_utf8_lossy(&output.stderr).trim()
+            ));
+        }
+    }
+
+    let text = String::from_utf8_lossy(&output.stdout);
+    let mut modules: std::collections::BTreeMap<String, (Option<String>, Option<String>)> = std::collections::BTreeMap::new();
+    for line in text.lines() {
+        let (key, value) = line.split_once(' ').ok_or_else(|| format!("unexpected .gitmodules line: {line}"))?;
+        let Some(section) = key.strip_prefix("submodule.") else {
+            continue;
+        };
+        let (name, field) = if let Some(name) = section.strip_suffix(".path") {
+            (name, "path")
+        } else if let Some(name) = section.strip_suffix(".url") {
+            (name, "url")
+        } else {
+            continue;
+        };
+        let entry = modules.entry(name.to_string()).or_default();
+        if field == "path" {
+            entry.0 = Some(value.to_string());
+        } else {
+            entry.1 = Some(value.to_string());
+        }
+    }
+
+    Ok(modules
+        .into_iter()
+        .filter_map(|(name, (path, url))| {
+            let (Some(path), Some(url)) = (path, url) else {
+                return None;
+            };
+            Some(SubmoduleInfo { name, path, url })
+        })
+        .collect())
+}
+
+/// One entry of `git submodule status`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SubmoduleStatus {
+    /// ` ` for an initialized submodule, `+` for a different commit,
+    /// `-` for an uninitialized submodule, and `U` for a conflict.
+    pub state: char,
+    pub oid: String,
+    pub path: String,
+    pub describe: Option<String>,
+}
+
+/// Read `git submodule status` of `repo`.
+///
+/// The command does not recurse. A repository without submodules returns an
+/// empty list.
+pub fn submodule_status(repo: &Path) -> Result<Vec<SubmoduleStatus>, String> {
+    let output = run_git(repo, &["submodule", "status"])?;
+    if !output.status.success() {
+        return Err(format!(
+            "`git submodule status` failed in {}: {}",
+            repo.display(),
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    let mut entries = Vec::new();
+    for line in text.lines() {
+        if line.is_empty() {
+            continue;
+        }
+        let state = line.chars().next().ok_or_else(|| "empty submodule status line".to_string())?;
+        if !matches!(state, ' ' | '+' | '-' | 'U') {
+            return Err(format!("unexpected submodule status line: {line}"));
+        }
+        let rest = &line[state.len_utf8()..];
+        let (oid, remainder) = rest
+            .split_once(' ')
+            .ok_or_else(|| format!("submodule status line without a path: {line}"))?;
+        let (path, describe) = match remainder.rfind(" (") {
+            Some(index) => (&remainder[..index], Some(remainder[index + 2..].trim_end_matches(')').to_string())),
+            None => (remainder, None),
+        };
+        entries.push(SubmoduleStatus {
+            state,
+            oid: oid.to_string(),
+            path: path.to_string(),
+            describe,
+        });
+    }
+    Ok(entries)
+}
+
+/// Partial clone facts of a repository.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct PartialCloneFacts {
+    /// True when a promisor remote or `extensions.partialClone` is set.
+    pub partial: bool,
+    /// Value of `extensions.partialClone` when the key is set.
+    pub extension_remote: Option<String>,
+    /// Remotes with `remote.<name>.promisor = true`, in config order.
+    pub promisor_remotes: Vec<String>,
+    /// `(remote, filter)` pairs from `remote.<name>.partialclonefilter`.
+    pub filters: Vec<(String, String)>,
+}
+
+/// Read the partial clone state of `repo` from its local config.
+///
+/// Host Git 2.47 has no `rev-parse --is-partial`. The detection therefore
+/// reads `extensions.partialClone`, `remote.<name>.promisor`, and
+/// `remote.<name>.partialclonefilter`.
+pub fn detect_partial_clone(repo: &Path) -> Result<PartialCloneFacts, String> {
+    let extension_remote = git_repo_output_optional(repo, &["config", "--local", "--get", "extensions.partialClone"])?;
+    let promisor_remotes = config_entries(repo, r"^remote\..*\.promisor$")?
+        .into_iter()
+        .filter(|(_, value)| value == "true")
+        .filter_map(|(key, _)| {
+            key.strip_prefix("remote.")
+                .and_then(|key| key.strip_suffix(".promisor"))
+                .map(str::to_string)
+        })
+        .collect::<Vec<_>>();
+    let filters = config_entries(repo, r"^remote\..*\.partialclonefilter$")?
+        .into_iter()
+        .filter_map(|(key, value)| {
+            key.strip_prefix("remote.")
+                .and_then(|key| key.strip_suffix(".partialclonefilter"))
+                .map(|remote| (remote.to_string(), value))
+        })
+        .collect::<Vec<_>>();
+    Ok(PartialCloneFacts {
+        partial: extension_remote.is_some() || !promisor_remotes.is_empty(),
+        extension_remote,
+        promisor_remotes,
+        filters,
+    })
+}
+
+fn config_entries(repo: &Path, pattern: &str) -> Result<Vec<(String, String)>, String> {
+    let output = run_git(repo, &["config", "--local", "--get-regexp", pattern])?;
+    match output.status.code() {
+        Some(0) => {}
+        Some(1) => return Ok(Vec::new()),
+        _ => {
+            return Err(format!(
+                "`git config --get-regexp` failed in {}: {}",
+                repo.display(),
+                String::from_utf8_lossy(&output.stderr).trim()
+            ));
+        }
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    let mut entries = Vec::new();
+    for line in text.lines() {
+        if line.is_empty() {
+            continue;
+        }
+        let (key, value) = line.split_once(' ').ok_or_else(|| format!("unexpected config line: {line}"))?;
+        entries.push((key.to_string(), value.to_string()));
+    }
+    Ok(entries)
+}
+
+/// Resolve the alternates file of `repo` with
+/// `git rev-parse --git-path objects/info/alternates`.
+pub fn alternates_file(repo: &Path) -> Result<PathBuf, String> {
+    let path = PathBuf::from(git_repo_output(repo, &["rev-parse", "--git-path", "objects/info/alternates"])?);
+    Ok(if path.is_absolute() { path } else { repo.join(path) })
+}
+
+/// Read the alternate object directories of `repo`.
+///
+/// `None` means the alternates file is absent or empty. Each entry is one
+/// non-empty line of the file, unchanged.
+pub fn detect_alternates(repo: &Path) -> Result<Option<Vec<String>>, String> {
+    let file = alternates_file(repo)?;
+    if !file.exists() {
+        return Ok(None);
+    }
+    let text = fs::read_to_string(&file).map_err(|error| format!("cannot read {}: {error}", file.display()))?;
+    let dirs = text
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(str::to_string)
+        .collect::<Vec<_>>();
+    Ok(if dirs.is_empty() { None } else { Some(dirs) })
+}
+
+/// One URL of one remote.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteUrl {
+    pub name: String,
+    pub url: String,
+    /// `fetch` or `push`, as `git remote -v` reports it.
+    pub direction: String,
+}
+
+/// List the remote URLs of `repo` with `git remote -v`.
+pub fn list_remotes(repo: &Path) -> Result<Vec<RemoteUrl>, String> {
+    let output = git_repo_output(repo, &["remote", "-v"])?;
+    let mut remotes = Vec::new();
+    for line in output.lines() {
+        if line.is_empty() {
+            continue;
+        }
+        let (name, rest) = line
+            .split_once('\t')
+            .ok_or_else(|| format!("unexpected `git remote -v` line: {line}"))?;
+        let (url, direction) = rest
+            .rsplit_once(" (")
+            .ok_or_else(|| format!("unexpected `git remote -v` line: {line}"))?;
+        remotes.push(RemoteUrl {
+            name: name.to_string(),
+            url: url.to_string(),
+            direction: direction.trim_end_matches(')').to_string(),
+        });
+    }
+    Ok(remotes)
 }
 
 /// List tracked paths with `git ls-files`.
