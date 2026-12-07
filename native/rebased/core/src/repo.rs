@@ -339,6 +339,44 @@ impl RepositorySession {
             .map_err(|_| RepoError::Format(format!("unexpected `git rev-list --count` output: {}", text.trim())))
     }
 
+    /// Count the commits with the commit graph when the graph covers the head.
+    ///
+    /// The method reads the graph file and checks the head object ID in it. A
+    /// repository without a graph, or a graph that lacks the head, falls back
+    /// to `commit_count`. The graph count equals `git rev-list --count` for
+    /// the commits that reach the head, because Git writes the graph with
+    /// `--reachable`.
+    pub fn commit_count_fast(&self) -> Result<usize, RepoError> {
+        let Some(head) = self.head_revision()? else {
+            return Ok(0);
+        };
+        let git_dir = run_git(&self.path, &["rev-parse", "--absolute-git-dir"])?;
+        let git_dir = String::from_utf8_lossy(&git_dir).trim().to_string();
+        let graph = crate::commit_graph::CommitGraph::open(Path::new(&git_dir))
+            .map_err(|message| RepoError::Format(format!("commit graph: {message}")))?;
+        match graph {
+            Some(graph) if graph.lookup(&head).is_some() => Ok(graph.len()),
+            _ => self.commit_count(),
+        }
+    }
+
+    /// Read the commit graph of the repository when the file exists.
+    pub fn commit_graph(&self) -> Result<Option<crate::commit_graph::CommitGraph>, RepoError> {
+        let git_dir = run_git(&self.path, &["rev-parse", "--absolute-git-dir"])?;
+        let git_dir = String::from_utf8_lossy(&git_dir).trim().to_string();
+        crate::commit_graph::CommitGraph::open(Path::new(&git_dir)).map_err(|message| RepoError::Format(format!("commit graph: {message}")))
+    }
+
+    /// Read the disk topology of the repository.
+    pub fn disk_topology(&self) -> Result<crate::topology::DiskTopology, RepoError> {
+        crate::topology::disk_topology(&self.path).map_err(RepoError::Format)
+    }
+
+    /// Take a snapshot for an incremental refresh.
+    pub fn snapshot(&self) -> Result<crate::refresh::RepoSnapshot, RepoError> {
+        crate::refresh::snapshot(&self.path).map_err(RepoError::Format)
+    }
+
     /// Read one commit by any revision that `git log` accepts.
     pub fn commit_detail(&self, oid: &str) -> Result<CommitDetail, RepoError> {
         let summary = self.commit_summary(oid)?;
@@ -836,6 +874,35 @@ mod tests {
         let session = RepositorySession::open(dir.path()).expect("open the bare repository");
         assert!(session.facts().bare);
         assert!(session.status().unwrap().is_empty());
+    }
+
+    #[test]
+    fn fast_commit_count_and_graph_use_the_commit_graph() {
+        let (dir, session) = init_with_commits("graph");
+        let plain = session.commit_count().unwrap();
+        assert_eq!(session.commit_count_fast().unwrap(), plain, "the fallback path");
+        assert!(session.commit_graph().unwrap().is_none());
+        raw_git(dir.path(), &["commit-graph", "write", "--reachable"]);
+        let graph = session.commit_graph().unwrap().expect("the graph exists");
+        assert_eq!(graph.len(), plain);
+        assert_eq!(session.commit_count_fast().unwrap(), plain);
+        let topology = session.disk_topology().unwrap();
+        assert!(topology.commit_graph_bytes.expect("the size is reported") > 0);
+        assert_eq!(topology.objects_dir, topology.common_dir.join("objects"));
+    }
+
+    #[test]
+    fn a_snapshot_reports_a_new_commit() {
+        let (dir, session) = init_with_commits("snapshot");
+        let before = session.snapshot().unwrap();
+        std::fs::write(dir.join("notes.txt"), "alpha\nbeta\ngamma\ndelta\nepsilon\n").unwrap();
+        commit_all(dir.path(), "fourth commit");
+        let after = session.snapshot().unwrap();
+        let plan = crate::refresh::refresh_plan(&before, &after);
+        assert!(plan.head_changed);
+        assert!(!plan.changed_refs.is_empty());
+        assert!(plan.reload_log);
+        assert!(plan.rebuild_index);
     }
 
     #[test]

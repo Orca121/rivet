@@ -5,15 +5,24 @@
 //! three-way merge. It also holds a read-only Git repository session over the
 //! `git-cli` adapter.
 
+pub mod cache;
+pub mod cancel;
+pub mod commit_graph;
 pub mod diff;
 pub mod file;
 pub mod git_compat;
 pub mod index;
 pub mod log;
 pub mod merge;
+pub mod query_index;
+pub mod refresh;
 pub mod repo;
+pub mod topology;
 
-pub use diff::{diff_lines, DiffLine};
+pub use cache::{ByteCache, CacheStats};
+pub use cancel::{CancelToken, Cancelled};
+pub use commit_graph::CommitGraph;
+pub use diff::{diff_lines, paged_hunks, DiffHunk, DiffLine, DiffPage};
 pub use file::{LargeFile, SampleFile};
 pub use git_compat::{
     alternates_file, case_collisions, detect_alternates, detect_fsmonitor, detect_index, detect_lfs, detect_object_format,
@@ -27,4 +36,7 @@ pub use git_compat::{
 pub use index::{IndexEntry, IndexExtension, IndexFile};
 pub use log::{VirtualLog, DEFAULT_LOG_LINES};
 pub use merge::{merge, MergeError, MergeHunk, MergeResult, Resolution};
+pub use query_index::{IndexRecord, IndexStats, QueryFilter, QueryIndex, QueryPage};
+pub use refresh::{refresh_plan, snapshot, RefTip, RefreshPlan, RepoSnapshot};
 pub use repo::{CommitDetail, CommitSummary, RepoDiff, RepoDiffLine, RepoError, RepositorySession, StatusEntry};
+pub use topology::{disk_topology, DiskTopology, PackInfo};
