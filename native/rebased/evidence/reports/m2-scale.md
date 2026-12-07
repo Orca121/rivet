@@ -169,29 +169,33 @@ shorter early samples, not growth inside one process. The raw rows are in
 
 ### Sustained interaction
 
-Primary sample kept from the overnight interrupt:
-`samples/m2s4-sustained-10min.jsonl`.
+Short sample from the overnight interrupt (format reference):
+`samples/m2s4-sustained-10min.jsonl` (26,419 valid rows, ~8.8 min).
+
+Primary 30-minute sample on the same fixture. The raw JSONL is about 46 MB and
+stays off-repo; a downsampled copy is `samples/m2s4-sustained-30min-summary.jsonl`.
 
 | Field | Value |
 |---|---:|
 | Fixture | `/tmp/rivet-m1-pagination` (12,000 commits) |
+| Probe | `probe sample --pid <app> --interval-ms 20 --duration-ms 1800000 --tree` |
 | Interval | 20 ms |
-| Valid samples | 26,419 |
-| Span | 528.5 s (~8.8 min; truncated last line dropped) |
-| Working-set minimum | 163,627,008 (156.1 MB) |
-| Working-set maximum | 217,571,328 (207.5 MB) |
-| Working-set median | 164,139,008 (156.5 MB) |
-| Tree peak maximum | 217,747,456 (207.7 MB) |
-| First-half mean WS | 164,130,000 approx |
-| Second-half mean WS | 164,253,000 approx |
-| Half-to-half delta | ~0.12 MB |
+| Valid samples | 88,028 |
+| Bad / truncated lines | 0 |
+| Span | 1,799,999.546 ms (~30.0 min) |
+| Working-set minimum | 154,632,192 (147.5 MB) |
+| Working-set maximum | 165,416,960 (157.8 MB) |
+| Working-set median | 157,249,536 (150.0 MB) |
+| Tree working-set maximum | 191,463,424 (182.6 MB) |
+| Tree peak maximum | 194,330,624 (185.3 MB) |
+| First-half mean WS | 160,733,626 (153.3 MB) |
+| Second-half mean WS | 157,249,536 (150.0 MB) |
+| Half-to-half delta | -3.3 MB (no growth) |
 
-Final steady is the second-half mean, about 156.5 MB, under the 192 MB steady
-limit. There is no monotonic growth across the run. The 207.7 MB tree peak is
-a short spike (lavapipe / mapped pages) and stays under the 240 MB peak budget.
-This sample is shorter than the preferred 30-minute window; a concurrent
-30-minute extension writes to `samples/m2s4-sustained-30min.jsonl` and will be
-folded in when that probe finishes.
+Final steady is the second-half mean, 150.0 MB, under the 192 MB steady limit.
+There is no monotonic growth across the run. The 185.3 MB tree peak stays under
+the 240 MB peak budget. These are lavapipe functional numbers, not GPU hardware
+numbers.
 
 The byte cache, the cancel token and the query index have unit tests for their
 bounds. A sustained query loop is measured in the S2 section, not here.
@@ -202,8 +206,8 @@ bounds. A sustained query loop is measured in the S2 section, not here.
   built. No formal S2 full-scale pass.
 - S3: 50k tree, octopus merge, and large text diff paging stay under 240 MB on
   the core path.
-- S4: 20 open/close cycles pass the 192 MB steady limit. Sustained ~8.8 min
-  shows no monotonic growth and steady ≤ 192 MB; preferred 30 min was still
-  running when this section was first filled.
+- S4: 20 open/close cycles pass the 192 MB steady limit. Sustained 30.0 min
+  shows no monotonic growth and steady ≤ 192 MB (second-half mean 150.0 MB;
+  tree peak 185.3 MB).
 - P0–P6 vs original remain `blocked_original_baseline`.
 - No formal M2 exit is claimed.
