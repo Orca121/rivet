@@ -42,6 +42,7 @@ pub use refresh::{refresh_plan, snapshot, RefTip, RefreshPlan, RepoSnapshot};
 pub use repo::{CommitDetail, CommitSummary, RepoDiff, RepoDiffLine, RepoError, RepositorySession, StatusEntry};
 pub use topology::{disk_topology, DiskTopology, PackInfo};
 pub use write_ops::{
-    create_branch, create_commit, detect_credential_ssh, list_branches, remote_add, remote_list, stage_patch, stage_path, switch_branch,
-    unstage_path, BranchInfo, CommitResult, CredentialSshFacts,
+    abort_merge, conflicted_paths, create_branch, create_commit, detect_credential_ssh, list_branches, merge_branch, remote_add,
+    remote_list, stage_patch, stage_path, switch_branch, unstage_path, BranchInfo, CommitResult, CredentialSshFacts,
+    MergeResult as WriteMergeResult, MergeStatus,
 };

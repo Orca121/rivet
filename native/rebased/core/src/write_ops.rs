@@ -1,9 +1,9 @@
 //! M3 write adapters over the Git CLI.
 //!
-//! These helpers create commits, manage branches, stage paths or a cached
-//! patch, and manage remotes. Credential and SSH detection is read-only: it
-//! reports helper and SSH configuration without contacting a network host and
-//! without reading secret material from a helper.
+//! These helpers create commits, manage branches, merge branches, stage paths
+//! or a cached patch, and manage remotes. Credential and SSH detection is
+//! read-only: it reports helper and SSH configuration without contacting a
+//! network host and without reading secret material from a helper.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -49,6 +49,30 @@ pub struct CredentialSshFacts {
     pub known_hosts_present: bool,
     /// Public key file names under `~/.ssh` that end with `.pub`. Names only.
     pub public_key_names: Vec<String>,
+}
+
+/// Outcome of `git merge`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MergeStatus {
+    /// HEAD moved forward to the merged branch tip. No merge commit was made.
+    FastForward,
+    /// Git created a merge commit.
+    CreatedCommit,
+    /// The branch was already an ancestor of HEAD.
+    AlreadyUpToDate,
+    /// The merge stopped on one or more conflicting paths.
+    Conflicts,
+}
+
+/// Result of `git merge`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MergeResult {
+    /// Classification of the merge outcome.
+    pub status: MergeStatus,
+    /// Object ID of HEAD after a successful merge. `None` on a conflict.
+    pub oid: Option<String>,
+    /// Paths with unmerged index entries. Empty unless `status` is `Conflicts`.
+    pub conflicted_paths: Vec<String>,
 }
 
 /// Create a commit from the current index with `git commit-tree` + `git update-ref`.
@@ -163,6 +187,70 @@ pub fn create_branch(repo: &Path, name: &str, start_point: Option<&str>) -> Resu
 pub fn switch_branch(repo: &Path, name: &str) -> Result<(), String> {
     validate_branch_name(name)?;
     git_ok(repo, &["switch", "--", name])
+}
+
+/// Merge `branch` into HEAD with `git merge`.
+///
+/// Git chooses between a fast-forward and a merge commit. With `message` set,
+/// `-m` supplies the merge commit message. With `message` unset, `--no-edit`
+/// keeps the default message and opens no editor. A conflict returns
+/// `MergeStatus::Conflicts` and leaves the unmerged index in place. Any other
+/// failure returns an error.
+pub fn merge_branch(repo: &Path, branch: &str, message: Option<&str>) -> Result<MergeResult, String> {
+    validate_branch_name(branch)?;
+    if let Some(message) = message {
+        if message.trim().is_empty() {
+            return Err("merge message must not be empty".to_string());
+        }
+    }
+    let before = git_stdout_optional(repo, &["rev-parse", "--verify", "HEAD"])?;
+    let output = match message {
+        Some(message) => run_git(repo, &["merge", "-m", message, branch])?,
+        None => run_git(repo, &["merge", "--no-edit", branch])?,
+    };
+    if !output.status.success() {
+        let conflicted = conflicted_paths(repo)?;
+        if !conflicted.is_empty() {
+            return Ok(MergeResult {
+                status: MergeStatus::Conflicts,
+                oid: None,
+                conflicted_paths: conflicted,
+            });
+        }
+        return Err(format!(
+            "`git merge {branch}` failed in {}: {}",
+            repo.display(),
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    let after = git_stdout_optional(repo, &["rev-parse", "--verify", "HEAD"])?;
+    let status = match &after {
+        Some(after) if before.as_deref() != Some(after.as_str()) => {
+            let parents = git_stdout(repo, &["rev-list", "--parents", "-n", "1", "HEAD"])?;
+            if parents.split_whitespace().count() > 2 {
+                MergeStatus::CreatedCommit
+            } else {
+                MergeStatus::FastForward
+            }
+        }
+        _ => MergeStatus::AlreadyUpToDate,
+    };
+    Ok(MergeResult {
+        status,
+        oid: after,
+        conflicted_paths: Vec::new(),
+    })
+}
+
+/// Abort an in-progress merge with `git merge --abort`.
+pub fn abort_merge(repo: &Path) -> Result<(), String> {
+    git_ok(repo, &["merge", "--abort"])
+}
+
+/// List paths with unmerged index entries.
+pub fn conflicted_paths(repo: &Path) -> Result<Vec<String>, String> {
+    let text = git_stdout_optional(repo, &["diff", "--name-only", "--diff-filter=U"])?.unwrap_or_default();
+    Ok(text.lines().filter(|line| !line.is_empty()).map(str::to_string).collect())
 }
 
 /// Add a remote with `git remote add`.
@@ -337,6 +425,14 @@ mod tests {
         );
     }
 
+    fn current_branch(repo: &Path) -> String {
+        git_stdout(repo, &["rev-parse", "--abbrev-ref", "HEAD"]).expect("current branch")
+    }
+
+    fn status_porcelain(repo: &Path) -> String {
+        git_stdout(repo, &["status", "--porcelain"]).expect("status")
+    }
+
     #[test]
     fn create_commit_branch_and_remote() {
         let repo = TempRepo::new("commit_branch");
@@ -387,6 +483,85 @@ mod tests {
         assert_eq!(indexed, "line1\nline2-changed\nline3");
         let work = fs::read_to_string(repo.path().join("b.txt")).unwrap();
         assert_eq!(work, "line1\nline2-changed\nline3\n");
+    }
+
+    #[test]
+    fn clean_merge_reports_outcome() {
+        let repo = TempRepo::new("merge_clean");
+        fs::write(repo.path().join("shared.txt"), "base\n").unwrap();
+        stage_path(repo.path(), "shared.txt", false).unwrap();
+        create_commit(repo.path(), "base").unwrap();
+        let base = current_branch(repo.path());
+
+        create_branch(repo.path(), "feature", None).unwrap();
+        switch_branch(repo.path(), "feature").unwrap();
+        fs::write(repo.path().join("feature.txt"), "feature\n").unwrap();
+        stage_path(repo.path(), "feature.txt", false).unwrap();
+        create_commit(repo.path(), "feature").unwrap();
+        switch_branch(repo.path(), &base).unwrap();
+        fs::write(repo.path().join("main.txt"), "main\n").unwrap();
+        stage_path(repo.path(), "main.txt", false).unwrap();
+        create_commit(repo.path(), "main").unwrap();
+
+        let merged = merge_branch(repo.path(), "feature", Some("merge feature")).unwrap();
+        assert_eq!(merged.status, MergeStatus::CreatedCommit);
+        assert!(merged.conflicted_paths.is_empty());
+        let head = git_stdout(repo.path(), &["rev-parse", "HEAD"]).unwrap();
+        assert_eq!(merged.oid.as_deref(), Some(head.as_str()));
+        assert_eq!(git_stdout(repo.path(), &["log", "-1", "--format=%s"]).unwrap(), "merge feature");
+        assert_eq!(status_porcelain(repo.path()), "");
+
+        let again = merge_branch(repo.path(), "feature", None).unwrap();
+        assert_eq!(again.status, MergeStatus::AlreadyUpToDate);
+        assert!(again.conflicted_paths.is_empty());
+
+        create_branch(repo.path(), "ff", None).unwrap();
+        switch_branch(repo.path(), "ff").unwrap();
+        fs::write(repo.path().join("ff.txt"), "ff\n").unwrap();
+        stage_path(repo.path(), "ff.txt", false).unwrap();
+        let ff_oid = create_commit(repo.path(), "ff").unwrap().oid;
+        switch_branch(repo.path(), &base).unwrap();
+        let fast_forward = merge_branch(repo.path(), "ff", None).unwrap();
+        assert_eq!(fast_forward.status, MergeStatus::FastForward);
+        assert_eq!(fast_forward.oid.as_deref(), Some(ff_oid.as_str()));
+        assert!(fast_forward.conflicted_paths.is_empty());
+    }
+
+    #[test]
+    fn conflicting_merge_reports_paths_and_abort_restores_head() {
+        let repo = TempRepo::new("merge_conflict");
+        fs::write(repo.path().join("shared.txt"), "base\n").unwrap();
+        stage_path(repo.path(), "shared.txt", false).unwrap();
+        create_commit(repo.path(), "base").unwrap();
+        let base = current_branch(repo.path());
+
+        create_branch(repo.path(), "feature", None).unwrap();
+        switch_branch(repo.path(), "feature").unwrap();
+        fs::write(repo.path().join("shared.txt"), "feature\n").unwrap();
+        stage_path(repo.path(), "shared.txt", false).unwrap();
+        create_commit(repo.path(), "feature").unwrap();
+        switch_branch(repo.path(), &base).unwrap();
+        fs::write(repo.path().join("shared.txt"), "main\n").unwrap();
+        stage_path(repo.path(), "shared.txt", false).unwrap();
+        create_commit(repo.path(), "main").unwrap();
+        let base_oid = git_stdout(repo.path(), &["rev-parse", "HEAD"]).unwrap();
+
+        let merged = merge_branch(repo.path(), "feature", None).unwrap();
+        assert_eq!(merged.status, MergeStatus::Conflicts);
+        assert_eq!(merged.oid, None);
+        assert_eq!(merged.conflicted_paths, vec!["shared.txt".to_string()]);
+        assert_eq!(conflicted_paths(repo.path()).unwrap(), vec!["shared.txt".to_string()]);
+        assert!(git_stdout_optional(repo.path(), &["rev-parse", "--verify", "MERGE_HEAD"])
+            .unwrap()
+            .is_some());
+
+        abort_merge(repo.path()).unwrap();
+        assert!(conflicted_paths(repo.path()).unwrap().is_empty());
+        assert_eq!(git_stdout(repo.path(), &["rev-parse", "HEAD"]).unwrap(), base_oid);
+        assert_eq!(status_porcelain(repo.path()), "");
+        assert!(git_stdout_optional(repo.path(), &["rev-parse", "--verify", "MERGE_HEAD"])
+            .unwrap()
+            .is_none());
     }
 
     #[test]

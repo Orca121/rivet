@@ -310,6 +310,21 @@ impl RepositorySession {
         crate::write_ops::switch_branch(&self.path, name).map_err(|message| adapter_error("switch", message))
     }
 
+    /// Merge a local branch into HEAD.
+    pub fn merge_branch(&self, branch: &str, message: Option<&str>) -> Result<crate::write_ops::MergeResult, RepoError> {
+        crate::write_ops::merge_branch(&self.path, branch, message).map_err(|message| adapter_error("merge", message))
+    }
+
+    /// Abort an in-progress merge.
+    pub fn abort_merge(&self) -> Result<(), RepoError> {
+        crate::write_ops::abort_merge(&self.path).map_err(|message| adapter_error("merge --abort", message))
+    }
+
+    /// List paths with unmerged index entries.
+    pub fn conflicted_paths(&self) -> Result<Vec<String>, RepoError> {
+        crate::write_ops::conflicted_paths(&self.path).map_err(|message| adapter_error("diff --diff-filter=U", message))
+    }
+
     /// Stage a path into the index.
     pub fn stage_path(&self, path: &str, update_only: bool) -> Result<(), RepoError> {
         crate::write_ops::stage_path(&self.path, path, update_only).map_err(|message| adapter_error("add", message))

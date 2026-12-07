@@ -13,12 +13,21 @@ Module `core/src/write_ops.rs` drives the Git CLI for:
 |---|---|---|
 | Commit | `create_commit` | `git commit -m` from the index |
 | Branches | `list_branches`, `create_branch`, `switch_branch` | local `refs/heads` only |
+| Merge | `merge_branch`, `abort_merge`, `conflicted_paths` | `git merge` with `-m` or `--no-edit`, `git merge --abort`, `git diff --diff-filter=U` |
 | Staging | `stage_path`, `unstage_path`, `stage_patch` | path add / restore staged / `git apply --cached` |
 | Remote | `remote_add`, `remote_list` | local config only |
 | Credentials / SSH | `detect_credential_ssh` | helper names, `core.sshCommand`, `SSH_AUTH_SOCK` presence, `~/.ssh` file names — no helper secret read, no SSH network |
 
+`merge_branch` returns `MergeResult` with a `MergeStatus` value, an optional
+`oid`, and the conflicted paths. The four status values are `fast_forward`,
+`created_commit`, `already_up_to_date`, and `conflicts`. A conflict leaves the
+unmerged index in place. `abort_merge` clears that state.
+
 `RepositorySession` exposes thin wrappers for the same operations, including
-`unstage_path`.
+`merge_branch`, `abort_merge`, and `conflicted_paths`. `lib.rs` re-exports the
+new functions, `MergeStatus`, and `MergeResult`. The crate already exports the
+three-way merge model as `MergeResult`, so the write type is exported as
+`WriteMergeResult` to avoid a name clash.
 
 Stash and interactive rebase are not started. They do not block M3.
 
@@ -28,15 +37,31 @@ Stash and interactive rebase are not started. They do not block M3.
 cargo test -p rebased-core --lib write_ops::
 ```
 
-Three tests passed on 2026-12-08 after a fresh rebuild:
+Five tests passed on 2026-12-08 after a fresh rebuild:
 
 - `create_commit_branch_and_remote`
 - `stage_patch_applies_one_hunk_to_index`
 - `detect_credential_ssh_is_local_only`
+- `clean_merge_reports_outcome`
+- `conflicting_merge_reports_paths_and_abort_restores_head`
+
+The merge tests cover a created merge commit with `-m`, an
+`already_up_to_date` merge, a fast-forward merge, conflict path reporting, and
+`abort_merge` restoring clean HEAD.
+
+```
+cargo test -p rebased-core --lib
+```
+130 tests passed; 0 failed.
+
+```
+cargo check -p rebased-app
+```
+Check completed. Cargo reported one unrelated future-incompatibility warning
+for `proc-macro-error2 v2.0.1`.
 
 ## Still open for M3
 
-- Local merge / conflict listing adapters
 - Diff/Merge write UI surfaces
 - Broader write matrix rows vs original
 - Fetch / pull / push (need approved network fixtures)
