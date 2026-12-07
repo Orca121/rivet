@@ -1,0 +1,24 @@
+[package]
+name = "rebased-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "GPUI vertical slice with four surfaces."
+
+[lints]
+workspace = true
+
+[dependencies]
+rebased-core = { path = "../core", version = "0.1.0" }
+
+# Frozen feature matrix. The workspace pin has default-features = false.
+# Windows needs only the DPI-awareness manifest for the 100/150/200 percent
+# scaling evidence. Other platforms enable the window-system backends.
+# Cargo.lock is a cross-platform supergraph, so the licence scan still sees
+# every optional crate. No GPL-prone crate is hidden from the review.
+[target.'cfg(windows)'.dependencies]
+gpui = { workspace = true, features = ["windows-manifest"] }
+
+[target.'cfg(not(windows))'.dependencies]
+gpui = { workspace = true, features = ["wayland", "x11"] }

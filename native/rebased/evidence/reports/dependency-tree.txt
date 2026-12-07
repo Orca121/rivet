@@ -1,0 +1,16 @@
+﻿# NOT GENERATED on this machine.
+
+`cargo tree --offline -e features -p rebased-app` failed because some crate
+sources were not downloaded (adler2 v2.0.1 was missing). The crate CDN
+stalled during `cargo fetch`.
+
+The complete crate list is in dependency-list.txt. It comes from Cargo.lock
+and lists all 713 packages. The licence inventory is in
+licence-inventory-raw.txt.
+
+Reproduce on a machine with a working crate CDN:
+
+  cargo tree -e features > evidence/reports/dependency-tree.txt
+  cargo tree -e build > evidence/reports/build-dependencies.txt
+
+See licence-scan.md for the licence closure status.

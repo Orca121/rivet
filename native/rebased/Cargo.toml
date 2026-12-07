@@ -1,0 +1,32 @@
+# M0 GPUI kill-gate vertical slice.
+# The gpui pin is frozen. Do not run a blanket `cargo update` in this workspace.
+# A targeted `cargo update -p serde_json` was authorized on 2026-12-07 to clear
+# RUSTSEC-2026-0650 (1.0.154 -> 1.0.157).
+# Every artefact of this slice stays under native/rebased/.
+
+[workspace]
+resolver = "2"
+members = ["core", "app"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+[workspace.dependencies]
+# Exact version. No caret, no wildcard. Cargo.lock pins the checksum.
+# Default features are off so a dependency upgrade cannot change the feature
+# set without an edit to this file. The app adds a frozen feature list per
+# platform; see app/Cargo.toml.
+gpui = { version = "=0.2.2", default-features = false }
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "warn"
+
+# Vendored fix for xattr 0.2.3. It is pulled in through
+# zed-async-tar -> gpui_http_client -> gpui. On Linux and Android, libc
+# no longer exports ENOATTR, so the crate must use ENODATA instead.
+# The gpui pin is locked; replacing the crate source avoids `cargo update`.
+[patch.crates-io]
+xattr = { path = "vendor/xattr-0.2.3" }

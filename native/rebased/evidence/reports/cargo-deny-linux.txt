@@ -1,0 +1,3155 @@
+warning[duplicate]: found 2 duplicate entries for crate 'ashpd'
+   ┌─ /home/box/repos/rivet/native/rebased/Cargo.lock:16:1
+   │  
+16 │ ╭ ashpd 0.11.1 registry+https://github.com/rust-lang/crates.io-index
+17 │ │ ashpd 0.12.3 registry+https://github.com/rust-lang/crates.io-index
+   │ ╰──────────────────────────────────────────────────────────────────┘ lock entries
+   │  
+   ├ ashpd v0.11.1
+     └── gpui v0.2.2
+         └── rebased-app v0.1.0
+   ├ ashpd v0.12.3
+     └── oo7 v0.5.0
+         └── gpui v0.2.2
+             └── rebased-app v0.1.0
+
+warning[duplicate]: found 2 duplicate entries for crate 'async-channel'
+   ┌─ /home/box/repos/rivet/native/rebased/Cargo.lock:19:1
+   │  
+19 │ ╭ async-channel 1.9.0 registry+https://github.com/rust-lang/crates.io-index
+20 │ │ async-channel 2.5.0 registry+https://github.com/rust-lang/crates.io-index
+   │ ╰─────────────────────────────────────────────────────────────────────────┘ lock entries
+   │  
+   ├ async-channel v1.9.0
+     └── async-std v1.13.2
+         └── zed-async-tar v0.5.0-zed
+             └── gpui_http_client v0.2.2
+                 └── gpui v0.2.2
+                     └── rebased-app v0.1.0
+   ├ async-channel v2.5.0
+     ├── async-global-executor v2.4.1
+     │   └── async-std v1.13.2
+     │       └── zed-async-tar v0.5.0-zed
+     │           └── gpui_http_client v0.2.2
+     │               └── gpui v0.2.2
+     │                   └── rebased-app v0.1.0
+     ├── async-process v2.6.0
+     │   ├── async-std v1.13.2 (*)
+     │   ├── smol v2.0.2
+     │   │   ├── gpui v0.2.2 (*)
+     │   │   └── gpui_util v0.2.2
+     │   │       ├── gpui v0.2.2 (*)
+     │   │       └── gpui_http_client v0.2.2 (*)
+     │   └── zbus v5.19.0
+     │       ├── ashpd v0.11.1
+     │       │   └── gpui v0.2.2 (*)
+     │       ├── ashpd v0.12.3
+     │       │   └── oo7 v0.5.0
+     │       │       └── gpui v0.2.2 (*)
+     │       └── oo7 v0.5.0 (*)
+     ├── blocking v1.7.0
+     │   ├── async-fs v2.3.0
+     │   │   ├── ashpd v0.11.1 (*)
+     │   │   ├── ashpd v0.12.3 (*)
+     │   │   ├── gpui_http_client v0.2.2 (*)
+     │   │   ├── gpui_util v0.2.2 (*)
+     │   │   ├── oo7 v0.5.0 (*)
+     │   │   └── smol v2.0.2 (*)
+     │   ├── async-global-executor v2.4.1 (*)
+     │   ├── async-net v2.0.0
+     │   │   ├── ashpd v0.11.1 (*)
+     │   │   ├── ashpd v0.12.3 (*)
+     │   │   └── smol v2.0.2 (*)
+     │   ├── async-process v2.6.0 (*)
+     │   ├── oo7 v0.5.0 (*)
+     │   ├── smol v2.0.2 (*)
+     │   └── zbus v5.19.0 (*)
+     └── smol v2.0.2 (*)
+
+warning[duplicate]: found 2 duplicate entries for crate 'bitflags'
+   ┌─ /home/box/repos/rivet/native/rebased/Cargo.lock:46:1
+   │  
+46 │ ╭ bitflags 1.3.2 registry+https://github.com/rust-lang/crates.io-index
+47 │ │ bitflags 2.13.2 registry+https://github.com/rust-lang/crates.io-index
+   │ ╰─────────────────────────────────────────────────────────────────────┘ lock entries
+   │  
+   ├ bitflags v1.3.2
+     ├── cocoa v0.25.0
+     │   └── raw-window-metal v0.4.0
+     │       └── ash-window v0.13.0
+     │           └── blade-graphics v0.7.1
+     │               ├── blade-util v0.3.0
+     │               │   └── gpui v0.2.2
+     │               │       └── rebased-app v0.1.0
+     │               └── gpui v0.2.2 (*)
+     ├── cocoa-foundation v0.1.2
+     │   └── cocoa v0.25.0 (*)
+     ├── core-graphics v0.23.2
+     │   ├── cocoa v0.25.0 (*)
+     │   └── raw-window-metal v0.4.0 (*)
+     ├── core-graphics-types v0.1.3
+     │   ├── cocoa-foundation v0.1.2 (*)
+     │   ├── core-graphics v0.23.2 (*)
+     │   └── metal v0.29.0
+     │       ├── core-video v0.4.3
+     │       │   ├── gpui v0.2.2 (*)
+     │       │   └── gpui_media v0.2.2
+     │       │       └── gpui v0.2.2 (*)
+     │       ├── gpui v0.2.2 (*)
+     │       └── gpui_media v0.2.2 (*)
+     └── png v0.17.16
+         └── tiny-skia v0.11.4
+             └── resvg v0.45.1
+                 └── gpui v0.2.2 (*)
+   ├ bitflags v2.13.2
+     ├── bindgen v0.71.1
+     │   ├── (build) gpui v0.2.2
+     │   │   └── rebased-app v0.1.0
+     │   └── (build) gpui_media v0.2.2
+     │       └── gpui v0.2.2 (*)
+     ├── blade-graphics v0.7.1
+     │   ├── blade-util v0.3.0
+     │   │   └── gpui v0.2.2 (*)
+     │   └── gpui v0.2.2 (*)
+     ├── calloop v0.13.0
+     │   ├── calloop-wayland-source v0.3.0
+     │   │   └── gpui v0.2.2 (*)
+     │   └── gpui v0.2.2 (*)
+     ├── cocoa v0.26.0
+     │   └── gpui v0.2.2 (*)
+     ├── cocoa-foundation v0.2.0
+     │   ├── cocoa v0.26.0 (*)
+     │   └── gpui v0.2.2 (*)
+     ├── core-graphics v0.24.0
+     │   ├── cocoa v0.26.0 (*)
+     │   ├── core-text v21.0.0
+     │   │   ├── gpui v0.2.2 (*)
+     │   │   └── zed-font-kit v0.14.1-zed
+     │   │       └── gpui v0.2.2 (*)
+     │   ├── gpui v0.2.2 (*)
+     │   └── zed-font-kit v0.14.1-zed (*)
+     ├── core-graphics-types v0.2.0
+     │   ├── cocoa-foundation v0.2.0 (*)
+     │   └── core-graphics v0.24.0 (*)
+     ├── core-graphics2 v0.4.1
+     │   └── core-video v0.4.3
+     │       ├── gpui v0.2.2 (*)
+     │       └── gpui_media v0.2.2 (*)
+     ├── cosmic-text v0.14.2
+     │   └── gpui v0.2.2 (*)
+     ├── gpu-alloc v0.6.2
+     │   └── blade-graphics v0.7.1 (*)
+     ├── gpu-alloc-types v0.3.1
+     │   ├── gpu-alloc v0.6.2 (*)
+     │   └── gpu-alloc-ash v0.7.1
+     │       └── blade-graphics v0.7.1 (*)
+     ├── metal v0.29.0
+     │   ├── core-video v0.4.3 (*)
+     │   ├── gpui v0.2.2 (*)
+     │   └── gpui_media v0.2.2 (*)
+     ├── naga v25.0.1
+     │   ├── blade-graphics v0.7.1 (*)
+     │   └── (build) gpui v0.2.2 (*)
+     ├── nix v0.29.0
+     │   └── gpui_util v0.2.2
+     │       ├── gpui v0.2.2 (*)
+     │       └── gpui_http_client v0.2.2
+     │           └── gpui v0.2.2 (*)
+     ├── nix v0.31.4
+     │   └── command-fds v0.3.3
+     │       └── gpui_util v0.2.2 (*)
+     ├── objc2-app-kit v0.3.2
+     │   └── blade-graphics v0.7.1 (*)
+     ├── objc2-core-foundation v0.3.2
+     │   ├── blade-graphics v0.7.1 (*)
+     │   ├── objc2-app-kit v0.3.2 (*)
+     │   ├── objc2-foundation v0.3.2
+     │   │   ├── blade-graphics v0.7.1 (*)
+     │   │   ├── objc2-app-kit v0.3.2 (*)
+     │   │   ├── objc2-metal v0.3.2
+     │   │   │   ├── blade-graphics v0.7.1 (*)
+     │   │   │   └── objc2-quartz-core v0.3.2
+     │   │   │       ├── blade-graphics v0.7.1 (*)
+     │   │   │       └── objc2-app-kit v0.3.2 (*)
+     │   │   └── objc2-quartz-core v0.3.2 (*)
+     │   └── objc2-quartz-core v0.3.2 (*)
+     ├── objc2-foundation v0.3.2 (*)
+     ├── objc2-metal v0.3.2 (*)
+     ├── objc2-quartz-core v0.3.2 (*)
+     ├── png v0.18.1
+     │   └── image v0.25.10
+     │       └── gpui v0.2.2 (*)
+     ├── rustix v0.38.44
+     │   ├── calloop v0.13.0 (*)
+     │   ├── calloop-wayland-source v0.3.0 (*)
+     │   └── which v6.0.3
+     │       └── gpui_util v0.2.2 (*)
+     ├── rustix v1.1.6
+     │   ├── async-io v2.6.0
+     │   │   ├── async-global-executor v2.4.1
+     │   │   │   └── async-std v1.13.2
+     │   │   │       └── zed-async-tar v0.5.0-zed
+     │   │   │           └── gpui_http_client v0.2.2 (*)
+     │   │   ├── async-net v2.0.0
+     │   │   │   ├── ashpd v0.11.1
+     │   │   │   │   └── gpui v0.2.2 (*)
+     │   │   │   ├── ashpd v0.12.3
+     │   │   │   │   └── oo7 v0.5.0
+     │   │   │   │       └── gpui v0.2.2 (*)
+     │   │   │   └── smol v2.0.2
+     │   │   │       ├── gpui v0.2.2 (*)
+     │   │   │       └── gpui_util v0.2.2 (*)
+     │   │   ├── async-process v2.6.0
+     │   │   │   ├── async-std v1.13.2 (*)
+     │   │   │   ├── smol v2.0.2 (*)
+     │   │   │   └── zbus v5.19.0
+     │   │   │       ├── ashpd v0.11.1 (*)
+     │   │   │       ├── ashpd v0.12.3 (*)
+     │   │   │       └── oo7 v0.5.0 (*)
+     │   │   ├── async-signal v0.2.15
+     │   │   │   └── async-process v2.6.0 (*)
+     │   │   ├── async-std v1.13.2 (*)
+     │   │   ├── oo7 v0.5.0 (*)
+     │   │   ├── smol v2.0.2 (*)
+     │   │   └── zbus v5.19.0 (*)
+     │   ├── async-process v2.6.0 (*)
+     │   ├── async-signal v0.2.15 (*)
+     │   ├── gethostname v1.1.0
+     │   │   └── x11rb v0.13.2
+     │   │       ├── gpui v0.2.2 (*)
+     │   │       ├── x11-clipboard v0.9.3
+     │   │       │   └── gpui v0.2.2 (*)
+     │   │       └── zed-xim v0.4.0-zed
+     │   │           └── gpui v0.2.2 (*)
+     │   ├── polling v3.12.0
+     │   │   ├── async-io v2.6.0 (*)
+     │   │   └── calloop v0.13.0 (*)
+     │   ├── tempfile v3.27.0
+     │   │   ├── cbindgen v0.28.0
+     │   │   │   └── (build) gpui v0.2.2 (*)
+     │   │   ├── gpui_http_client v0.2.2 (*)
+     │   │   ├── gpui_util v0.2.2 (*)
+     │   │   └── uds_windows v1.2.1
+     │   │       └── zbus v5.19.0 (*)
+     │   ├── wayland-backend v0.3.17
+     │   │   ├── ashpd v0.11.1 (*)
+     │   │   ├── calloop-wayland-source v0.3.0 (*)
+     │   │   ├── gpui v0.2.2 (*)
+     │   │   ├── wayland-client v0.31.15
+     │   │   │   ├── ashpd v0.11.1 (*)
+     │   │   │   ├── calloop-wayland-source v0.3.0 (*)
+     │   │   │   ├── gpui v0.2.2 (*)
+     │   │   │   ├── wayland-cursor v0.31.14
+     │   │   │   │   └── gpui v0.2.2 (*)
+     │   │   │   ├── wayland-protocols v0.31.2
+     │   │   │   │   ├── gpui v0.2.2 (*)
+     │   │   │   │   └── wayland-protocols-plasma v0.2.0
+     │   │   │   │       └── gpui v0.2.2 (*)
+     │   │   │   ├── wayland-protocols v0.32.13
+     │   │   │   │   └── ashpd v0.11.1 (*)
+     │   │   │   └── wayland-protocols-plasma v0.2.0 (*)
+     │   │   ├── wayland-protocols v0.31.2 (*)
+     │   │   ├── wayland-protocols v0.32.13 (*)
+     │   │   └── wayland-protocols-plasma v0.2.0 (*)
+     │   ├── wayland-client v0.31.15 (*)
+     │   ├── wayland-cursor v0.31.14 (*)
+     │   ├── x11rb v0.13.2 (*)
+     │   └── zbus v5.19.0 (*)
+     ├── rustybuzz v0.14.1
+     │   └── cosmic-text v0.14.2 (*)
+     ├── rustybuzz v0.20.1
+     │   └── usvg v0.45.1
+     │       ├── gpui v0.2.2 (*)
+     │       └── resvg v0.45.1
+     │           └── gpui v0.2.2 (*)
+     ├── security-framework v3.7.0
+     │   └── rustls-native-certs v0.8.5
+     │       ├── hyper-rustls v0.27.10
+     │       │   └── zed-reqwest v0.12.15-zed
+     │       │       └── gpui_http_client v0.2.2 (*)
+     │       └── zed-reqwest v0.12.15-zed (*)
+     ├── spirv v0.3.0+sdk-1.3.268.0
+     │   └── naga v25.0.1 (*)
+     ├── system-configuration v0.6.1
+     │   └── zed-reqwest v0.12.15-zed (*)
+     ├── wayland-client v0.31.15 (*)
+     ├── wayland-protocols v0.31.2 (*)
+     ├── wayland-protocols v0.32.13 (*)
+     ├── wayland-protocols-plasma v0.2.0 (*)
+     ├── xim-parser v0.2.2
+     │   └── zed-xim v0.4.0-zed (*)
+     └── zed-font-kit v0.14.1-zed (*)
+
+warning[duplicate]: found 2 duplicate entries for crate 'block-buffer'
+   ┌─ /home/box/repos/rivet/native/rebased/Cargo.lock:53:1
+   │  
+53 │ ╭ block-buffer 0.10.4 registry+https://github.com/rust-lang/crates.io-index
+54 │ │ block-buffer 0.12.1 registry+https://github.com/rust-lang/crates.io-index
+   │ ╰─────────────────────────────────────────────────────────────────────────┘ lock entries
+   │  
+   ├ block-buffer v0.10.4
+     └── digest v0.10.7
+         ├── hmac v0.12.1
+         │   ├── hkdf v0.12.4
+         │   │   └── oo7 v0.5.0
+         │   │       └── gpui v0.2.2
+         │   │           └── rebased-app v0.1.0
+         │   ├── oo7 v0.5.0 (*)
+         │   └── pbkdf2 v0.12.2
+         │       └── oo7 v0.5.0 (*)
+         ├── md-5 v0.10.6
+         │   └── oo7 v0.5.0 (*)
+         ├── oo7 v0.5.0 (*)
+         ├── pbkdf2 v0.12.2 (*)
+         └── sha2 v0.10.9
+             ├── gpui_http_client v0.2.2
+             │   └── gpui v0.2.2 (*)
+             └── oo7 v0.5.0 (*)
+   ├ block-buffer v0.12.1
+     └── digest v0.11.3
+         └── sha2 v0.11.3
+             └── rust-embed-utils v8.14.0
+                 ├── rust-embed v8.14.0
+                 │   └── gpui_util v0.2.2
+                 │       ├── gpui v0.2.2
+                 │       │   └── rebased-app v0.1.0
+                 │       └── gpui_http_client v0.2.2
+                 │           └── gpui v0.2.2 (*)
+                 └── rust-embed-impl v8.14.0
+                     └── rust-embed v8.14.0 (*)
+
+warning[duplicate]: found 2 duplicate entries for crate 'cocoa'
+   ┌─ /home/box/repos/rivet/native/rebased/Cargo.lock:76:1
+   │  
+76 │ ╭ cocoa 0.25.0 registry+https://github.com/rust-lang/crates.io-index
+77 │ │ cocoa 0.26.0 registry+https://github.com/rust-lang/crates.io-index
+   │ ╰──────────────────────────────────────────────────────────────────┘ lock entries
+   │  
+   ├ cocoa v0.25.0
+     └── raw-window-metal v0.4.0
+         └── ash-window v0.13.0
+             └── blade-graphics v0.7.1
+                 ├── blade-util v0.3.0
+                 │   └── gpui v0.2.2
+                 │       └── rebased-app v0.1.0
+                 └── gpui v0.2.2 (*)
+   ├ cocoa v0.26.0
+     └── gpui v0.2.2
+         └── rebased-app v0.1.0
+
+warning[duplicate]: found 2 duplicate entries for crate 'cocoa-foundation'
+   ┌─ /home/box/repos/rivet/native/rebased/Cargo.lock:78:1
+   │  
+78 │ ╭ cocoa-foundation 0.1.2 registry+https://github.com/rust-lang/crates.io-index
+79 │ │ cocoa-foundation 0.2.0 registry+https://github.com/rust-lang/crates.io-index
+   │ ╰────────────────────────────────────────────────────────────────────────────┘ lock entries
+   │  
+   ├ cocoa-foundation v0.1.2
+     └── cocoa v0.25.0
+         └── raw-window-metal v0.4.0
+             └── ash-window v0.13.0
+                 └── blade-graphics v0.7.1
+                     ├── blade-util v0.3.0
+                     │   └── gpui v0.2.2
+                     │       └── rebased-app v0.1.0
+                     └── gpui v0.2.2 (*)
+   ├ cocoa-foundation v0.2.0
+     ├── cocoa v0.26.0
+     │   └── gpui v0.2.2
+     │       └── rebased-app v0.1.0
+     └── gpui v0.2.2 (*)
+
+warning[duplicate]: found 2 duplicate entries for crate 'core-foundation'
+   ┌─ /home/box/repos/rivet/native/rebased/Cargo.lock:90:1
+   │  
+90 │ ╭ core-foundation 0.9.4 registry+https://github.com/rust-lang/crates.io-index
+91 │ │ core-foundation 0.10.0 registry+https://github.com/rust-lang/crates.io-index
+   │ ╰────────────────────────────────────────────────────────────────────────────┘ lock entries
+   │  
+   ├ core-foundation v0.9.4
+     ├── cocoa v0.25.0
+     │   └── raw-window-metal v0.4.0
+     │       └── ash-window v0.13.0
+     │           └── blade-graphics v0.7.1
+     │               ├── blade-util v0.3.0
+     │               │   └── gpui v0.2.2
+     │               │       └── rebased-app v0.1.0
+     │               └── gpui v0.2.2 (*)
+     ├── cocoa-foundation v0.1.2
+     │   └── cocoa v0.25.0 (*)
+     ├── core-graphics v0.23.2
+     │   ├── cocoa v0.25.0 (*)
+     │   └── raw-window-metal v0.4.0 (*)
+     ├── core-graphics-types v0.1.3
+     │   ├── cocoa-foundation v0.1.2 (*)
+     │   ├── core-graphics v0.23.2 (*)
+     │   └── metal v0.29.0
+     │       ├── core-video v0.4.3
+     │       │   ├── gpui v0.2.2 (*)
+     │       │   └── gpui_media v0.2.2
+     │       │       └── gpui v0.2.2 (*)
+     │       ├── gpui v0.2.2 (*)
+     │       └── gpui_media v0.2.2 (*)
+     └── system-configuration v0.6.1
+         └── zed-reqwest v0.12.15-zed
+             └── gpui_http_client v0.2.2
+                 └── gpui v0.2.2 (*)
+   ├ core-foundation v0.10.0
+     ├── cocoa v0.26.0
+     │   └── gpui v0.2.2
+     │       └── rebased-app v0.1.0
+     ├── cocoa-foundation v0.2.0
+     │   ├── cocoa v0.26.0 (*)
+     │   └── gpui v0.2.2 (*)
+     ├── core-graphics v0.24.0
+     │   ├── cocoa v0.26.0 (*)
+     │   ├── core-text v21.0.0
+     │   │   ├── gpui v0.2.2 (*)
+     │   │   └── zed-font-kit v0.14.1-zed
+     │   │       └── gpui v0.2.2 (*)
+     │   ├── gpui v0.2.2 (*)
+     │   └── zed-font-kit v0.14.1-zed (*)
+     ├── core-graphics-types v0.2.0
+     │   ├── cocoa-foundation v0.2.0 (*)
+     │   └── core-graphics v0.24.0 (*)
+     ├── core-graphics2 v0.4.1
+     │   └── core-video v0.4.3
+     │       ├── gpui v0.2.2 (*)
+     │       └── gpui_media v0.2.2
+     │           └── gpui v0.2.2 (*)
+     ├── core-text v21.0.0 (*)
+     ├── core-video v0.4.3 (*)
+     ├── gpui v0.2.2 (*)
+     ├── gpui_media v0.2.2 (*)
+     ├── io-surface v0.16.1
+     │   └── core-video v0.4.3 (*)
+     ├── security-framework v3.7.0
+     │   └── rustls-native-certs v0.8.5
+     │       ├── hyper-rustls v0.27.10
+     │       │   └── zed-reqwest v0.12.15-zed
+     │       │       └── gpui_http_client v0.2.2
+     │       │           └── gpui v0.2.2 (*)
+     │       └── zed-reqwest v0.12.15-zed (*)
+     └── zed-font-kit v0.14.1-zed (*)
+
+warning[duplicate]: found 2 duplicate entries for crate 'core-graphics'
+   ┌─ /home/box/repos/rivet/native/rebased/Cargo.lock:93:1
+   │  
+93 │ ╭ core-graphics 0.23.2 registry+https://github.com/rust-lang/crates.io-index
+94 │ │ core-graphics 0.24.0 registry+https://github.com/rust-lang/crates.io-index
+   │ ╰──────────────────────────────────────────────────────────────────────────┘ lock entries
+   │  
+   ├ core-graphics v0.23.2
+     ├── cocoa v0.25.0
+     │   └── raw-window-metal v0.4.0
+     │       └── ash-window v0.13.0
+     │           └── blade-graphics v0.7.1
+     │               ├── blade-util v0.3.0
+     │               │   └── gpui v0.2.2
+     │               │       └── rebased-app v0.1.0
+     │               └── gpui v0.2.2 (*)
+     └── raw-window-metal v0.4.0 (*)
+   ├ core-graphics v0.24.0
+     ├── cocoa v0.26.0
+     │   └── gpui v0.2.2
+     │       └── rebased-app v0.1.0
+     ├── core-text v21.0.0
+     │   ├── gpui v0.2.2 (*)
+     │   └── zed-font-kit v0.14.1-zed
+     │       └── gpui v0.2.2 (*)
+     ├── gpui v0.2.2 (*)
+     └── zed-font-kit v0.14.1-zed (*)
+
+warning[duplicate]: found 2 duplicate entries for crate 'core-graphics-types'
+   ┌─ /home/box/repos/rivet/native/rebased/Cargo.lock:95:1
+   │  
+95 │ ╭ core-graphics-types 0.1.3 registry+https://github.com/rust-lang/crates.io-index
+96 │ │ core-graphics-types 0.2.0 registry+https://github.com/rust-lang/crates.io-index
+   │ ╰───────────────────────────────────────────────────────────────────────────────┘ lock entries
+   │  
+   ├ core-graphics-types v0.1.3
+     ├── cocoa-foundation v0.1.2
+     │   └── cocoa v0.25.0
+     │       └── raw-window-metal v0.4.0
+     │           └── ash-window v0.13.0
+     │               └── blade-graphics v0.7.1
+     │                   ├── blade-util v0.3.0
+     │                   │   └── gpui v0.2.2
+     │                   │       └── rebased-app v0.1.0
+     │                   └── gpui v0.2.2 (*)
+     ├── core-graphics v0.23.2
+     │   ├── cocoa v0.25.0 (*)
+     │   └── raw-window-metal v0.4.0 (*)
+     └── metal v0.29.0
+         ├── core-video v0.4.3
+         │   ├── gpui v0.2.2 (*)
+         │   └── gpui_media v0.2.2
+         │       └── gpui v0.2.2 (*)
+         ├── gpui v0.2.2 (*)
+         └── gpui_media v0.2.2 (*)
+   ├ core-graphics-types v0.2.0
+     ├── cocoa-foundation v0.2.0
+     │   ├── cocoa v0.26.0
+     │   │   └── gpui v0.2.2
+     │   │       └── rebased-app v0.1.0
+     │   └── gpui v0.2.2 (*)
+     └── core-graphics v0.24.0
+         ├── cocoa v0.26.0 (*)
+         ├── core-text v21.0.0
+         │   ├── gpui v0.2.2 (*)
+         │   └── zed-font-kit v0.14.1-zed
+         │       └── gpui v0.2.2 (*)
+         ├── gpui v0.2.2 (*)
+         └── zed-font-kit v0.14.1-zed (*)
+
+warning[duplicate]: found 2 duplicate entries for crate 'cpufeatures'
+    ┌─ /home/box/repos/rivet/native/rebased/Cargo.lock:103:1
+    │  
+103 │ ╭ cpufeatures 0.2.17 registry+https://github.com/rust-lang/crates.io-index
+104 │ │ cpufeatures 0.3.1 registry+https://github.com/rust-lang/crates.io-index
+    │ ╰───────────────────────────────────────────────────────────────────────┘ lock entries
+    │  
+    ├ cpufeatures v0.2.17
+      ├── aes v0.8.4
+      │   └── oo7 v0.5.0
+      │       └── gpui v0.2.2
+      │           └── rebased-app v0.1.0
+      └── sha2 v0.10.9
+          ├── gpui_http_client v0.2.2
+          │   └── gpui v0.2.2 (*)
+          └── oo7 v0.5.0 (*)
+    ├ cpufeatures v0.3.1
+      └── sha2 v0.11.3
+          └── rust-embed-utils v8.14.0
+              ├── rust-embed v8.14.0
+              │   └── gpui_util v0.2.2
+              │       ├── gpui v0.2.2
+              │       │   └── rebased-app v0.1.0
+              │       └── gpui_http_client v0.2.2
+              │           └── gpui v0.2.2 (*)
+              └── rust-embed-impl v8.14.0
+                  └── rust-embed v8.14.0 (*)
+
+warning[duplicate]: found 2 duplicate entries for crate 'crypto-common'
+    ┌─ /home/box/repos/rivet/native/rebased/Cargo.lock:111:1
+    │  
+111 │ ╭ crypto-common 0.1.7 registry+https://github.com/rust-lang/crates.io-index
+112 │ │ crypto-common 0.2.2 registry+https://github.com/rust-lang/crates.io-index
+    │ ╰─────────────────────────────────────────────────────────────────────────┘ lock entries
+    │  
+    ├ crypto-common v0.1.7
+      ├── cipher v0.4.4
+      │   ├── aes v0.8.4
+      │   │   └── oo7 v0.5.0
+      │   │       └── gpui v0.2.2
+      │   │           └── rebased-app v0.1.0
+      │   ├── cbc v0.1.2
+      │   │   └── oo7 v0.5.0 (*)
+      │   └── oo7 v0.5.0 (*)
+      └── digest v0.10.7
+          ├── hmac v0.12.1
+          │   ├── hkdf v0.12.4
+          │   │   └── oo7 v0.5.0 (*)
+          │   ├── oo7 v0.5.0 (*)
+          │   └── pbkdf2 v0.12.2
+          │       └── oo7 v0.5.0 (*)
+          ├── md-5 v0.10.6
+          │   └── oo7 v0.5.0 (*)
+          ├── oo7 v0.5.0 (*)
+          ├── pbkdf2 v0.12.2 (*)
+          └── sha2 v0.10.9
+              ├── gpui_http_client v0.2.2
+              │   └── gpui v0.2.2 (*)
+              └── oo7 v0.5.0 (*)
+    ├ crypto-common v0.2.2
+      └── digest v0.11.3
+          └── sha2 v0.11.3
+              └── rust-embed-utils v8.14.0
+                  ├── rust-embed v8.14.0
+                  │   └── gpui_util v0.2.2
+                  │       ├── gpui v0.2.2
+                  │       │   └── rebased-app v0.1.0
+                  │       └── gpui_http_client v0.2.2
+                  │           └── gpui v0.2.2 (*)
+                  └── rust-embed-impl v8.14.0
+                      └── rust-embed v8.14.0 (*)
+
+warning[duplicate]: found 2 duplicate entries for crate 'digest'
+    ┌─ /home/box/repos/rivet/native/rebased/Cargo.lock:118:1
+    │  
+118 │ ╭ digest 0.10.7 registry+https://github.com/rust-lang/crates.io-index
+119 │ │ digest 0.11.3 registry+https://github.com/rust-lang/crates.io-index
+    │ ╰───────────────────────────────────────────────────────────────────┘ lock entries
+    │  
+    ├ digest v0.10.7
+      ├── hmac v0.12.1
+      │   ├── hkdf v0.12.4
+      │   │   └── oo7 v0.5.0
+      │   │       └── gpui v0.2.2
+      │   │           └── rebased-app v0.1.0
+      │   ├── oo7 v0.5.0 (*)
+      │   └── pbkdf2 v0.12.2
+      │       └── oo7 v0.5.0 (*)
+      ├── md-5 v0.10.6
+      │   └── oo7 v0.5.0 (*)
+      ├── oo7 v0.5.0 (*)
+      ├── pbkdf2 v0.12.2 (*)
+      └── sha2 v0.10.9
+          ├── gpui_http_client v0.2.2
+          │   └── gpui v0.2.2 (*)
+          └── oo7 v0.5.0 (*)
+    ├ digest v0.11.3
+      └── sha2 v0.11.3
+          └── rust-embed-utils v8.14.0
+              ├── rust-embed v8.14.0
+              │   └── gpui_util v0.2.2
+              │       ├── gpui v0.2.2
+              │       │   └── rebased-app v0.1.0
+              │       └── gpui_http_client v0.2.2
+              │           └── gpui v0.2.2 (*)
+              └── rust-embed-impl v8.14.0
+                  └── rust-embed v8.14.0 (*)
+
+warning[duplicate]: found 2 duplicate entries for crate 'dirs'
+    ┌─ /home/box/repos/rivet/native/rebased/Cargo.lock:120:1
+    │  
+120 │ ╭ dirs 4.0.0 registry+https://github.com/rust-lang/crates.io-index
+121 │ │ dirs 5.0.1 registry+https://github.com/rust-lang/crates.io-index
+    │ ╰────────────────────────────────────────────────────────────────┘ lock entries
+    │  
+    ├ dirs v4.0.0
+      └── gpui_util v0.2.2
+          ├── gpui v0.2.2
+          │   └── rebased-app v0.1.0
+          └── gpui_http_client v0.2.2
+              └── gpui v0.2.2 (*)
+    ├ dirs v5.0.1
+      └── zed-font-kit v0.14.1-zed
+          └── gpui v0.2.2
+              └── rebased-app v0.1.0
+
+warning[duplicate]: found 2 duplicate entries for crate 'dirs-sys'
+    ┌─ /home/box/repos/rivet/native/rebased/Cargo.lock:122:1
+    │  
+122 │ ╭ dirs-sys 0.3.7 registry+https://github.com/rust-lang/crates.io-index
+123 │ │ dirs-sys 0.4.1 registry+https://github.com/rust-lang/crates.io-index
+    │ ╰────────────────────────────────────────────────────────────────────┘ lock entries
+    │  
+    ├ dirs-sys v0.3.7
+      └── dirs v4.0.0
+          └── gpui_util v0.2.2
+              ├── gpui v0.2.2
+              │   └── rebased-app v0.1.0
+              └── gpui_http_client v0.2.2
+                  └── gpui v0.2.2 (*)
+    ├ dirs-sys v0.4.1
+      └── dirs v5.0.1
+          └── zed-font-kit v0.14.1-zed
+              └── gpui v0.2.2
+                  └── rebased-app v0.1.0
+
+warning[duplicate]: found 2 duplicate entries for crate 'event-listener'
+    ┌─ /home/box/repos/rivet/native/rebased/Cargo.lock:145:1
+    │  
+145 │ ╭ event-listener 2.5.3 registry+https://github.com/rust-lang/crates.io-index
+146 │ │ event-listener 5.4.2 registry+https://github.com/rust-lang/crates.io-index
+    │ ╰──────────────────────────────────────────────────────────────────────────┘ lock entries
+    │  
+    ├ event-listener v2.5.3
+      └── async-channel v1.9.0
+          └── async-std v1.13.2
+              └── zed-async-tar v0.5.0-zed
+                  └── gpui_http_client v0.2.2
+                      └── gpui v0.2.2
+                          └── rebased-app v0.1.0
+    ├ event-listener v5.4.2
+      ├── async-broadcast v0.7.2
+      │   └── zbus v5.19.0
+      │       ├── ashpd v0.11.1
+      │       │   └── gpui v0.2.2
+      │       │       └── rebased-app v0.1.0
+      │       ├── ashpd v0.12.3
+      │       │   └── oo7 v0.5.0
+      │       │       └── gpui v0.2.2 (*)
+      │       └── oo7 v0.5.0 (*)
+      ├── async-lock v3.5.0
+      │   ├── async-fs v2.3.0
+      │   │   ├── ashpd v0.11.1 (*)
+      │   │   ├── ashpd v0.12.3 (*)
+      │   │   ├── gpui_http_client v0.2.2
+      │   │   │   └── gpui v0.2.2 (*)
+      │   │   ├── gpui_util v0.2.2
+      │   │   │   ├── gpui v0.2.2 (*)
+      │   │   │   └── gpui_http_client v0.2.2 (*)
+      │   │   ├── oo7 v0.5.0 (*)
+      │   │   └── smol v2.0.2
+      │   │       ├── gpui v0.2.2 (*)
+      │   │       └── gpui_util v0.2.2 (*)
+      │   ├── async-global-executor v2.4.1
+      │   │   └── async-std v1.13.2
+      │   │       └── zed-async-tar v0.5.0-zed
+      │   │           └── gpui_http_client v0.2.2 (*)
+      │   ├── async-process v2.6.0
+      │   │   ├── async-std v1.13.2 (*)
+      │   │   ├── smol v2.0.2 (*)
+      │   │   └── zbus v5.19.0 (*)
+      │   ├── async-signal v0.2.15
+      │   │   └── async-process v2.6.0 (*)
+      │   ├── async-std v1.13.2 (*)
+      │   ├── oo7 v0.5.0 (*)
+      │   ├── smol v2.0.2 (*)
+      │   └── zbus v5.19.0 (*)
+      ├── async-process v2.6.0 (*)
+      ├── event-listener-strategy v0.5.4
+      │   ├── async-broadcast v0.7.2 (*)
+      │   ├── async-channel v2.5.0
+      │   │   ├── async-global-executor v2.4.1 (*)
+      │   │   ├── async-process v2.6.0 (*)
+      │   │   ├── blocking v1.7.0
+      │   │   │   ├── async-fs v2.3.0 (*)
+      │   │   │   ├── async-global-executor v2.4.1 (*)
+      │   │   │   ├── async-net v2.0.0
+      │   │   │   │   ├── ashpd v0.11.1 (*)
+      │   │   │   │   ├── ashpd v0.12.3 (*)
+      │   │   │   │   └── smol v2.0.2 (*)
+      │   │   │   ├── async-process v2.6.0 (*)
+      │   │   │   ├── oo7 v0.5.0 (*)
+      │   │   │   ├── smol v2.0.2 (*)
+      │   │   │   └── zbus v5.19.0 (*)
+      │   │   └── smol v2.0.2 (*)
+      │   └── async-lock v3.5.0 (*)
+      └── zbus v5.19.0 (*)
+
+warning[duplicate]: found 2 duplicate entries for crate 'fastrand'
+    ┌─ /home/box/repos/rivet/native/rebased/Cargo.lock:149:1
+    │  
+149 │ ╭ fastrand 1.9.0 registry+https://github.com/rust-lang/crates.io-index
+150 │ │ fastrand 2.5.0 registry+https://github.com/rust-lang/crates.io-index
+    │ ╰────────────────────────────────────────────────────────────────────┘ lock entries
+    │  
+    ├ fastrand v1.9.0
+      └── futures-lite v1.13.0
+          └── gpui_util v0.2.2
+              ├── gpui v0.2.2
+              │   └── rebased-app v0.1.0
+              └── gpui_http_client v0.2.2
+                  └── gpui v0.2.2 (*)
+    ├ fastrand v2.5.0
+      ├── async-executor v1.14.1
+      │   ├── async-global-executor v2.4.1
+      │   │   └── async-std v1.13.2
+      │   │       └── zed-async-tar v0.5.0-zed
+      │   │           └── gpui_http_client v0.2.2
+      │   │               └── gpui v0.2.2
+      │   │                   └── rebased-app v0.1.0
+      │   ├── smol v2.0.2
+      │   │   ├── gpui v0.2.2 (*)
+      │   │   └── gpui_util v0.2.2
+      │   │       ├── gpui v0.2.2 (*)
+      │   │       └── gpui_http_client v0.2.2 (*)
+      │   └── zbus v5.19.0
+      │       ├── ashpd v0.11.1
+      │       │   └── gpui v0.2.2 (*)
+      │       ├── ashpd v0.12.3
+      │       │   └── oo7 v0.5.0
+      │       │       └── gpui v0.2.2 (*)
+      │       └── oo7 v0.5.0 (*)
+      ├── futures-lite v2.7.0
+      │   ├── async-executor v1.14.1 (*)
+      │   ├── async-fs v2.3.0
+      │   │   ├── ashpd v0.11.1 (*)
+      │   │   ├── ashpd v0.12.3 (*)
+      │   │   ├── gpui_http_client v0.2.2 (*)
+      │   │   ├── gpui_util v0.2.2 (*)
+      │   │   ├── oo7 v0.5.0 (*)
+      │   │   └── smol v2.0.2 (*)
+      │   ├── async-global-executor v2.4.1 (*)
+      │   ├── async-io v2.6.0
+      │   │   ├── async-global-executor v2.4.1 (*)
+      │   │   ├── async-net v2.0.0
+      │   │   │   ├── ashpd v0.11.1 (*)
+      │   │   │   ├── ashpd v0.12.3 (*)
+      │   │   │   └── smol v2.0.2 (*)
+      │   │   ├── async-process v2.6.0
+      │   │   │   ├── async-std v1.13.2 (*)
+      │   │   │   ├── smol v2.0.2 (*)
+      │   │   │   └── zbus v5.19.0 (*)
+      │   │   ├── async-signal v0.2.15
+      │   │   │   └── async-process v2.6.0 (*)
+      │   │   ├── async-std v1.13.2 (*)
+      │   │   ├── oo7 v0.5.0 (*)
+      │   │   ├── smol v2.0.2 (*)
+      │   │   └── zbus v5.19.0 (*)
+      │   ├── async-net v2.0.0 (*)
+      │   ├── async-process v2.6.0 (*)
+      │   ├── async-std v1.13.2 (*)
+      │   ├── async_zip v0.0.17
+      │   │   └── gpui_util v0.2.2 (*)
+      │   ├── blocking v1.7.0
+      │   │   ├── async-fs v2.3.0 (*)
+      │   │   ├── async-global-executor v2.4.1 (*)
+      │   │   ├── async-net v2.0.0 (*)
+      │   │   ├── async-process v2.6.0 (*)
+      │   │   ├── oo7 v0.5.0 (*)
+      │   │   ├── smol v2.0.2 (*)
+      │   │   └── zbus v5.19.0 (*)
+      │   ├── oo7 v0.5.0 (*)
+      │   ├── smol v2.0.2 (*)
+      │   └── zbus v5.19.0 (*)
+      ├── piper v0.2.5
+      │   └── blocking v1.7.0 (*)
+      └── tempfile v3.27.0
+          ├── cbindgen v0.28.0
+          │   └── (build) gpui v0.2.2 (*)
+          ├── gpui_http_client v0.2.2 (*)
+          ├── gpui_util v0.2.2 (*)
+          └── uds_windows v1.2.1
+              └── zbus v5.19.0 (*)
+
+warning[duplicate]: found 2 duplicate entries for crate 'foldhash'
+    ┌─ /home/box/repos/rivet/native/rebased/Cargo.lock:162:1
+    │  
+162 │ ╭ foldhash 0.1.5 registry+https://github.com/rust-lang/crates.io-index
+163 │ │ foldhash 0.2.0 registry+https://github.com/rust-lang/crates.io-index
+    │ ╰────────────────────────────────────────────────────────────────────┘ lock entries
+    │  
+    ├ foldhash v0.1.5
+      └── hashbrown v0.15.5
+          └── naga v25.0.1
+              ├── blade-graphics v0.7.1
+              │   ├── blade-util v0.3.0
+              │   │   └── gpui v0.2.2
+              │   │       └── rebased-app v0.1.0
+              │   └── gpui v0.2.2 (*)
+              └── (build) gpui v0.2.2 (*)
+    ├ foldhash v0.2.0
+      └── serde_json v1.0.157
+          ├── cbindgen v0.28.0
+          │   └── (build) gpui v0.2.2
+          │       └── rebased-app v0.1.0
+          ├── gpui v0.2.2 (*)
+          ├── gpui_http_client v0.2.2
+          │   └── gpui v0.2.2 (*)
+          ├── gpui_perf v0.2.2
+          │   └── gpui_util_macros v0.2.2
+          │       └── gpui v0.2.2 (*)
+          ├── gpui_util v0.2.2
+          │   ├── gpui v0.2.2 (*)
+          │   └── gpui_http_client v0.2.2 (*)
+          └── schemars v1.2.3
+              ├── gpui v0.2.2 (*)
+              └── gpui_util v0.2.2 (*)
+
+warning[duplicate]: found 2 duplicate entries for crate 'fontdb'
+    ┌─ /home/box/repos/rivet/native/rebased/Cargo.lock:166:1
+    │  
+166 │ ╭ fontdb 0.16.2 registry+https://github.com/rust-lang/crates.io-index
+167 │ │ fontdb 0.23.0 registry+https://github.com/rust-lang/crates.io-index
+    │ ╰───────────────────────────────────────────────────────────────────┘ lock entries
+    │  
+    ├ fontdb v0.16.2
+      └── cosmic-text v0.14.2
+          └── gpui v0.2.2
+              └── rebased-app v0.1.0
+    ├ fontdb v0.23.0
+      └── usvg v0.45.1
+          ├── gpui v0.2.2
+          │   └── rebased-app v0.1.0
+          └── resvg v0.45.1
+              └── gpui v0.2.2 (*)
+
+warning[duplicate]: found 2 duplicate entries for crate 'futures-lite'
+    ┌─ /home/box/repos/rivet/native/rebased/Cargo.lock:179:1
+    │  
+179 │ ╭ futures-lite 1.13.0 registry+https://github.com/rust-lang/crates.io-index
+180 │ │ futures-lite 2.7.0 registry+https://github.com/rust-lang/crates.io-index
+    │ ╰────────────────────────────────────────────────────────────────────────┘ lock entries
+    │  
+    ├ futures-lite v1.13.0
+      └── gpui_util v0.2.2
+          ├── gpui v0.2.2
+          │   └── rebased-app v0.1.0
+          └── gpui_http_client v0.2.2
+              └── gpui v0.2.2 (*)
+    ├ futures-lite v2.7.0
+      ├── async-executor v1.14.1
+      │   ├── async-global-executor v2.4.1
+      │   │   └── async-std v1.13.2
+      │   │       └── zed-async-tar v0.5.0-zed
+      │   │           └── gpui_http_client v0.2.2
+      │   │               └── gpui v0.2.2
+      │   │                   └── rebased-app v0.1.0
+      │   ├── smol v2.0.2
+      │   │   ├── gpui v0.2.2 (*)
+      │   │   └── gpui_util v0.2.2
+      │   │       ├── gpui v0.2.2 (*)
+      │   │       └── gpui_http_client v0.2.2 (*)
+      │   └── zbus v5.19.0
+      │       ├── ashpd v0.11.1
+      │       │   └── gpui v0.2.2 (*)
+      │       ├── ashpd v0.12.3
+      │       │   └── oo7 v0.5.0
+      │       │       └── gpui v0.2.2 (*)
+      │       └── oo7 v0.5.0 (*)
+      ├── async-fs v2.3.0
+      │   ├── ashpd v0.11.1 (*)
+      │   ├── ashpd v0.12.3 (*)
+      │   ├── gpui_http_client v0.2.2 (*)
+      │   ├── gpui_util v0.2.2 (*)
+      │   ├── oo7 v0.5.0 (*)
+      │   └── smol v2.0.2 (*)
+      ├── async-global-executor v2.4.1 (*)
+      ├── async-io v2.6.0
+      │   ├── async-global-executor v2.4.1 (*)
+      │   ├── async-net v2.0.0
+      │   │   ├── ashpd v0.11.1 (*)
+      │   │   ├── ashpd v0.12.3 (*)
+      │   │   └── smol v2.0.2 (*)
+      │   ├── async-process v2.6.0
+      │   │   ├── async-std v1.13.2 (*)
+      │   │   ├── smol v2.0.2 (*)
+      │   │   └── zbus v5.19.0 (*)
+      │   ├── async-signal v0.2.15
+      │   │   └── async-process v2.6.0 (*)
+      │   ├── async-std v1.13.2 (*)
+      │   ├── oo7 v0.5.0 (*)
+      │   ├── smol v2.0.2 (*)
+      │   └── zbus v5.19.0 (*)
+      ├── async-net v2.0.0 (*)
+      ├── async-process v2.6.0 (*)
+      ├── async-std v1.13.2 (*)
+      ├── async_zip v0.0.17
+      │   └── gpui_util v0.2.2 (*)
+      ├── blocking v1.7.0
+      │   ├── async-fs v2.3.0 (*)
+      │   ├── async-global-executor v2.4.1 (*)
+      │   ├── async-net v2.0.0 (*)
+      │   ├── async-process v2.6.0 (*)
+      │   ├── oo7 v0.5.0 (*)
+      │   ├── smol v2.0.2 (*)
+      │   └── zbus v5.19.0 (*)
+      ├── oo7 v0.5.0 (*)
+      ├── smol v2.0.2 (*)
+      └── zbus v5.19.0 (*)
+
+warning[duplicate]: found 3 duplicate entries for crate 'getrandom'
+    ┌─ /home/box/repos/rivet/native/rebased/Cargo.lock:187:1
+    │  
+187 │ ╭ getrandom 0.2.17 registry+https://github.com/rust-lang/crates.io-index
+188 │ │ getrandom 0.3.4 registry+https://github.com/rust-lang/crates.io-index
+189 │ │ getrandom 0.4.3 registry+https://github.com/rust-lang/crates.io-index
+    │ ╰─────────────────────────────────────────────────────────────────────┘ lock entries
+    │  
+    ├ getrandom v0.2.17
+      ├── nanorand v0.7.0
+      │   └── flume v0.11.1
+      │       └── gpui v0.2.2
+      │           └── rebased-app v0.1.0
+      ├── rand_core v0.6.4
+      │   ├── crypto-common v0.1.7
+      │   │   ├── cipher v0.4.4
+      │   │   │   ├── aes v0.8.4
+      │   │   │   │   └── oo7 v0.5.0
+      │   │   │   │       └── gpui v0.2.2 (*)
+      │   │   │   ├── cbc v0.1.2
+      │   │   │   │   └── oo7 v0.5.0 (*)
+      │   │   │   └── oo7 v0.5.0 (*)
+      │   │   └── digest v0.10.7
+      │   │       ├── hmac v0.12.1
+      │   │       │   ├── hkdf v0.12.4
+      │   │       │   │   └── oo7 v0.5.0 (*)
+      │   │       │   ├── oo7 v0.5.0 (*)
+      │   │       │   └── pbkdf2 v0.12.2
+      │   │       │       └── oo7 v0.5.0 (*)
+      │   │       ├── md-5 v0.10.6
+      │   │       │   └── oo7 v0.5.0 (*)
+      │   │       ├── oo7 v0.5.0 (*)
+      │   │       ├── pbkdf2 v0.12.2 (*)
+      │   │       └── sha2 v0.10.9
+      │   │           ├── gpui_http_client v0.2.2
+      │   │           │   └── gpui v0.2.2 (*)
+      │   │           └── oo7 v0.5.0 (*)
+      │   ├── rand v0.8.8
+      │   │   └── num-bigint-dig v0.8.6
+      │   │       └── oo7 v0.5.0 (*)
+      │   └── rand_chacha v0.3.1
+      │       └── rand v0.8.8 (*)
+      └── ring v0.17.14
+          ├── rustls v0.23.48
+          │   ├── hyper-rustls v0.27.10
+          │   │   └── zed-reqwest v0.12.15-zed
+          │   │       └── gpui_http_client v0.2.2 (*)
+          │   ├── tokio-rustls v0.26.6
+          │   │   ├── hyper-rustls v0.27.10 (*)
+          │   │   └── zed-reqwest v0.12.15-zed (*)
+          │   └── zed-reqwest v0.12.15-zed (*)
+          └── rustls-webpki v0.103.17
+              └── rustls v0.23.48 (*)
+    ├ getrandom v0.3.4
+      ├── oo7 v0.5.0
+      │   └── gpui v0.2.2
+      │       └── rebased-app v0.1.0
+      └── rand_core v0.9.5
+          ├── rand v0.9.5
+          │   ├── ashpd v0.11.1
+          │   │   └── gpui v0.2.2 (*)
+          │   ├── ashpd v0.12.3
+          │   │   └── oo7 v0.5.0 (*)
+          │   ├── gpui v0.2.2 (*)
+          │   └── oo7 v0.5.0 (*)
+          └── rand_chacha v0.9.0
+              └── rand v0.9.5 (*)
+    ├ getrandom v0.4.3
+      ├── const-random-macro v0.1.18
+      │   └── const-random v0.1.20
+      │       └── ahash v0.8.16
+      │           └── zed-xim v0.4.0-zed
+      │               └── gpui v0.2.2
+      │                   └── rebased-app v0.1.0
+      ├── tempfile v3.27.0
+      │   ├── cbindgen v0.28.0
+      │   │   └── (build) gpui v0.2.2 (*)
+      │   ├── gpui_http_client v0.2.2
+      │   │   └── gpui v0.2.2 (*)
+      │   ├── gpui_util v0.2.2
+      │   │   ├── gpui v0.2.2 (*)
+      │   │   └── gpui_http_client v0.2.2 (*)
+      │   └── uds_windows v1.2.1
+      │       └── zbus v5.19.0
+      │           ├── ashpd v0.11.1
+      │           │   └── gpui v0.2.2 (*)
+      │           ├── ashpd v0.12.3
+      │           │   └── oo7 v0.5.0
+      │           │       └── gpui v0.2.2 (*)
+      │           └── oo7 v0.5.0 (*)
+      └── uuid v1.29.3
+          ├── gpui v0.2.2 (*)
+          └── zbus v5.19.0 (*)
+
+warning[duplicate]: found 3 duplicate entries for crate 'hashbrown'
+    ┌─ /home/box/repos/rivet/native/rebased/Cargo.lock:211:1
+    │  
+211 │ ╭ hashbrown 0.14.5 registry+https://github.com/rust-lang/crates.io-index
+212 │ │ hashbrown 0.15.5 registry+https://github.com/rust-lang/crates.io-index
+213 │ │ hashbrown 0.17.2 registry+https://github.com/rust-lang/crates.io-index
+    │ ╰──────────────────────────────────────────────────────────────────────┘ lock entries
+    │  
+    ├ hashbrown v0.14.5
+      └── zed-xim v0.4.0-zed
+          └── gpui v0.2.2
+              └── rebased-app v0.1.0
+    ├ hashbrown v0.15.5
+      └── naga v25.0.1
+          ├── blade-graphics v0.7.1
+          │   ├── blade-util v0.3.0
+          │   │   └── gpui v0.2.2
+          │   │       └── rebased-app v0.1.0
+          │   └── gpui v0.2.2 (*)
+          └── (build) gpui v0.2.2 (*)
+    ├ hashbrown v0.17.2
+      └── indexmap v2.14.2
+          ├── cbindgen v0.28.0
+          │   └── (build) gpui v0.2.2
+          │       └── rebased-app v0.1.0
+          ├── gpui_collections v0.2.2
+          │   ├── gpui v0.2.2 (*)
+          │   ├── gpui_perf v0.2.2
+          │   │   └── gpui_util_macros v0.2.2
+          │   │       └── gpui v0.2.2 (*)
+          │   └── gpui_util v0.2.2
+          │       ├── gpui v0.2.2 (*)
+          │       └── gpui_http_client v0.2.2
+          │           └── gpui v0.2.2 (*)
+          ├── h2 v0.4.21
+          │   ├── hyper v1.13.0
+          │   │   ├── hyper-rustls v0.27.10
+          │   │   │   └── zed-reqwest v0.12.15-zed
+          │   │   │       └── gpui_http_client v0.2.2 (*)
+          │   │   ├── hyper-util v0.1.21
+          │   │   │   ├── hyper-rustls v0.27.10 (*)
+          │   │   │   └── zed-reqwest v0.12.15-zed (*)
+          │   │   └── zed-reqwest v0.12.15-zed (*)
+          │   └── zed-reqwest v0.12.15-zed (*)
+          ├── naga v25.0.1
+          │   ├── blade-graphics v0.7.1
+          │   │   ├── blade-util v0.3.0
+          │   │   │   └── gpui v0.2.2 (*)
+          │   │   └── gpui v0.2.2 (*)
+          │   └── (build) gpui v0.2.2 (*)
+          ├── schemars v1.2.3
+          │   ├── gpui v0.2.2 (*)
+          │   └── gpui_util v0.2.2 (*)
+          ├── serde_json v1.0.157
+          │   ├── cbindgen v0.28.0 (*)
+          │   ├── gpui v0.2.2 (*)
+          │   ├── gpui_http_client v0.2.2 (*)
+          │   ├── gpui_perf v0.2.2 (*)
+          │   ├── gpui_util v0.2.2 (*)
+          │   └── schemars v1.2.3 (*)
+          ├── serde_json_lenient v0.2.4
+          │   └── gpui_util v0.2.2 (*)
+          ├── toml_edit v0.22.27
+          │   └── toml v0.8.23
+          │       └── cbindgen v0.28.0 (*)
+          └── toml_edit v0.25.21+spec-1.1.0
+              └── proc-macro-crate v3.5.0
+                  ├── zbus_macros v5.19.0
+                  │   ├── oo7 v0.5.0
+                  │   │   └── gpui v0.2.2 (*)
+                  │   └── zbus v5.19.0
+                  │       ├── ashpd v0.11.1
+                  │       │   └── gpui v0.2.2 (*)
+                  │       ├── ashpd v0.12.3
+                  │       │   └── oo7 v0.5.0 (*)
+                  │       └── oo7 v0.5.0 (*)
+                  └── zvariant_derive v5.15.1
+                      └── zvariant v5.15.1
+                          ├── oo7 v0.5.0 (*)
+                          ├── zbus v5.19.0 (*)
+                          ├── zbus_macros v5.19.0 (*)
+                          └── zbus_names v4.3.5
+                              ├── zbus v5.19.0 (*)
+                              └── zbus_macros v5.19.0 (*)
+
+warning[duplicate]: found 2 duplicate entries for crate 'heck'
+    ┌─ /home/box/repos/rivet/native/rebased/Cargo.lock:214:1
+    │  
+214 │ ╭ heck 0.4.1 registry+https://github.com/rust-lang/crates.io-index
+215 │ │ heck 0.5.0 registry+https://github.com/rust-lang/crates.io-index
+    │ ╰────────────────────────────────────────────────────────────────┘ lock entries
+    │  
+    ├ heck v0.4.1
+      └── cbindgen v0.28.0
+          └── (build) gpui v0.2.2
+              └── rebased-app v0.1.0
+    ├ heck v0.5.0
+      ├── gpui-macros v0.2.2
+      │   └── gpui v0.2.2
+      │       └── rebased-app v0.1.0
+      ├── strum_macros v0.26.4
+      │   └── strum v0.26.3
+      │       └── naga v25.0.1
+      │           ├── blade-graphics v0.7.1
+      │           │   ├── blade-util v0.3.0
+      │           │   │   └── gpui v0.2.2 (*)
+      │           │   └── gpui v0.2.2 (*)
+      │           └── (build) gpui v0.2.2 (*)
+      └── strum_macros v0.27.2
+          └── strum v0.27.2
+              └── gpui v0.2.2 (*)
+
+warning[duplicate]: found 2 duplicate entries for crate 'itertools'
+    ┌─ /home/box/repos/rivet/native/rebased/Cargo.lock:250:1
+    │  
+250 │ ╭ itertools 0.13.0 registry+https://github.com/rust-lang/crates.io-index
+251 │ │ itertools 0.14.0 registry+https://github.com/rust-lang/crates.io-index
+    │ ╰──────────────────────────────────────────────────────────────────────┘ lock entries
+    │  
+    ├ itertools v0.13.0
+      └── bindgen v0.71.1
+          ├── (build) gpui v0.2.2
+          │   └── rebased-app v0.1.0
+          └── (build) gpui_media v0.2.2
+              └── gpui v0.2.2 (*)
+    ├ itertools v0.14.0
+      ├── gpui v0.2.2
+      │   └── rebased-app v0.1.0
+      ├── gpui_util v0.2.2
+      │   ├── gpui v0.2.2 (*)
+      │   └── gpui_http_client v0.2.2
+      │       └── gpui v0.2.2 (*)
+      └── rav1e v0.8.1
+          └── ravif v0.13.0
+              └── image v0.25.10
+                  └── gpui v0.2.2 (*)
+
+warning[duplicate]: found 2 duplicate entries for crate 'linux-raw-sys'
+    ┌─ /home/box/repos/rivet/native/rebased/Cargo.lock:262:1
+    │  
+262 │ ╭ linux-raw-sys 0.4.15 registry+https://github.com/rust-lang/crates.io-index
+263 │ │ linux-raw-sys 0.12.1 registry+https://github.com/rust-lang/crates.io-index
+    │ ╰──────────────────────────────────────────────────────────────────────────┘ lock entries
+    │  
+    ├ linux-raw-sys v0.4.15
+      └── rustix v0.38.44
+          ├── calloop v0.13.0
+          │   ├── calloop-wayland-source v0.3.0
+          │   │   └── gpui v0.2.2
+          │   │       └── rebased-app v0.1.0
+          │   └── gpui v0.2.2 (*)
+          ├── calloop-wayland-source v0.3.0 (*)
+          └── which v6.0.3
+              └── gpui_util v0.2.2
+                  ├── gpui v0.2.2 (*)
+                  └── gpui_http_client v0.2.2
+                      └── gpui v0.2.2 (*)
+    ├ linux-raw-sys v0.12.1
+      └── rustix v1.1.6
+          ├── async-io v2.6.0
+          │   ├── async-global-executor v2.4.1
+          │   │   └── async-std v1.13.2
+          │   │       └── zed-async-tar v0.5.0-zed
+          │   │           └── gpui_http_client v0.2.2
+          │   │               └── gpui v0.2.2
+          │   │                   └── rebased-app v0.1.0
+          │   ├── async-net v2.0.0
+          │   │   ├── ashpd v0.11.1
+          │   │   │   └── gpui v0.2.2 (*)
+          │   │   ├── ashpd v0.12.3
+          │   │   │   └── oo7 v0.5.0
+          │   │   │       └── gpui v0.2.2 (*)
+          │   │   └── smol v2.0.2
+          │   │       ├── gpui v0.2.2 (*)
+          │   │       └── gpui_util v0.2.2
+          │   │           ├── gpui v0.2.2 (*)
+          │   │           └── gpui_http_client v0.2.2 (*)
+          │   ├── async-process v2.6.0
+          │   │   ├── async-std v1.13.2 (*)
+          │   │   ├── smol v2.0.2 (*)
+          │   │   └── zbus v5.19.0
+          │   │       ├── ashpd v0.11.1 (*)
+          │   │       ├── ashpd v0.12.3 (*)
+          │   │       └── oo7 v0.5.0 (*)
+          │   ├── async-signal v0.2.15
+          │   │   └── async-process v2.6.0 (*)
+          │   ├── async-std v1.13.2 (*)
+          │   ├── oo7 v0.5.0 (*)
+          │   ├── smol v2.0.2 (*)
+          │   └── zbus v5.19.0 (*)
+          ├── async-process v2.6.0 (*)
+          ├── async-signal v0.2.15 (*)
+          ├── gethostname v1.1.0
+          │   └── x11rb v0.13.2
+          │       ├── gpui v0.2.2 (*)
+          │       ├── x11-clipboard v0.9.3
+          │       │   └── gpui v0.2.2 (*)
+          │       └── zed-xim v0.4.0-zed
+          │           └── gpui v0.2.2 (*)
+          ├── polling v3.12.0
+          │   ├── async-io v2.6.0 (*)
+          │   └── calloop v0.13.0
+          │       ├── calloop-wayland-source v0.3.0
+          │       │   └── gpui v0.2.2 (*)
+          │       └── gpui v0.2.2 (*)
+          ├── tempfile v3.27.0
+          │   ├── cbindgen v0.28.0
+          │   │   └── (build) gpui v0.2.2 (*)
+          │   ├── gpui_http_client v0.2.2 (*)
+          │   ├── gpui_util v0.2.2 (*)
+          │   └── uds_windows v1.2.1
+          │       └── zbus v5.19.0 (*)
+          ├── wayland-backend v0.3.17
+          │   ├── ashpd v0.11.1 (*)
+          │   ├── calloop-wayland-source v0.3.0 (*)
+          │   ├── gpui v0.2.2 (*)
+          │   ├── wayland-client v0.31.15
+          │   │   ├── ashpd v0.11.1 (*)
+          │   │   ├── calloop-wayland-source v0.3.0 (*)
+          │   │   ├── gpui v0.2.2 (*)
+          │   │   ├── wayland-cursor v0.31.14
+          │   │   │   └── gpui v0.2.2 (*)
+          │   │   ├── wayland-protocols v0.31.2
+          │   │   │   ├── gpui v0.2.2 (*)
+          │   │   │   └── wayland-protocols-plasma v0.2.0
+          │   │   │       └── gpui v0.2.2 (*)
+          │   │   ├── wayland-protocols v0.32.13
+          │   │   │   └── ashpd v0.11.1 (*)
+          │   │   └── wayland-protocols-plasma v0.2.0 (*)
+          │   ├── wayland-protocols v0.31.2 (*)
+          │   ├── wayland-protocols v0.32.13 (*)
+          │   └── wayland-protocols-plasma v0.2.0 (*)
+          ├── wayland-client v0.31.15 (*)
+          ├── wayland-cursor v0.31.14 (*)
+          ├── x11rb v0.13.2 (*)
+          └── zbus v5.19.0 (*)
+
+warning[duplicate]: found 2 duplicate entries for crate 'miniz_oxide'
+    ┌─ /home/box/repos/rivet/native/rebased/Cargo.lock:284:1
+    │  
+284 │ ╭ miniz_oxide 0.8.9 registry+https://github.com/rust-lang/crates.io-index
+285 │ │ miniz_oxide 0.9.1 registry+https://github.com/rust-lang/crates.io-index
+    │ ╰───────────────────────────────────────────────────────────────────────┘ lock entries
+    │  
+    ├ miniz_oxide v0.8.9
+      ├── exr v1.74.3
+      │   └── image v0.25.10
+      │       └── gpui v0.2.2
+      │           └── rebased-app v0.1.0
+      ├── png v0.17.16
+      │   └── tiny-skia v0.11.4
+      │       └── resvg v0.45.1
+      │           └── gpui v0.2.2 (*)
+      └── png v0.18.1
+          └── image v0.25.10 (*)
+    ├ miniz_oxide v0.9.1
+      └── flate2 v1.1.11
+          ├── compression-codecs v0.4.49
+          │   └── async-compression v0.4.54
+          │       ├── async_zip v0.0.17
+          │       │   └── gpui_util v0.2.2
+          │       │       ├── gpui v0.2.2
+          │       │       │   └── rebased-app v0.1.0
+          │       │       └── gpui_http_client v0.2.2
+          │       │           └── gpui v0.2.2 (*)
+          │       └── gpui_http_client v0.2.2 (*)
+          ├── png v0.17.16
+          │   └── tiny-skia v0.11.4
+          │       └── resvg v0.45.1
+          │           └── gpui v0.2.2 (*)
+          ├── png v0.18.1
+          │   └── image v0.25.10
+          │       └── gpui v0.2.2 (*)
+          ├── tiff v0.11.3
+          │   └── image v0.25.10 (*)
+          └── usvg v0.45.1
+              ├── gpui v0.2.2 (*)
+              └── resvg v0.45.1 (*)
+
+warning[duplicate]: found 2 duplicate entries for crate 'nix'
+    ┌─ /home/box/repos/rivet/native/rebased/Cargo.lock:295:1
+    │  
+295 │ ╭ nix 0.29.0 registry+https://github.com/rust-lang/crates.io-index
+296 │ │ nix 0.31.4 registry+https://github.com/rust-lang/crates.io-index
+    │ ╰────────────────────────────────────────────────────────────────┘ lock entries
+    │  
+    ├ nix v0.29.0
+      └── gpui_util v0.2.2
+          ├── gpui v0.2.2
+          │   └── rebased-app v0.1.0
+          └── gpui_http_client v0.2.2
+              └── gpui v0.2.2 (*)
+    ├ nix v0.31.4
+      └── command-fds v0.3.3
+          └── gpui_util v0.2.2
+              ├── gpui v0.2.2
+              │   └── rebased-app v0.1.0
+              └── gpui_http_client v0.2.2
+                  └── gpui v0.2.2 (*)
+
+warning[duplicate]: found 2 duplicate entries for crate 'nom'
+    ┌─ /home/box/repos/rivet/native/rebased/Cargo.lock:298:1
+    │  
+298 │ ╭ nom 7.1.3 registry+https://github.com/rust-lang/crates.io-index
+299 │ │ nom 8.0.0 registry+https://github.com/rust-lang/crates.io-index
+    │ ╰───────────────────────────────────────────────────────────────┘ lock entries
+    │  
+    ├ nom v7.1.3
+      └── cexpr v0.6.0
+          └── bindgen v0.71.1
+              ├── (build) gpui v0.2.2
+              │   └── rebased-app v0.1.0
+              └── (build) gpui_media v0.2.2
+                  └── gpui v0.2.2 (*)
+    ├ nom v8.0.0
+      └── av1-grain v0.2.5
+          └── rav1e v0.8.1
+              └── ravif v0.13.0
+                  └── image v0.25.10
+                      └── gpui v0.2.2
+                          └── rebased-app v0.1.0
+
+warning[duplicate]: found 2 duplicate entries for crate 'png'
+    ┌─ /home/box/repos/rivet/native/rebased/Cargo.lock:342:1
+    │  
+342 │ ╭ png 0.17.16 registry+https://github.com/rust-lang/crates.io-index
+343 │ │ png 0.18.1 registry+https://github.com/rust-lang/crates.io-index
+    │ ╰────────────────────────────────────────────────────────────────┘ lock entries
+    │  
+    ├ png v0.17.16
+      └── tiny-skia v0.11.4
+          └── resvg v0.45.1
+              └── gpui v0.2.2
+                  └── rebased-app v0.1.0
+    ├ png v0.18.1
+      └── image v0.25.10
+          └── gpui v0.2.2
+              └── rebased-app v0.1.0
+
+warning[duplicate]: found 2 duplicate entries for crate 'rand'
+    ┌─ /home/box/repos/rivet/native/rebased/Cargo.lock:362:1
+    │  
+362 │ ╭ rand 0.8.8 registry+https://github.com/rust-lang/crates.io-index
+363 │ │ rand 0.9.5 registry+https://github.com/rust-lang/crates.io-index
+    │ ╰────────────────────────────────────────────────────────────────┘ lock entries
+    │  
+    ├ rand v0.8.8
+      └── num-bigint-dig v0.8.6
+          └── oo7 v0.5.0
+              └── gpui v0.2.2
+                  └── rebased-app v0.1.0
+    ├ rand v0.9.5
+      ├── ashpd v0.11.1
+      │   └── gpui v0.2.2
+      │       └── rebased-app v0.1.0
+      ├── ashpd v0.12.3
+      │   └── oo7 v0.5.0
+      │       └── gpui v0.2.2 (*)
+      ├── gpui v0.2.2 (*)
+      └── oo7 v0.5.0 (*)
+
+warning[duplicate]: found 2 duplicate entries for crate 'rand_chacha'
+    ┌─ /home/box/repos/rivet/native/rebased/Cargo.lock:364:1
+    │  
+364 │ ╭ rand_chacha 0.3.1 registry+https://github.com/rust-lang/crates.io-index
+365 │ │ rand_chacha 0.9.0 registry+https://github.com/rust-lang/crates.io-index
+    │ ╰───────────────────────────────────────────────────────────────────────┘ lock entries
+    │  
+    ├ rand_chacha v0.3.1
+      └── rand v0.8.8
+          └── num-bigint-dig v0.8.6
+              └── oo7 v0.5.0
+                  └── gpui v0.2.2
+                      └── rebased-app v0.1.0
+    ├ rand_chacha v0.9.0
+      └── rand v0.9.5
+          ├── ashpd v0.11.1
+          │   └── gpui v0.2.2
+          │       └── rebased-app v0.1.0
+          ├── ashpd v0.12.3
+          │   └── oo7 v0.5.0
+          │       └── gpui v0.2.2 (*)
+          ├── gpui v0.2.2 (*)
+          └── oo7 v0.5.0 (*)
+
+warning[duplicate]: found 2 duplicate entries for crate 'rand_core'
+    ┌─ /home/box/repos/rivet/native/rebased/Cargo.lock:366:1
+    │  
+366 │ ╭ rand_core 0.6.4 registry+https://github.com/rust-lang/crates.io-index
+367 │ │ rand_core 0.9.5 registry+https://github.com/rust-lang/crates.io-index
+    │ ╰─────────────────────────────────────────────────────────────────────┘ lock entries
+    │  
+    ├ rand_core v0.6.4
+      ├── crypto-common v0.1.7
+      │   ├── cipher v0.4.4
+      │   │   ├── aes v0.8.4
+      │   │   │   └── oo7 v0.5.0
+      │   │   │       └── gpui v0.2.2
+      │   │   │           └── rebased-app v0.1.0
+      │   │   ├── cbc v0.1.2
+      │   │   │   └── oo7 v0.5.0 (*)
+      │   │   └── oo7 v0.5.0 (*)
+      │   └── digest v0.10.7
+      │       ├── hmac v0.12.1
+      │       │   ├── hkdf v0.12.4
+      │       │   │   └── oo7 v0.5.0 (*)
+      │       │   ├── oo7 v0.5.0 (*)
+      │       │   └── pbkdf2 v0.12.2
+      │       │       └── oo7 v0.5.0 (*)
+      │       ├── md-5 v0.10.6
+      │       │   └── oo7 v0.5.0 (*)
+      │       ├── oo7 v0.5.0 (*)
+      │       ├── pbkdf2 v0.12.2 (*)
+      │       └── sha2 v0.10.9
+      │           ├── gpui_http_client v0.2.2
+      │           │   └── gpui v0.2.2 (*)
+      │           └── oo7 v0.5.0 (*)
+      ├── rand v0.8.8
+      │   └── num-bigint-dig v0.8.6
+      │       └── oo7 v0.5.0 (*)
+      └── rand_chacha v0.3.1
+          └── rand v0.8.8 (*)
+    ├ rand_core v0.9.5
+      ├── rand v0.9.5
+      │   ├── ashpd v0.11.1
+      │   │   └── gpui v0.2.2
+      │   │       └── rebased-app v0.1.0
+      │   ├── ashpd v0.12.3
+      │   │   └── oo7 v0.5.0
+      │   │       └── gpui v0.2.2 (*)
+      │   ├── gpui v0.2.2 (*)
+      │   └── oo7 v0.5.0 (*)
+      └── rand_chacha v0.9.0
+          └── rand v0.9.5 (*)
+
+warning[duplicate]: found 2 duplicate entries for crate 'roxmltree'
+    ┌─ /home/box/repos/rivet/native/rebased/Cargo.lock:386:1
+    │  
+386 │ ╭ roxmltree 0.20.0 registry+https://github.com/rust-lang/crates.io-index
+387 │ │ roxmltree 0.21.2 registry+https://github.com/rust-lang/crates.io-index
+    │ ╰──────────────────────────────────────────────────────────────────────┘ lock entries
+    │  
+    ├ roxmltree v0.20.0
+      └── usvg v0.45.1
+          ├── gpui v0.2.2
+          │   └── rebased-app v0.1.0
+          └── resvg v0.45.1
+              └── gpui v0.2.2 (*)
+    ├ roxmltree v0.21.2
+      └── fontconfig-parser v0.5.9
+          ├── fontdb v0.16.2
+          │   └── cosmic-text v0.14.2
+          │       └── gpui v0.2.2
+          │           └── rebased-app v0.1.0
+          └── fontdb v0.23.0
+              └── usvg v0.45.1
+                  ├── gpui v0.2.2 (*)
+                  └── resvg v0.45.1
+                      └── gpui v0.2.2 (*)
+
+warning[duplicate]: found 2 duplicate entries for crate 'rustc-hash'
+    ┌─ /home/box/repos/rivet/native/rebased/Cargo.lock:391:1
+    │  
+391 │ ╭ rustc-hash 1.1.0 registry+https://github.com/rust-lang/crates.io-index
+392 │ │ rustc-hash 2.1.4 registry+https://github.com/rust-lang/crates.io-index
+    │ ╰──────────────────────────────────────────────────────────────────────┘ lock entries
+    │  
+    ├ rustc-hash v1.1.0
+      ├── cosmic-text v0.14.2
+      │   └── gpui v0.2.2
+      │       └── rebased-app v0.1.0
+      └── naga v25.0.1
+          ├── blade-graphics v0.7.1
+          │   ├── blade-util v0.3.0
+          │   │   └── gpui v0.2.2 (*)
+          │   └── gpui v0.2.2 (*)
+          └── (build) gpui v0.2.2 (*)
+    ├ rustc-hash v2.1.4
+      ├── bindgen v0.71.1
+      │   ├── (build) gpui v0.2.2
+      │   │   └── rebased-app v0.1.0
+      │   └── (build) gpui_media v0.2.2
+      │       └── gpui v0.2.2 (*)
+      └── gpui_collections v0.2.2
+          ├── gpui v0.2.2 (*)
+          ├── gpui_perf v0.2.2
+          │   └── gpui_util_macros v0.2.2
+          │       └── gpui v0.2.2 (*)
+          └── gpui_util v0.2.2
+              ├── gpui v0.2.2 (*)
+              └── gpui_http_client v0.2.2
+                  └── gpui v0.2.2 (*)
+
+warning[duplicate]: found 2 duplicate entries for crate 'rustix'
+    ┌─ /home/box/repos/rivet/native/rebased/Cargo.lock:394:1
+    │  
+394 │ ╭ rustix 0.38.44 registry+https://github.com/rust-lang/crates.io-index
+395 │ │ rustix 1.1.6 registry+https://github.com/rust-lang/crates.io-index
+    │ ╰──────────────────────────────────────────────────────────────────┘ lock entries
+    │  
+    ├ rustix v0.38.44
+      ├── calloop v0.13.0
+      │   ├── calloop-wayland-source v0.3.0
+      │   │   └── gpui v0.2.2
+      │   │       └── rebased-app v0.1.0
+      │   └── gpui v0.2.2 (*)
+      ├── calloop-wayland-source v0.3.0 (*)
+      └── which v6.0.3
+          └── gpui_util v0.2.2
+              ├── gpui v0.2.2 (*)
+              └── gpui_http_client v0.2.2
+                  └── gpui v0.2.2 (*)
+    ├ rustix v1.1.6
+      ├── async-io v2.6.0
+      │   ├── async-global-executor v2.4.1
+      │   │   └── async-std v1.13.2
+      │   │       └── zed-async-tar v0.5.0-zed
+      │   │           └── gpui_http_client v0.2.2
+      │   │               └── gpui v0.2.2
+      │   │                   └── rebased-app v0.1.0
+      │   ├── async-net v2.0.0
+      │   │   ├── ashpd v0.11.1
+      │   │   │   └── gpui v0.2.2 (*)
+      │   │   ├── ashpd v0.12.3
+      │   │   │   └── oo7 v0.5.0
+      │   │   │       └── gpui v0.2.2 (*)
+      │   │   └── smol v2.0.2
+      │   │       ├── gpui v0.2.2 (*)
+      │   │       └── gpui_util v0.2.2
+      │   │           ├── gpui v0.2.2 (*)
+      │   │           └── gpui_http_client v0.2.2 (*)
+      │   ├── async-process v2.6.0
+      │   │   ├── async-std v1.13.2 (*)
+      │   │   ├── smol v2.0.2 (*)
+      │   │   └── zbus v5.19.0
+      │   │       ├── ashpd v0.11.1 (*)
+      │   │       ├── ashpd v0.12.3 (*)
+      │   │       └── oo7 v0.5.0 (*)
+      │   ├── async-signal v0.2.15
+      │   │   └── async-process v2.6.0 (*)
+      │   ├── async-std v1.13.2 (*)
+      │   ├── oo7 v0.5.0 (*)
+      │   ├── smol v2.0.2 (*)
+      │   └── zbus v5.19.0 (*)
+      ├── async-process v2.6.0 (*)
+      ├── async-signal v0.2.15 (*)
+      ├── gethostname v1.1.0
+      │   └── x11rb v0.13.2
+      │       ├── gpui v0.2.2 (*)
+      │       ├── x11-clipboard v0.9.3
+      │       │   └── gpui v0.2.2 (*)
+      │       └── zed-xim v0.4.0-zed
+      │           └── gpui v0.2.2 (*)
+      ├── polling v3.12.0
+      │   ├── async-io v2.6.0 (*)
+      │   └── calloop v0.13.0
+      │       ├── calloop-wayland-source v0.3.0
+      │       │   └── gpui v0.2.2 (*)
+      │       └── gpui v0.2.2 (*)
+      ├── tempfile v3.27.0
+      │   ├── cbindgen v0.28.0
+      │   │   └── (build) gpui v0.2.2 (*)
+      │   ├── gpui_http_client v0.2.2 (*)
+      │   ├── gpui_util v0.2.2 (*)
+      │   └── uds_windows v1.2.1
+      │       └── zbus v5.19.0 (*)
+      ├── wayland-backend v0.3.17
+      │   ├── ashpd v0.11.1 (*)
+      │   ├── calloop-wayland-source v0.3.0 (*)
+      │   ├── gpui v0.2.2 (*)
+      │   ├── wayland-client v0.31.15
+      │   │   ├── ashpd v0.11.1 (*)
+      │   │   ├── calloop-wayland-source v0.3.0 (*)
+      │   │   ├── gpui v0.2.2 (*)
+      │   │   ├── wayland-cursor v0.31.14
+      │   │   │   └── gpui v0.2.2 (*)
+      │   │   ├── wayland-protocols v0.31.2
+      │   │   │   ├── gpui v0.2.2 (*)
+      │   │   │   └── wayland-protocols-plasma v0.2.0
+      │   │   │       └── gpui v0.2.2 (*)
+      │   │   ├── wayland-protocols v0.32.13
+      │   │   │   └── ashpd v0.11.1 (*)
+      │   │   └── wayland-protocols-plasma v0.2.0 (*)
+      │   ├── wayland-protocols v0.31.2 (*)
+      │   ├── wayland-protocols v0.32.13 (*)
+      │   └── wayland-protocols-plasma v0.2.0 (*)
+      ├── wayland-client v0.31.15 (*)
+      ├── wayland-cursor v0.31.14 (*)
+      ├── x11rb v0.13.2 (*)
+      └── zbus v5.19.0 (*)
+
+warning[duplicate]: found 2 duplicate entries for crate 'rustybuzz'
+    ┌─ /home/box/repos/rivet/native/rebased/Cargo.lock:402:1
+    │  
+402 │ ╭ rustybuzz 0.14.1 registry+https://github.com/rust-lang/crates.io-index
+403 │ │ rustybuzz 0.20.1 registry+https://github.com/rust-lang/crates.io-index
+    │ ╰──────────────────────────────────────────────────────────────────────┘ lock entries
+    │  
+    ├ rustybuzz v0.14.1
+      └── cosmic-text v0.14.2
+          └── gpui v0.2.2
+              └── rebased-app v0.1.0
+    ├ rustybuzz v0.20.1
+      └── usvg v0.45.1
+          ├── gpui v0.2.2
+          │   └── rebased-app v0.1.0
+          └── resvg v0.45.1
+              └── gpui v0.2.2 (*)
+
+warning[duplicate]: found 2 duplicate entries for crate 'serde_spanned'
+    ┌─ /home/box/repos/rivet/native/rebased/Cargo.lock:424:1
+    │  
+424 │ ╭ serde_spanned 0.6.9 registry+https://github.com/rust-lang/crates.io-index
+425 │ │ serde_spanned 1.1.3 registry+https://github.com/rust-lang/crates.io-index
+    │ ╰─────────────────────────────────────────────────────────────────────────┘ lock entries
+    │  
+    ├ serde_spanned v0.6.9
+      ├── toml v0.8.23
+      │   └── cbindgen v0.28.0
+      │       └── (build) gpui v0.2.2
+      │           └── rebased-app v0.1.0
+      └── toml_edit v0.22.27
+          └── toml v0.8.23 (*)
+    ├ serde_spanned v1.1.3
+      └── toml v1.2.3+spec-1.1.0
+          └── embed-resource v3.0.12
+              └── (build) gpui v0.2.2
+                  └── rebased-app v0.1.0
+
+warning[duplicate]: found 2 duplicate entries for crate 'sha2'
+    ┌─ /home/box/repos/rivet/native/rebased/Cargo.lock:428:1
+    │  
+428 │ ╭ sha2 0.10.9 registry+https://github.com/rust-lang/crates.io-index
+429 │ │ sha2 0.11.3 registry+https://github.com/rust-lang/crates.io-index
+    │ ╰─────────────────────────────────────────────────────────────────┘ lock entries
+    │  
+    ├ sha2 v0.10.9
+      ├── gpui_http_client v0.2.2
+      │   └── gpui v0.2.2
+      │       └── rebased-app v0.1.0
+      └── oo7 v0.5.0
+          └── gpui v0.2.2 (*)
+    ├ sha2 v0.11.3
+      └── rust-embed-utils v8.14.0
+          ├── rust-embed v8.14.0
+          │   └── gpui_util v0.2.2
+          │       ├── gpui v0.2.2
+          │       │   └── rebased-app v0.1.0
+          │       └── gpui_http_client v0.2.2
+          │           └── gpui v0.2.2 (*)
+          └── rust-embed-impl v8.14.0
+              └── rust-embed v8.14.0 (*)
+
+warning[duplicate]: found 2 duplicate entries for crate 'shlex'
+    ┌─ /home/box/repos/rivet/native/rebased/Cargo.lock:430:1
+    │  
+430 │ ╭ shlex 1.3.0 registry+https://github.com/rust-lang/crates.io-index
+431 │ │ shlex 2.0.1 registry+https://github.com/rust-lang/crates.io-index
+    │ ╰─────────────────────────────────────────────────────────────────┘ lock entries
+    │  
+    ├ shlex v1.3.0
+      ├── bindgen v0.71.1
+      │   ├── (build) gpui v0.2.2
+      │   │   └── rebased-app v0.1.0
+      │   └── (build) gpui_media v0.2.2
+      │       └── gpui v0.2.2 (*)
+      └── gpui_util v0.2.2
+          ├── gpui v0.2.2 (*)
+          └── gpui_http_client v0.2.2
+              └── gpui v0.2.2 (*)
+    ├ shlex v2.0.1
+      └── cc v1.13.0
+          ├── embed-resource v3.0.12
+          │   └── (build) gpui v0.2.2
+          │       └── rebased-app v0.1.0
+          ├── (build) freetype-sys v0.20.1
+          │   └── zed-font-kit v0.14.1-zed
+          │       └── gpui v0.2.2 (*)
+          ├── (build) psm v0.1.32
+          │   └── stacker v0.1.25
+          │       └── stacksafe v0.1.4
+          │           └── gpui v0.2.2 (*)
+          ├── (build) ring v0.17.14
+          │   ├── rustls v0.23.48
+          │   │   ├── hyper-rustls v0.27.10
+          │   │   │   └── zed-reqwest v0.12.15-zed
+          │   │   │       └── gpui_http_client v0.2.2
+          │   │   │           └── gpui v0.2.2 (*)
+          │   │   ├── tokio-rustls v0.26.6
+          │   │   │   ├── hyper-rustls v0.27.10 (*)
+          │   │   │   └── zed-reqwest v0.12.15-zed (*)
+          │   │   └── zed-reqwest v0.12.15-zed (*)
+          │   └── rustls-webpki v0.103.17
+          │       └── rustls v0.23.48 (*)
+          ├── (build) stacker v0.1.25 (*)
+          └── (build) wayland-backend v0.3.17
+              ├── ashpd v0.11.1
+              │   └── gpui v0.2.2 (*)
+              ├── calloop-wayland-source v0.3.0
+              │   └── gpui v0.2.2 (*)
+              ├── gpui v0.2.2 (*)
+              ├── wayland-client v0.31.15
+              │   ├── ashpd v0.11.1 (*)
+              │   ├── calloop-wayland-source v0.3.0 (*)
+              │   ├── gpui v0.2.2 (*)
+              │   ├── wayland-cursor v0.31.14
+              │   │   └── gpui v0.2.2 (*)
+              │   ├── wayland-protocols v0.31.2
+              │   │   ├── gpui v0.2.2 (*)
+              │   │   └── wayland-protocols-plasma v0.2.0
+              │   │       └── gpui v0.2.2 (*)
+              │   ├── wayland-protocols v0.32.13
+              │   │   └── ashpd v0.11.1 (*)
+              │   └── wayland-protocols-plasma v0.2.0 (*)
+              ├── wayland-protocols v0.31.2 (*)
+              ├── wayland-protocols v0.32.13 (*)
+              └── wayland-protocols-plasma v0.2.0 (*)
+
+warning[duplicate]: found 2 duplicate entries for crate 'strum'
+    ┌─ /home/box/repos/rivet/native/rebased/Cargo.lock:453:1
+    │  
+453 │ ╭ strum 0.26.3 registry+https://github.com/rust-lang/crates.io-index
+454 │ │ strum 0.27.2 registry+https://github.com/rust-lang/crates.io-index
+    │ ╰──────────────────────────────────────────────────────────────────┘ lock entries
+    │  
+    ├ strum v0.26.3
+      └── naga v25.0.1
+          ├── blade-graphics v0.7.1
+          │   ├── blade-util v0.3.0
+          │   │   └── gpui v0.2.2
+          │   │       └── rebased-app v0.1.0
+          │   └── gpui v0.2.2 (*)
+          └── (build) gpui v0.2.2 (*)
+    ├ strum v0.27.2
+      └── gpui v0.2.2
+          └── rebased-app v0.1.0
+
+warning[duplicate]: found 2 duplicate entries for crate 'strum_macros'
+    ┌─ /home/box/repos/rivet/native/rebased/Cargo.lock:455:1
+    │  
+455 │ ╭ strum_macros 0.26.4 registry+https://github.com/rust-lang/crates.io-index
+456 │ │ strum_macros 0.27.2 registry+https://github.com/rust-lang/crates.io-index
+    │ ╰─────────────────────────────────────────────────────────────────────────┘ lock entries
+    │  
+    ├ strum_macros v0.26.4
+      └── strum v0.26.3
+          └── naga v25.0.1
+              ├── blade-graphics v0.7.1
+              │   ├── blade-util v0.3.0
+              │   │   └── gpui v0.2.2
+              │   │       └── rebased-app v0.1.0
+              │   └── gpui v0.2.2 (*)
+              └── (build) gpui v0.2.2 (*)
+    ├ strum_macros v0.27.2
+      └── strum v0.27.2
+          └── gpui v0.2.2
+              └── rebased-app v0.1.0
+
+warning[duplicate]: found 3 duplicate entries for crate 'syn'
+    ┌─ /home/box/repos/rivet/native/rebased/Cargo.lock:461:1
+    │  
+461 │ ╭ syn 1.0.109 registry+https://github.com/rust-lang/crates.io-index
+462 │ │ syn 2.0.119 registry+https://github.com/rust-lang/crates.io-index
+463 │ │ syn 3.0.10 registry+https://github.com/rust-lang/crates.io-index
+    │ ╰────────────────────────────────────────────────────────────────┘ lock entries
+    │  
+    ├ syn v1.0.109
+      └── hidden-trait v0.1.2
+          └── blade-graphics v0.7.1
+              ├── blade-util v0.3.0
+              │   └── gpui v0.2.2
+              │       └── rebased-app v0.1.0
+              └── gpui v0.2.2 (*)
+    ├ syn v2.0.119
+      ├── arg_enum_proc_macro v0.3.4
+      │   ├── av-scenechange v0.14.1
+      │   │   └── rav1e v0.8.1
+      │   │       └── ravif v0.13.0
+      │   │           └── image v0.25.10
+      │   │               └── gpui v0.2.2
+      │   │                   └── rebased-app v0.1.0
+      │   └── rav1e v0.8.1 (*)
+      ├── bindgen v0.71.1
+      │   ├── (build) gpui v0.2.2 (*)
+      │   └── (build) gpui_media v0.2.2
+      │       └── gpui v0.2.2 (*)
+      ├── blade-macros v0.3.0
+      │   └── gpui v0.2.2 (*)
+      ├── cbindgen v0.28.0
+      │   └── (build) gpui v0.2.2 (*)
+      ├── derive_more v0.99.20
+      │   ├── gpui v0.2.2 (*)
+      │   └── gpui_http_client v0.2.2
+      │       └── gpui v0.2.2 (*)
+      ├── enumflags2_derive v0.7.12
+      │   └── enumflags2 v0.7.12
+      │       ├── ashpd v0.11.1
+      │       │   └── gpui v0.2.2 (*)
+      │       ├── ashpd v0.12.3
+      │       │   └── oo7 v0.5.0
+      │       │       └── gpui v0.2.2 (*)
+      │       ├── zbus v5.19.0
+      │       │   ├── ashpd v0.11.1 (*)
+      │       │   ├── ashpd v0.12.3 (*)
+      │       │   └── oo7 v0.5.0 (*)
+      │       └── zvariant v5.15.1
+      │           ├── oo7 v0.5.0 (*)
+      │           ├── zbus v5.19.0 (*)
+      │           ├── zbus_macros v5.19.0
+      │           │   ├── oo7 v0.5.0 (*)
+      │           │   └── zbus v5.19.0 (*)
+      │           └── zbus_names v4.3.5
+      │               ├── zbus v5.19.0 (*)
+      │               └── zbus_macros v5.19.0 (*)
+      ├── equator-macro v0.4.2
+      │   └── equator v0.4.2
+      │       └── aligned-vec v0.6.4
+      │           ├── rav1e v0.8.1 (*)
+      │           └── v_frame v0.3.9
+      │               ├── av-scenechange v0.14.1 (*)
+      │               ├── av1-grain v0.2.5
+      │               │   └── rav1e v0.8.1 (*)
+      │               └── rav1e v0.8.1 (*)
+      ├── gpui-macros v0.2.2
+      │   └── gpui v0.2.2 (*)
+      ├── gpui_derive_refineable v0.2.2
+      │   └── gpui_refineable v0.2.2
+      │       └── gpui v0.2.2 (*)
+      ├── gpui_util_macros v0.2.2
+      │   └── gpui v0.2.2 (*)
+      ├── multiversion-macros v0.8.1
+      │   └── multiversion v0.8.1
+      │       └── exr v1.74.3
+      │           └── image v0.25.10 (*)
+      ├── num-derive v0.4.2
+      │   └── rav1e v0.8.1 (*)
+      ├── prettyplease v0.2.37
+      │   └── bindgen v0.71.1 (*)
+      ├── proc-macro-error2 v2.0.1
+      │   └── stacksafe-macro v0.1.4
+      │       └── stacksafe v0.1.4
+      │           └── gpui v0.2.2 (*)
+      ├── profiling-procmacros v1.0.18
+      │   └── profiling v1.0.18
+      │       ├── blade-util v0.3.0
+      │       │   └── gpui v0.2.2 (*)
+      │       ├── gpui v0.2.2 (*)
+      │       └── rav1e v0.8.1 (*)
+      ├── rust-embed-impl v8.14.0
+      │   └── rust-embed v8.14.0
+      │       └── gpui_util v0.2.2
+      │           ├── gpui v0.2.2 (*)
+      │           └── gpui_http_client v0.2.2 (*)
+      ├── stacksafe-macro v0.1.4 (*)
+      ├── strum_macros v0.26.4
+      │   └── strum v0.26.3
+      │       └── naga v25.0.1
+      │           ├── blade-graphics v0.7.1
+      │           │   ├── blade-util v0.3.0 (*)
+      │           │   └── gpui v0.2.2 (*)
+      │           └── (build) gpui v0.2.2 (*)
+      ├── strum_macros v0.27.2
+      │   └── strum v0.27.2
+      │       └── gpui v0.2.2 (*)
+      ├── thiserror-impl v1.0.69
+      │   └── thiserror v1.0.69
+      │       ├── async_zip v0.0.17
+      │       │   └── gpui_util v0.2.2 (*)
+      │       ├── calloop v0.13.0
+      │       │   ├── calloop-wayland-source v0.3.0
+      │       │   │   └── gpui v0.2.2 (*)
+      │       │   └── gpui v0.2.2 (*)
+      │       ├── filedescriptor v0.8.3
+      │       │   └── gpui v0.2.2 (*)
+      │       ├── postage v0.5.0
+      │       │   └── gpui v0.2.2 (*)
+      │       └── tokio-socks v0.5.3
+      │           └── zed-reqwest v0.12.15-zed
+      │               └── gpui_http_client v0.2.2 (*)
+      ├── tracing-attributes v0.1.31
+      │   └── tracing v0.1.44
+      │       ├── h2 v0.4.21
+      │       │   ├── hyper v1.13.0
+      │       │   │   ├── hyper-rustls v0.27.10
+      │       │   │   │   └── zed-reqwest v0.12.15-zed (*)
+      │       │   │   ├── hyper-util v0.1.21
+      │       │   │   │   ├── hyper-rustls v0.27.10 (*)
+      │       │   │   │   └── zed-reqwest v0.12.15-zed (*)
+      │       │   │   └── zed-reqwest v0.12.15-zed (*)
+      │       │   └── zed-reqwest v0.12.15-zed (*)
+      │       ├── hyper-util v0.1.21 (*)
+      │       └── zbus v5.19.0 (*)
+      ├── windows-implement v0.60.2
+      │   └── windows-core v0.61.2
+      │       ├── gpui v0.2.2 (*)
+      │       ├── windows v0.61.3
+      │       │   └── gpui v0.2.2 (*)
+      │       ├── windows-collections v0.2.0
+      │       │   └── windows v0.61.3 (*)
+      │       ├── windows-future v0.2.1
+      │       │   └── windows v0.61.3 (*)
+      │       └── windows-numerics v0.2.0
+      │           ├── gpui v0.2.2 (*)
+      │           └── windows v0.61.3 (*)
+      ├── windows-interface v0.59.3
+      │   └── windows-core v0.61.2 (*)
+      ├── zerocopy-derive v0.8.66
+      │   └── zerocopy v0.8.66
+      │       ├── ahash v0.8.16
+      │       │   └── zed-xim v0.4.0-zed
+      │       │       └── gpui v0.2.2 (*)
+      │       ├── half v2.7.1
+      │       │   ├── exr v1.74.3 (*)
+      │       │   ├── naga v25.0.1 (*)
+      │       │   └── tiff v0.11.3
+      │       │       └── image v0.25.10 (*)
+      │       └── ppv-lite86 v0.2.21
+      │           ├── rand_chacha v0.3.1
+      │           │   └── rand v0.8.8
+      │           │       └── num-bigint-dig v0.8.6
+      │           │           └── oo7 v0.5.0 (*)
+      │           └── rand_chacha v0.9.0
+      │               └── rand v0.9.5
+      │                   ├── ashpd v0.11.1 (*)
+      │                   ├── ashpd v0.12.3 (*)
+      │                   ├── gpui v0.2.2 (*)
+      │                   └── oo7 v0.5.0 (*)
+      └── zeroize_derive v1.5.0
+          └── zeroize v1.9.2
+              ├── aes v0.8.4
+              │   └── oo7 v0.5.0 (*)
+              ├── cipher v0.4.4
+              │   ├── aes v0.8.4 (*)
+              │   ├── cbc v0.1.2
+              │   │   └── oo7 v0.5.0 (*)
+              │   └── oo7 v0.5.0 (*)
+              ├── num-bigint-dig v0.8.6 (*)
+              ├── oo7 v0.5.0 (*)
+              ├── rustls v0.23.48
+              │   ├── hyper-rustls v0.27.10 (*)
+              │   ├── tokio-rustls v0.26.6
+              │   │   ├── hyper-rustls v0.27.10 (*)
+              │   │   └── zed-reqwest v0.12.15-zed (*)
+              │   └── zed-reqwest v0.12.15-zed (*)
+              └── rustls-pki-types v1.16.0
+                  ├── rustls v0.23.48 (*)
+                  ├── rustls-native-certs v0.8.5
+                  │   ├── hyper-rustls v0.27.10 (*)
+                  │   └── zed-reqwest v0.12.15-zed (*)
+                  ├── rustls-pemfile v2.2.0
+                  │   └── zed-reqwest v0.12.15-zed (*)
+                  ├── rustls-webpki v0.103.17
+                  │   └── rustls v0.23.48 (*)
+                  └── zed-reqwest v0.12.15-zed (*)
+    ├ syn v3.0.10
+      ├── async-recursion v1.2.0
+      │   └── zbus v5.19.0
+      │       ├── ashpd v0.11.1
+      │       │   └── gpui v0.2.2
+      │       │       └── rebased-app v0.1.0
+      │       ├── ashpd v0.12.3
+      │       │   └── oo7 v0.5.0
+      │       │       └── gpui v0.2.2 (*)
+      │       └── oo7 v0.5.0 (*)
+      ├── async-trait v0.1.92
+      │   └── zbus v5.19.0 (*)
+      ├── bytemuck_derive v1.12.1
+      │   └── bytemuck v1.25.2
+      │       ├── blade-graphics v0.7.1
+      │       │   ├── blade-util v0.3.0
+      │       │   │   └── gpui v0.2.2 (*)
+      │       │   └── gpui v0.2.2 (*)
+      │       ├── blade-util v0.3.0 (*)
+      │       ├── font-types v0.12.7
+      │       │   └── read-fonts v0.41.0
+      │       │       └── skrifa v0.44.0
+      │       │           └── swash v0.2.10
+      │       │               └── cosmic-text v0.14.2
+      │       │                   └── gpui v0.2.2 (*)
+      │       ├── gpui v0.2.2 (*)
+      │       ├── image v0.25.10
+      │       │   └── gpui v0.2.2 (*)
+      │       ├── qoi v0.4.1
+      │       │   └── image v0.25.10 (*)
+      │       ├── read-fonts v0.41.0 (*)
+      │       ├── rgb v0.8.53
+      │       │   ├── image v0.25.10 (*)
+      │       │   ├── ravif v0.13.0
+      │       │   │   └── image v0.25.10 (*)
+      │       │   └── resvg v0.45.1
+      │       │       └── gpui v0.2.2 (*)
+      │       ├── rustybuzz v0.14.1
+      │       │   └── cosmic-text v0.14.2 (*)
+      │       ├── rustybuzz v0.20.1
+      │       │   └── usvg v0.45.1
+      │       │       ├── gpui v0.2.2 (*)
+      │       │       └── resvg v0.45.1 (*)
+      │       ├── skrifa v0.44.0 (*)
+      │       ├── tiny-skia v0.11.4
+      │       │   └── resvg v0.45.1 (*)
+      │       └── tiny-skia-path v0.11.4
+      │           ├── tiny-skia v0.11.4 (*)
+      │           └── usvg v0.45.1 (*)
+      ├── displaydoc v0.2.7
+      │   ├── icu_collections v2.4.0
+      │   │   ├── icu_normalizer v2.4.0
+      │   │   │   └── idna_adapter v1.2.2
+      │   │   │       └── idna v1.1.0
+      │   │   │           └── url v2.5.9
+      │   │   │               ├── ashpd v0.11.1 (*)
+      │   │   │               ├── ashpd v0.12.3 (*)
+      │   │   │               ├── gpui_http_client v0.2.2
+      │   │   │               │   └── gpui v0.2.2 (*)
+      │   │   │               ├── zed-reqwest v0.12.15-zed
+      │   │   │               │   └── gpui_http_client v0.2.2 (*)
+      │   │   │               └── zvariant v5.15.1
+      │   │   │                   ├── oo7 v0.5.0 (*)
+      │   │   │                   ├── zbus v5.19.0 (*)
+      │   │   │                   ├── zbus_macros v5.19.0
+      │   │   │                   │   ├── oo7 v0.5.0 (*)
+      │   │   │                   │   └── zbus v5.19.0 (*)
+      │   │   │                   └── zbus_names v4.3.5
+      │   │   │                       ├── zbus v5.19.0 (*)
+      │   │   │                       └── zbus_macros v5.19.0 (*)
+      │   │   └── icu_properties v2.4.0
+      │   │       └── idna_adapter v1.2.2 (*)
+      │   ├── icu_locale_core v2.4.0
+      │   │   ├── icu_properties v2.4.0 (*)
+      │   │   └── icu_provider v2.4.0
+      │   │       ├── icu_normalizer v2.4.0 (*)
+      │   │       └── icu_properties v2.4.0 (*)
+      │   ├── icu_properties v2.4.0 (*)
+      │   ├── icu_provider v2.4.0 (*)
+      │   ├── tinystr v0.8.5
+      │   │   └── icu_locale_core v2.4.0 (*)
+      │   └── zerotrie v0.2.5
+      │       ├── icu_properties v2.4.0 (*)
+      │       └── icu_provider v2.4.0 (*)
+      ├── foreign-types-macros v0.2.4
+      │   └── foreign-types v0.5.0
+      │       ├── cocoa v0.25.0
+      │       │   └── raw-window-metal v0.4.0
+      │       │       └── ash-window v0.13.0
+      │       │           └── blade-graphics v0.7.1 (*)
+      │       ├── cocoa v0.26.0
+      │       │   └── gpui v0.2.2 (*)
+      │       ├── core-graphics v0.23.2
+      │       │   ├── cocoa v0.25.0 (*)
+      │       │   └── raw-window-metal v0.4.0 (*)
+      │       ├── core-graphics v0.24.0
+      │       │   ├── cocoa v0.26.0 (*)
+      │       │   ├── core-text v21.0.0
+      │       │   │   ├── gpui v0.2.2 (*)
+      │       │   │   └── zed-font-kit v0.14.1-zed
+      │       │   │       └── gpui v0.2.2 (*)
+      │       │   ├── gpui v0.2.2 (*)
+      │       │   └── zed-font-kit v0.14.1-zed (*)
+      │       ├── core-text v21.0.0 (*)
+      │       ├── gpui v0.2.2 (*)
+      │       ├── gpui_media v0.2.2
+      │       │   └── gpui v0.2.2 (*)
+      │       └── metal v0.29.0
+      │           ├── core-video v0.4.3
+      │           │   ├── gpui v0.2.2 (*)
+      │           │   └── gpui_media v0.2.2 (*)
+      │           ├── gpui v0.2.2 (*)
+      │           └── gpui_media v0.2.2 (*)
+      ├── futures-macro v0.3.34
+      │   └── futures-util v0.3.34
+      │       ├── ashpd v0.11.1 (*)
+      │       ├── ashpd v0.12.3 (*)
+      │       ├── futures v0.3.34
+      │       │   ├── gpui v0.2.2 (*)
+      │       │   ├── gpui_http_client v0.2.2 (*)
+      │       │   ├── gpui_util v0.2.2
+      │       │   │   ├── gpui v0.2.2 (*)
+      │       │   │   └── gpui_http_client v0.2.2 (*)
+      │       │   └── postage v0.5.0
+      │       │       └── gpui v0.2.2 (*)
+      │       ├── futures-executor v0.3.34
+      │       │   └── futures v0.3.34 (*)
+      │       ├── hyper-util v0.1.21
+      │       │   ├── hyper-rustls v0.27.10
+      │       │   │   └── zed-reqwest v0.12.15-zed (*)
+      │       │   └── zed-reqwest v0.12.15-zed (*)
+      │       ├── oo7 v0.5.0 (*)
+      │       ├── tokio-socks v0.5.3
+      │       │   └── zed-reqwest v0.12.15-zed (*)
+      │       ├── tower v0.5.3
+      │       │   └── zed-reqwest v0.12.15-zed (*)
+      │       └── zed-reqwest v0.12.15-zed (*)
+      ├── pin-project-internal v1.2.0
+      │   └── pin-project v1.2.0
+      │       ├── async_zip v0.0.17
+      │       │   └── gpui_util v0.2.2 (*)
+      │       ├── gpui v0.2.2 (*)
+      │       ├── postage v0.5.0 (*)
+      │       └── zed-async-tar v0.5.0-zed
+      │           └── gpui_http_client v0.2.2 (*)
+      ├── ref-cast-impl v1.0.27
+      │   └── ref-cast v1.0.27
+      │       └── schemars v1.2.3
+      │           ├── gpui v0.2.2 (*)
+      │           └── gpui_util v0.2.2 (*)
+      ├── schemars_derive v1.2.3
+      │   └── schemars v1.2.3 (*)
+      ├── serde_derive v1.0.229
+      │   ├── serde v1.0.229
+      │   │   ├── ashpd v0.11.1 (*)
+      │   │   ├── ashpd v0.12.3 (*)
+      │   │   ├── cbindgen v0.28.0
+      │   │   │   └── (build) gpui v0.2.2 (*)
+      │   │   ├── enumflags2 v0.7.12
+      │   │   │   ├── ashpd v0.11.1 (*)
+      │   │   │   ├── ashpd v0.12.3 (*)
+      │   │   │   ├── zbus v5.19.0 (*)
+      │   │   │   └── zvariant v5.15.1 (*)
+      │   │   ├── gpui v0.2.2 (*)
+      │   │   ├── gpui_http_client v0.2.2 (*)
+      │   │   ├── gpui_perf v0.2.2
+      │   │   │   └── gpui_util_macros v0.2.2
+      │   │   │       └── gpui v0.2.2 (*)
+      │   │   ├── gpui_semantic_version v0.2.2
+      │   │   │   └── gpui v0.2.2 (*)
+      │   │   ├── gpui_util v0.2.2 (*)
+      │   │   ├── num-bigint-dig v0.8.6
+      │   │   │   └── oo7 v0.5.0 (*)
+      │   │   ├── oo7 v0.5.0 (*)
+      │   │   ├── schemars v1.2.3 (*)
+      │   │   ├── serde_json_lenient v0.2.4
+      │   │   │   └── gpui_util v0.2.2 (*)
+      │   │   ├── serde_spanned v0.6.9
+      │   │   │   ├── toml v0.8.23
+      │   │   │   │   └── cbindgen v0.28.0 (*)
+      │   │   │   └── toml_edit v0.22.27
+      │   │   │       └── toml v0.8.23 (*)
+      │   │   ├── serde_urlencoded v0.7.1
+      │   │   │   └── zed-reqwest v0.12.15-zed (*)
+      │   │   ├── toml v0.8.23 (*)
+      │   │   ├── toml_datetime v0.6.11
+      │   │   │   ├── toml v0.8.23 (*)
+      │   │   │   └── toml_edit v0.22.27 (*)
+      │   │   ├── toml_edit v0.22.27 (*)
+      │   │   ├── url v2.5.9 (*)
+      │   │   ├── zbus v5.19.0 (*)
+      │   │   ├── zbus_names v4.3.5 (*)
+      │   │   ├── zcheapstr v1.4.0
+      │   │   │   └── zvariant v5.15.1 (*)
+      │   │   ├── zed-reqwest v0.12.15-zed (*)
+      │   │   ├── zvariant v5.15.1 (*)
+      │   │   └── zvariant_utils v4.2.0
+      │   │       ├── zbus_macros v5.19.0 (*)
+      │   │       ├── zvariant v5.15.1 (*)
+      │   │       └── zvariant_derive v5.15.1
+      │   │           └── zvariant v5.15.1 (*)
+      │   └── url v2.5.9 (*)
+      ├── serde_derive_internals v0.30.0
+      │   └── schemars_derive v1.2.3 (*)
+      ├── serde_repr v0.1.21
+      │   ├── ashpd v0.11.1 (*)
+      │   ├── ashpd v0.12.3 (*)
+      │   └── zbus v5.19.0 (*)
+      ├── synstructure v0.14.0
+      │   ├── yoke-derive v0.8.4
+      │   │   └── yoke v0.8.4
+      │   │       ├── icu_collections v2.4.0 (*)
+      │   │       ├── icu_provider v2.4.0 (*)
+      │   │       ├── zerotrie v0.2.5 (*)
+      │   │       └── zerovec v0.11.9
+      │   │           ├── icu_collections v2.4.0 (*)
+      │   │           ├── icu_locale_core v2.4.0 (*)
+      │   │           ├── icu_normalizer v2.4.0 (*)
+      │   │           ├── icu_properties v2.4.0 (*)
+      │   │           ├── icu_provider v2.4.0 (*)
+      │   │           ├── potential_utf v0.1.6
+      │   │           │   └── icu_collections v2.4.0 (*)
+      │   │           └── tinystr v0.8.5 (*)
+      │   └── zerofrom-derive v0.1.8
+      │       └── zerofrom v0.1.8
+      │           ├── icu_collections v2.4.0 (*)
+      │           ├── icu_provider v2.4.0 (*)
+      │           ├── yoke v0.8.4 (*)
+      │           ├── zerotrie v0.2.5 (*)
+      │           └── zerovec v0.11.9 (*)
+      ├── thiserror-impl v2.0.21
+      │   └── thiserror v2.0.21
+      │       ├── av-scenechange v0.14.1
+      │       │   └── rav1e v0.8.1
+      │       │       └── ravif v0.13.0 (*)
+      │       ├── command-fds v0.3.3
+      │       │   └── gpui_util v0.2.2 (*)
+      │       ├── gpui v0.2.2 (*)
+      │       ├── naga v25.0.1
+      │       │   ├── blade-graphics v0.7.1 (*)
+      │       │   └── (build) gpui v0.2.2 (*)
+      │       └── rav1e v0.8.1 (*)
+      ├── yoke-derive v0.8.4 (*)
+      ├── zbus_macros v5.19.0 (*)
+      ├── zerofrom-derive v0.1.8 (*)
+      ├── zerovec-derive v0.11.7
+      │   └── zerovec v0.11.9 (*)
+      ├── zvariant_derive v5.15.1 (*)
+      └── zvariant_utils v4.2.0 (*)
+
+warning[duplicate]: found 2 duplicate entries for crate 'thiserror'
+    ┌─ /home/box/repos/rivet/native/rebased/Cargo.lock:475:1
+    │  
+475 │ ╭ thiserror 1.0.69 registry+https://github.com/rust-lang/crates.io-index
+476 │ │ thiserror 2.0.21 registry+https://github.com/rust-lang/crates.io-index
+    │ ╰──────────────────────────────────────────────────────────────────────┘ lock entries
+    │  
+    ├ thiserror v1.0.69
+      ├── async_zip v0.0.17
+      │   └── gpui_util v0.2.2
+      │       ├── gpui v0.2.2
+      │       │   └── rebased-app v0.1.0
+      │       └── gpui_http_client v0.2.2
+      │           └── gpui v0.2.2 (*)
+      ├── calloop v0.13.0
+      │   ├── calloop-wayland-source v0.3.0
+      │   │   └── gpui v0.2.2 (*)
+      │   └── gpui v0.2.2 (*)
+      ├── filedescriptor v0.8.3
+      │   └── gpui v0.2.2 (*)
+      ├── postage v0.5.0
+      │   └── gpui v0.2.2 (*)
+      └── tokio-socks v0.5.3
+          └── zed-reqwest v0.12.15-zed
+              └── gpui_http_client v0.2.2 (*)
+    ├ thiserror v2.0.21
+      ├── av-scenechange v0.14.1
+      │   └── rav1e v0.8.1
+      │       └── ravif v0.13.0
+      │           └── image v0.25.10
+      │               └── gpui v0.2.2
+      │                   └── rebased-app v0.1.0
+      ├── command-fds v0.3.3
+      │   └── gpui_util v0.2.2
+      │       ├── gpui v0.2.2 (*)
+      │       └── gpui_http_client v0.2.2
+      │           └── gpui v0.2.2 (*)
+      ├── gpui v0.2.2 (*)
+      ├── naga v25.0.1
+      │   ├── blade-graphics v0.7.1
+      │   │   ├── blade-util v0.3.0
+      │   │   │   └── gpui v0.2.2 (*)
+      │   │   └── gpui v0.2.2 (*)
+      │   └── (build) gpui v0.2.2 (*)
+      └── rav1e v0.8.1 (*)
+
+warning[duplicate]: found 2 duplicate entries for crate 'thiserror-impl'
+    ┌─ /home/box/repos/rivet/native/rebased/Cargo.lock:477:1
+    │  
+477 │ ╭ thiserror-impl 1.0.69 registry+https://github.com/rust-lang/crates.io-index
+478 │ │ thiserror-impl 2.0.21 registry+https://github.com/rust-lang/crates.io-index
+    │ ╰───────────────────────────────────────────────────────────────────────────┘ lock entries
+    │  
+    ├ thiserror-impl v1.0.69
+      └── thiserror v1.0.69
+          ├── async_zip v0.0.17
+          │   └── gpui_util v0.2.2
+          │       ├── gpui v0.2.2
+          │       │   └── rebased-app v0.1.0
+          │       └── gpui_http_client v0.2.2
+          │           └── gpui v0.2.2 (*)
+          ├── calloop v0.13.0
+          │   ├── calloop-wayland-source v0.3.0
+          │   │   └── gpui v0.2.2 (*)
+          │   └── gpui v0.2.2 (*)
+          ├── filedescriptor v0.8.3
+          │   └── gpui v0.2.2 (*)
+          ├── postage v0.5.0
+          │   └── gpui v0.2.2 (*)
+          └── tokio-socks v0.5.3
+              └── zed-reqwest v0.12.15-zed
+                  └── gpui_http_client v0.2.2 (*)
+    ├ thiserror-impl v2.0.21
+      └── thiserror v2.0.21
+          ├── av-scenechange v0.14.1
+          │   └── rav1e v0.8.1
+          │       └── ravif v0.13.0
+          │           └── image v0.25.10
+          │               └── gpui v0.2.2
+          │                   └── rebased-app v0.1.0
+          ├── command-fds v0.3.3
+          │   └── gpui_util v0.2.2
+          │       ├── gpui v0.2.2 (*)
+          │       └── gpui_http_client v0.2.2
+          │           └── gpui v0.2.2 (*)
+          ├── gpui v0.2.2 (*)
+          ├── naga v25.0.1
+          │   ├── blade-graphics v0.7.1
+          │   │   ├── blade-util v0.3.0
+          │   │   │   └── gpui v0.2.2 (*)
+          │   │   └── gpui v0.2.2 (*)
+          │   └── (build) gpui v0.2.2 (*)
+          └── rav1e v0.8.1 (*)
+
+warning[duplicate]: found 2 duplicate entries for crate 'toml'
+    ┌─ /home/box/repos/rivet/native/rebased/Cargo.lock:489:1
+    │  
+489 │ ╭ toml 0.8.23 registry+https://github.com/rust-lang/crates.io-index
+490 │ │ toml 1.2.3+spec-1.1.0 registry+https://github.com/rust-lang/crates.io-index
+    │ ╰───────────────────────────────────────────────────────────────────────────┘ lock entries
+    │  
+    ├ toml v0.8.23
+      └── cbindgen v0.28.0
+          └── (build) gpui v0.2.2
+              └── rebased-app v0.1.0
+    ├ toml v1.2.3+spec-1.1.0
+      └── embed-resource v3.0.12
+          └── (build) gpui v0.2.2
+              └── rebased-app v0.1.0
+
+warning[duplicate]: found 2 duplicate entries for crate 'toml_datetime'
+    ┌─ /home/box/repos/rivet/native/rebased/Cargo.lock:491:1
+    │  
+491 │ ╭ toml_datetime 0.6.11 registry+https://github.com/rust-lang/crates.io-index
+492 │ │ toml_datetime 1.1.3+spec-1.1.0 registry+https://github.com/rust-lang/crates.io-index
+    │ ╰────────────────────────────────────────────────────────────────────────────────────┘ lock entries
+    │  
+    ├ toml_datetime v0.6.11
+      ├── toml v0.8.23
+      │   └── cbindgen v0.28.0
+      │       └── (build) gpui v0.2.2
+      │           └── rebased-app v0.1.0
+      └── toml_edit v0.22.27
+          └── toml v0.8.23 (*)
+    ├ toml_datetime v1.1.3+spec-1.1.0
+      ├── toml v1.2.3+spec-1.1.0
+      │   └── embed-resource v3.0.12
+      │       └── (build) gpui v0.2.2
+      │           └── rebased-app v0.1.0
+      └── toml_edit v0.25.21+spec-1.1.0
+          └── proc-macro-crate v3.5.0
+              ├── zbus_macros v5.19.0
+              │   ├── oo7 v0.5.0
+              │   │   └── gpui v0.2.2 (*)
+              │   └── zbus v5.19.0
+              │       ├── ashpd v0.11.1
+              │       │   └── gpui v0.2.2 (*)
+              │       ├── ashpd v0.12.3
+              │       │   └── oo7 v0.5.0 (*)
+              │       └── oo7 v0.5.0 (*)
+              └── zvariant_derive v5.15.1
+                  └── zvariant v5.15.1
+                      ├── oo7 v0.5.0 (*)
+                      ├── zbus v5.19.0 (*)
+                      ├── zbus_macros v5.19.0 (*)
+                      └── zbus_names v4.3.5
+                          ├── zbus v5.19.0 (*)
+                          └── zbus_macros v5.19.0 (*)
+
+warning[duplicate]: found 2 duplicate entries for crate 'toml_edit'
+    ┌─ /home/box/repos/rivet/native/rebased/Cargo.lock:493:1
+    │  
+493 │ ╭ toml_edit 0.22.27 registry+https://github.com/rust-lang/crates.io-index
+494 │ │ toml_edit 0.25.21+spec-1.1.0 registry+https://github.com/rust-lang/crates.io-index
+    │ ╰──────────────────────────────────────────────────────────────────────────────────┘ lock entries
+    │  
+    ├ toml_edit v0.22.27
+      └── toml v0.8.23
+          └── cbindgen v0.28.0
+              └── (build) gpui v0.2.2
+                  └── rebased-app v0.1.0
+    ├ toml_edit v0.25.21+spec-1.1.0
+      └── proc-macro-crate v3.5.0
+          ├── zbus_macros v5.19.0
+          │   ├── oo7 v0.5.0
+          │   │   └── gpui v0.2.2
+          │   │       └── rebased-app v0.1.0
+          │   └── zbus v5.19.0
+          │       ├── ashpd v0.11.1
+          │       │   └── gpui v0.2.2 (*)
+          │       ├── ashpd v0.12.3
+          │       │   └── oo7 v0.5.0 (*)
+          │       └── oo7 v0.5.0 (*)
+          └── zvariant_derive v5.15.1
+              └── zvariant v5.15.1
+                  ├── oo7 v0.5.0 (*)
+                  ├── zbus v5.19.0 (*)
+                  ├── zbus_macros v5.19.0 (*)
+                  └── zbus_names v4.3.5
+                      ├── zbus v5.19.0 (*)
+                      └── zbus_macros v5.19.0 (*)
+
+warning[duplicate]: found 3 duplicate entries for crate 'ttf-parser'
+    ┌─ /home/box/repos/rivet/native/rebased/Cargo.lock:505:1
+    │  
+505 │ ╭ ttf-parser 0.20.0 registry+https://github.com/rust-lang/crates.io-index
+506 │ │ ttf-parser 0.21.1 registry+https://github.com/rust-lang/crates.io-index
+507 │ │ ttf-parser 0.25.1 registry+https://github.com/rust-lang/crates.io-index
+    │ ╰───────────────────────────────────────────────────────────────────────┘ lock entries
+    │  
+    ├ ttf-parser v0.20.0
+      └── fontdb v0.16.2
+          └── cosmic-text v0.14.2
+              └── gpui v0.2.2
+                  └── rebased-app v0.1.0
+    ├ ttf-parser v0.21.1
+      ├── cosmic-text v0.14.2
+      │   └── gpui v0.2.2
+      │       └── rebased-app v0.1.0
+      └── rustybuzz v0.14.1
+          └── cosmic-text v0.14.2 (*)
+    ├ ttf-parser v0.25.1
+      ├── fontdb v0.23.0
+      │   └── usvg v0.45.1
+      │       ├── gpui v0.2.2
+      │       │   └── rebased-app v0.1.0
+      │       └── resvg v0.45.1
+      │           └── gpui v0.2.2 (*)
+      └── rustybuzz v0.20.1
+          └── usvg v0.45.1 (*)
+
+warning[duplicate]: found 2 duplicate entries for crate 'unicode-bidi-mirroring'
+    ┌─ /home/box/repos/rivet/native/rebased/Cargo.lock:513:1
+    │  
+513 │ ╭ unicode-bidi-mirroring 0.2.0 registry+https://github.com/rust-lang/crates.io-index
+514 │ │ unicode-bidi-mirroring 0.4.0 registry+https://github.com/rust-lang/crates.io-index
+    │ ╰──────────────────────────────────────────────────────────────────────────────────┘ lock entries
+    │  
+    ├ unicode-bidi-mirroring v0.2.0
+      └── rustybuzz v0.14.1
+          └── cosmic-text v0.14.2
+              └── gpui v0.2.2
+                  └── rebased-app v0.1.0
+    ├ unicode-bidi-mirroring v0.4.0
+      └── rustybuzz v0.20.1
+          └── usvg v0.45.1
+              ├── gpui v0.2.2
+              │   └── rebased-app v0.1.0
+              └── resvg v0.45.1
+                  └── gpui v0.2.2 (*)
+
+warning[duplicate]: found 2 duplicate entries for crate 'unicode-ccc'
+    ┌─ /home/box/repos/rivet/native/rebased/Cargo.lock:515:1
+    │  
+515 │ ╭ unicode-ccc 0.2.0 registry+https://github.com/rust-lang/crates.io-index
+516 │ │ unicode-ccc 0.4.0 registry+https://github.com/rust-lang/crates.io-index
+    │ ╰───────────────────────────────────────────────────────────────────────┘ lock entries
+    │  
+    ├ unicode-ccc v0.2.0
+      └── rustybuzz v0.14.1
+          └── cosmic-text v0.14.2
+              └── gpui v0.2.2
+                  └── rebased-app v0.1.0
+    ├ unicode-ccc v0.4.0
+      └── rustybuzz v0.20.1
+          └── usvg v0.45.1
+              ├── gpui v0.2.2
+              │   └── rebased-app v0.1.0
+              └── resvg v0.45.1
+                  └── gpui v0.2.2 (*)
+
+warning[duplicate]: found 2 duplicate entries for crate 'wayland-protocols'
+    ┌─ /home/box/repos/rivet/native/rebased/Cargo.lock:541:1
+    │  
+541 │ ╭ wayland-protocols 0.31.2 registry+https://github.com/rust-lang/crates.io-index
+542 │ │ wayland-protocols 0.32.13 registry+https://github.com/rust-lang/crates.io-index
+    │ ╰───────────────────────────────────────────────────────────────────────────────┘ lock entries
+    │  
+    ├ wayland-protocols v0.31.2
+      ├── gpui v0.2.2
+      │   └── rebased-app v0.1.0
+      └── wayland-protocols-plasma v0.2.0
+          └── gpui v0.2.2 (*)
+    ├ wayland-protocols v0.32.13
+      └── ashpd v0.11.1
+          └── gpui v0.2.2
+              └── rebased-app v0.1.0
+
+warning[duplicate]: found 3 duplicate entries for crate 'windows-link'
+    ┌─ /home/box/repos/rivet/native/rebased/Cargo.lock:557:1
+    │  
+557 │ ╭ windows-link 0.1.3 registry+https://github.com/rust-lang/crates.io-index
+558 │ │ windows-link 0.2.1 registry+https://github.com/rust-lang/crates.io-index
+559 │ │ windows-link 0.101.0 registry+https://github.com/rust-lang/crates.io-index
+    │ ╰──────────────────────────────────────────────────────────────────────────┘ lock entries
+    │  
+    ├ windows-link v0.1.3
+      ├── windows v0.61.3
+      │   └── gpui v0.2.2
+      │       └── rebased-app v0.1.0
+      ├── windows-core v0.61.2
+      │   ├── gpui v0.2.2 (*)
+      │   ├── windows v0.61.3 (*)
+      │   ├── windows-collections v0.2.0
+      │   │   └── windows v0.61.3 (*)
+      │   ├── windows-future v0.2.1
+      │   │   └── windows v0.61.3 (*)
+      │   └── windows-numerics v0.2.0
+      │       ├── gpui v0.2.2 (*)
+      │       └── windows v0.61.3 (*)
+      ├── windows-future v0.2.1 (*)
+      ├── windows-numerics v0.2.0 (*)
+      ├── windows-registry v0.5.3
+      │   └── gpui v0.2.2 (*)
+      ├── windows-result v0.3.4
+      │   ├── windows-core v0.61.2 (*)
+      │   ├── windows-registry v0.4.0
+      │   │   └── zed-reqwest v0.12.15-zed
+      │   │       └── gpui_http_client v0.2.2
+      │   │           └── gpui v0.2.2 (*)
+      │   └── windows-registry v0.5.3 (*)
+      ├── windows-strings v0.3.1
+      │   └── windows-registry v0.4.0 (*)
+      ├── windows-strings v0.4.2
+      │   ├── windows-core v0.61.2 (*)
+      │   └── windows-registry v0.5.3 (*)
+      └── windows-threading v0.1.0
+          └── windows-future v0.2.1 (*)
+    ├ windows-link v0.2.1
+      ├── gethostname v1.1.0
+      │   └── x11rb v0.13.2
+      │       ├── gpui v0.2.2
+      │       │   └── rebased-app v0.1.0
+      │       ├── x11-clipboard v0.9.3
+      │       │   └── gpui v0.2.2 (*)
+      │       └── zed-xim v0.4.0-zed
+      │           └── gpui v0.2.2 (*)
+      ├── libloading v0.8.9
+      │   ├── ash v0.38.0+1.3.281
+      │   │   ├── ash-window v0.13.0
+      │   │   │   └── blade-graphics v0.7.1
+      │   │   │       ├── blade-util v0.3.0
+      │   │   │       │   └── gpui v0.2.2 (*)
+      │   │   │       └── gpui v0.2.2 (*)
+      │   │   ├── blade-graphics v0.7.1 (*)
+      │   │   └── gpu-alloc-ash v0.7.1
+      │   │       └── blade-graphics v0.7.1 (*)
+      │   ├── clang-sys v1.9.1
+      │   │   └── bindgen v0.71.1
+      │   │       ├── (build) gpui v0.2.2 (*)
+      │   │       └── (build) gpui_media v0.2.2
+      │   │           └── gpui v0.2.2 (*)
+      │   └── dlib v0.5.3
+      │       ├── wayland-sys v0.31.11
+      │       │   └── wayland-backend v0.3.17
+      │       │       ├── ashpd v0.11.1
+      │       │       │   └── gpui v0.2.2 (*)
+      │       │       ├── calloop-wayland-source v0.3.0
+      │       │       │   └── gpui v0.2.2 (*)
+      │       │       ├── gpui v0.2.2 (*)
+      │       │       ├── wayland-client v0.31.15
+      │       │       │   ├── ashpd v0.11.1 (*)
+      │       │       │   ├── calloop-wayland-source v0.3.0 (*)
+      │       │       │   ├── gpui v0.2.2 (*)
+      │       │       │   ├── wayland-cursor v0.31.14
+      │       │       │   │   └── gpui v0.2.2 (*)
+      │       │       │   ├── wayland-protocols v0.31.2
+      │       │       │   │   ├── gpui v0.2.2 (*)
+      │       │       │   │   └── wayland-protocols-plasma v0.2.0
+      │       │       │   │       └── gpui v0.2.2 (*)
+      │       │       │   ├── wayland-protocols v0.32.13
+      │       │       │   │   └── ashpd v0.11.1 (*)
+      │       │       │   └── wayland-protocols-plasma v0.2.0 (*)
+      │       │       ├── wayland-protocols v0.31.2 (*)
+      │       │       ├── wayland-protocols v0.32.13 (*)
+      │       │       └── wayland-protocols-plasma v0.2.0 (*)
+      │       └── yeslogic-fontconfig-sys v6.0.2
+      │           └── zed-font-kit v0.14.1-zed
+      │               └── gpui v0.2.2 (*)
+      ├── parking_lot_core v0.9.12
+      │   └── parking_lot v0.12.5
+      │       ├── gpui v0.2.2 (*)
+      │       ├── gpui_http_client v0.2.2
+      │       │   └── gpui v0.2.2 (*)
+      │       └── postage v0.5.0
+      │           └── gpui v0.2.2 (*)
+      └── windows-sys v0.61.2
+          ├── async-io v2.6.0
+          │   ├── async-global-executor v2.4.1
+          │   │   └── async-std v1.13.2
+          │   │       └── zed-async-tar v0.5.0-zed
+          │   │           └── gpui_http_client v0.2.2 (*)
+          │   ├── async-net v2.0.0
+          │   │   ├── ashpd v0.11.1 (*)
+          │   │   ├── ashpd v0.12.3
+          │   │   │   └── oo7 v0.5.0
+          │   │   │       └── gpui v0.2.2 (*)
+          │   │   └── smol v2.0.2
+          │   │       ├── gpui v0.2.2 (*)
+          │   │       └── gpui_util v0.2.2
+          │   │           ├── gpui v0.2.2 (*)
+          │   │           └── gpui_http_client v0.2.2 (*)
+          │   ├── async-process v2.6.0
+          │   │   ├── async-std v1.13.2 (*)
+          │   │   ├── smol v2.0.2 (*)
+          │   │   └── zbus v5.19.0
+          │   │       ├── ashpd v0.11.1 (*)
+          │   │       ├── ashpd v0.12.3 (*)
+          │   │       └── oo7 v0.5.0 (*)
+          │   ├── async-signal v0.2.15
+          │   │   └── async-process v2.6.0 (*)
+          │   ├── async-std v1.13.2 (*)
+          │   ├── oo7 v0.5.0 (*)
+          │   ├── smol v2.0.2 (*)
+          │   └── zbus v5.19.0 (*)
+          ├── errno v0.3.15
+          │   ├── rustix v0.38.44
+          │   │   ├── calloop v0.13.0
+          │   │   │   ├── calloop-wayland-source v0.3.0 (*)
+          │   │   │   └── gpui v0.2.2 (*)
+          │   │   ├── calloop-wayland-source v0.3.0 (*)
+          │   │   └── which v6.0.3
+          │   │       └── gpui_util v0.2.2 (*)
+          │   ├── rustix v1.1.6
+          │   │   ├── async-io v2.6.0 (*)
+          │   │   ├── async-process v2.6.0 (*)
+          │   │   ├── async-signal v0.2.15 (*)
+          │   │   ├── gethostname v1.1.0 (*)
+          │   │   ├── polling v3.12.0
+          │   │   │   ├── async-io v2.6.0 (*)
+          │   │   │   └── calloop v0.13.0 (*)
+          │   │   ├── tempfile v3.27.0
+          │   │   │   ├── cbindgen v0.28.0
+          │   │   │   │   └── (build) gpui v0.2.2 (*)
+          │   │   │   ├── gpui_http_client v0.2.2 (*)
+          │   │   │   ├── gpui_util v0.2.2 (*)
+          │   │   │   └── uds_windows v1.2.1
+          │   │   │       └── zbus v5.19.0 (*)
+          │   │   ├── wayland-backend v0.3.17 (*)
+          │   │   ├── wayland-client v0.31.15 (*)
+          │   │   ├── wayland-cursor v0.31.14 (*)
+          │   │   ├── x11rb v0.13.2 (*)
+          │   │   └── zbus v5.19.0 (*)
+          │   └── signal-hook-registry v1.4.9
+          │       └── async-signal v0.2.15 (*)
+          ├── home v0.5.12
+          │   └── which v6.0.3 (*)
+          ├── mio v1.2.5
+          │   └── tokio v1.54.1
+          │       ├── h2 v0.4.21
+          │       │   ├── hyper v1.13.0
+          │       │   │   ├── hyper-rustls v0.27.10
+          │       │   │   │   └── zed-reqwest v0.12.15-zed
+          │       │   │   │       └── gpui_http_client v0.2.2 (*)
+          │       │   │   ├── hyper-util v0.1.21
+          │       │   │   │   ├── hyper-rustls v0.27.10 (*)
+          │       │   │   │   └── zed-reqwest v0.12.15-zed (*)
+          │       │   │   └── zed-reqwest v0.12.15-zed (*)
+          │       │   └── zed-reqwest v0.12.15-zed (*)
+          │       ├── hyper v1.13.0 (*)
+          │       ├── hyper-rustls v0.27.10 (*)
+          │       ├── hyper-util v0.1.21 (*)
+          │       ├── tokio-rustls v0.26.6
+          │       │   ├── hyper-rustls v0.27.10 (*)
+          │       │   └── zed-reqwest v0.12.15-zed (*)
+          │       ├── tokio-socks v0.5.3
+          │       │   └── zed-reqwest v0.12.15-zed (*)
+          │       ├── tokio-util v0.7.20
+          │       │   ├── h2 v0.4.21 (*)
+          │       │   └── zed-reqwest v0.12.15-zed (*)
+          │       ├── tower v0.5.3
+          │       │   └── zed-reqwest v0.12.15-zed (*)
+          │       └── zed-reqwest v0.12.15-zed (*)
+          ├── rustix v1.1.6 (*)
+          ├── schannel v0.1.30
+          │   └── rustls-native-certs v0.8.5
+          │       ├── hyper-rustls v0.27.10 (*)
+          │       └── zed-reqwest v0.12.15-zed (*)
+          ├── socket2 v0.6.5
+          │   ├── hyper-util v0.1.21 (*)
+          │   └── tokio v1.54.1 (*)
+          ├── stacker v0.1.25
+          │   └── stacksafe v0.1.4
+          │       └── gpui v0.2.2 (*)
+          ├── tempfile v3.27.0 (*)
+          ├── tokio v1.54.1 (*)
+          ├── uds_windows v1.2.1 (*)
+          ├── winapi-util v0.1.11
+          │   ├── same-file v1.0.6
+          │   │   └── walkdir v2.5.1
+          │   │       ├── gpui_util v0.2.2 (*)
+          │   │       ├── rust-embed v8.14.0
+          │   │       │   └── gpui_util v0.2.2 (*)
+          │   │       ├── rust-embed-impl v8.14.0
+          │   │       │   └── rust-embed v8.14.0 (*)
+          │   │       ├── rust-embed-utils v8.14.0
+          │   │       │   ├── rust-embed v8.14.0 (*)
+          │   │       │   └── rust-embed-impl v8.14.0 (*)
+          │   │       └── zed-font-kit v0.14.1-zed (*)
+          │   ├── termcolor v1.4.1
+          │   │   └── codespan-reporting v0.12.0
+          │   │       ├── blade-graphics v0.7.1 (*)
+          │   │       └── naga v25.0.1
+          │   │           ├── blade-graphics v0.7.1 (*)
+          │   │           └── (build) gpui v0.2.2 (*)
+          │   └── walkdir v2.5.1 (*)
+          └── zbus v5.19.0 (*)
+    ├ windows-link v0.101.0
+      └── windows-sys v0.101.0
+          ├── async-signal v0.2.15
+          │   └── async-process v2.6.0
+          │       ├── async-std v1.13.2
+          │       │   └── zed-async-tar v0.5.0-zed
+          │       │       └── gpui_http_client v0.2.2
+          │       │           └── gpui v0.2.2
+          │       │               └── rebased-app v0.1.0
+          │       ├── smol v2.0.2
+          │       │   ├── gpui v0.2.2 (*)
+          │       │   └── gpui_util v0.2.2
+          │       │       ├── gpui v0.2.2 (*)
+          │       │       └── gpui_http_client v0.2.2 (*)
+          │       └── zbus v5.19.0
+          │           ├── ashpd v0.11.1
+          │           │   └── gpui v0.2.2 (*)
+          │           ├── ashpd v0.12.3
+          │           │   └── oo7 v0.5.0
+          │           │       └── gpui v0.2.2 (*)
+          │           └── oo7 v0.5.0 (*)
+          └── polling v3.12.0
+              ├── async-io v2.6.0
+              │   ├── async-global-executor v2.4.1
+              │   │   └── async-std v1.13.2 (*)
+              │   ├── async-net v2.0.0
+              │   │   ├── ashpd v0.11.1 (*)
+              │   │   ├── ashpd v0.12.3 (*)
+              │   │   └── smol v2.0.2 (*)
+              │   ├── async-process v2.6.0 (*)
+              │   ├── async-signal v0.2.15 (*)
+              │   ├── async-std v1.13.2 (*)
+              │   ├── oo7 v0.5.0 (*)
+              │   ├── smol v2.0.2 (*)
+              │   └── zbus v5.19.0 (*)
+              └── calloop v0.13.0
+                  ├── calloop-wayland-source v0.3.0
+                  │   └── gpui v0.2.2 (*)
+                  └── gpui v0.2.2 (*)
+
+warning[duplicate]: found 2 duplicate entries for crate 'windows-registry'
+    ┌─ /home/box/repos/rivet/native/rebased/Cargo.lock:561:1
+    │  
+561 │ ╭ windows-registry 0.4.0 registry+https://github.com/rust-lang/crates.io-index
+562 │ │ windows-registry 0.5.3 registry+https://github.com/rust-lang/crates.io-index
+    │ ╰────────────────────────────────────────────────────────────────────────────┘ lock entries
+    │  
+    ├ windows-registry v0.4.0
+      └── zed-reqwest v0.12.15-zed
+          └── gpui_http_client v0.2.2
+              └── gpui v0.2.2
+                  └── rebased-app v0.1.0
+    ├ windows-registry v0.5.3
+      └── gpui v0.2.2
+          └── rebased-app v0.1.0
+
+warning[duplicate]: found 2 duplicate entries for crate 'windows-strings'
+    ┌─ /home/box/repos/rivet/native/rebased/Cargo.lock:564:1
+    │  
+564 │ ╭ windows-strings 0.3.1 registry+https://github.com/rust-lang/crates.io-index
+565 │ │ windows-strings 0.4.2 registry+https://github.com/rust-lang/crates.io-index
+    │ ╰───────────────────────────────────────────────────────────────────────────┘ lock entries
+    │  
+    ├ windows-strings v0.3.1
+      └── windows-registry v0.4.0
+          └── zed-reqwest v0.12.15-zed
+              └── gpui_http_client v0.2.2
+                  └── gpui v0.2.2
+                      └── rebased-app v0.1.0
+    ├ windows-strings v0.4.2
+      ├── windows-core v0.61.2
+      │   ├── gpui v0.2.2
+      │   │   └── rebased-app v0.1.0
+      │   ├── windows v0.61.3
+      │   │   └── gpui v0.2.2 (*)
+      │   ├── windows-collections v0.2.0
+      │   │   └── windows v0.61.3 (*)
+      │   ├── windows-future v0.2.1
+      │   │   └── windows v0.61.3 (*)
+      │   └── windows-numerics v0.2.0
+      │       ├── gpui v0.2.2 (*)
+      │       └── windows v0.61.3 (*)
+      └── windows-registry v0.5.3
+          └── gpui v0.2.2 (*)
+
+warning[duplicate]: found 4 duplicate entries for crate 'windows-sys'
+    ┌─ /home/box/repos/rivet/native/rebased/Cargo.lock:566:1
+    │  
+566 │ ╭ windows-sys 0.48.0 registry+https://github.com/rust-lang/crates.io-index
+567 │ │ windows-sys 0.59.0 registry+https://github.com/rust-lang/crates.io-index
+568 │ │ windows-sys 0.61.2 registry+https://github.com/rust-lang/crates.io-index
+569 │ │ windows-sys 0.101.0 registry+https://github.com/rust-lang/crates.io-index
+    │ ╰─────────────────────────────────────────────────────────────────────────┘ lock entries
+    │  
+    ├ windows-sys v0.48.0
+      └── dirs-sys v0.4.1
+          └── dirs v5.0.1
+              └── zed-font-kit v0.14.1-zed
+                  └── gpui v0.2.2
+                      └── rebased-app v0.1.0
+    ├ windows-sys v0.59.0
+      └── rustix v0.38.44
+          ├── calloop v0.13.0
+          │   ├── calloop-wayland-source v0.3.0
+          │   │   └── gpui v0.2.2
+          │   │       └── rebased-app v0.1.0
+          │   └── gpui v0.2.2 (*)
+          ├── calloop-wayland-source v0.3.0 (*)
+          └── which v6.0.3
+              └── gpui_util v0.2.2
+                  ├── gpui v0.2.2 (*)
+                  └── gpui_http_client v0.2.2
+                      └── gpui v0.2.2 (*)
+    ├ windows-sys v0.61.2
+      ├── async-io v2.6.0
+      │   ├── async-global-executor v2.4.1
+      │   │   └── async-std v1.13.2
+      │   │       └── zed-async-tar v0.5.0-zed
+      │   │           └── gpui_http_client v0.2.2
+      │   │               └── gpui v0.2.2
+      │   │                   └── rebased-app v0.1.0
+      │   ├── async-net v2.0.0
+      │   │   ├── ashpd v0.11.1
+      │   │   │   └── gpui v0.2.2 (*)
+      │   │   ├── ashpd v0.12.3
+      │   │   │   └── oo7 v0.5.0
+      │   │   │       └── gpui v0.2.2 (*)
+      │   │   └── smol v2.0.2
+      │   │       ├── gpui v0.2.2 (*)
+      │   │       └── gpui_util v0.2.2
+      │   │           ├── gpui v0.2.2 (*)
+      │   │           └── gpui_http_client v0.2.2 (*)
+      │   ├── async-process v2.6.0
+      │   │   ├── async-std v1.13.2 (*)
+      │   │   ├── smol v2.0.2 (*)
+      │   │   └── zbus v5.19.0
+      │   │       ├── ashpd v0.11.1 (*)
+      │   │       ├── ashpd v0.12.3 (*)
+      │   │       └── oo7 v0.5.0 (*)
+      │   ├── async-signal v0.2.15
+      │   │   └── async-process v2.6.0 (*)
+      │   ├── async-std v1.13.2 (*)
+      │   ├── oo7 v0.5.0 (*)
+      │   ├── smol v2.0.2 (*)
+      │   └── zbus v5.19.0 (*)
+      ├── errno v0.3.15
+      │   ├── rustix v0.38.44
+      │   │   ├── calloop v0.13.0
+      │   │   │   ├── calloop-wayland-source v0.3.0
+      │   │   │   │   └── gpui v0.2.2 (*)
+      │   │   │   └── gpui v0.2.2 (*)
+      │   │   ├── calloop-wayland-source v0.3.0 (*)
+      │   │   └── which v6.0.3
+      │   │       └── gpui_util v0.2.2 (*)
+      │   ├── rustix v1.1.6
+      │   │   ├── async-io v2.6.0 (*)
+      │   │   ├── async-process v2.6.0 (*)
+      │   │   ├── async-signal v0.2.15 (*)
+      │   │   ├── gethostname v1.1.0
+      │   │   │   └── x11rb v0.13.2
+      │   │   │       ├── gpui v0.2.2 (*)
+      │   │   │       ├── x11-clipboard v0.9.3
+      │   │   │       │   └── gpui v0.2.2 (*)
+      │   │   │       └── zed-xim v0.4.0-zed
+      │   │   │           └── gpui v0.2.2 (*)
+      │   │   ├── polling v3.12.0
+      │   │   │   ├── async-io v2.6.0 (*)
+      │   │   │   └── calloop v0.13.0 (*)
+      │   │   ├── tempfile v3.27.0
+      │   │   │   ├── cbindgen v0.28.0
+      │   │   │   │   └── (build) gpui v0.2.2 (*)
+      │   │   │   ├── gpui_http_client v0.2.2 (*)
+      │   │   │   ├── gpui_util v0.2.2 (*)
+      │   │   │   └── uds_windows v1.2.1
+      │   │   │       └── zbus v5.19.0 (*)
+      │   │   ├── wayland-backend v0.3.17
+      │   │   │   ├── ashpd v0.11.1 (*)
+      │   │   │   ├── calloop-wayland-source v0.3.0 (*)
+      │   │   │   ├── gpui v0.2.2 (*)
+      │   │   │   ├── wayland-client v0.31.15
+      │   │   │   │   ├── ashpd v0.11.1 (*)
+      │   │   │   │   ├── calloop-wayland-source v0.3.0 (*)
+      │   │   │   │   ├── gpui v0.2.2 (*)
+      │   │   │   │   ├── wayland-cursor v0.31.14
+      │   │   │   │   │   └── gpui v0.2.2 (*)
+      │   │   │   │   ├── wayland-protocols v0.31.2
+      │   │   │   │   │   ├── gpui v0.2.2 (*)
+      │   │   │   │   │   └── wayland-protocols-plasma v0.2.0
+      │   │   │   │   │       └── gpui v0.2.2 (*)
+      │   │   │   │   ├── wayland-protocols v0.32.13
+      │   │   │   │   │   └── ashpd v0.11.1 (*)
+      │   │   │   │   └── wayland-protocols-plasma v0.2.0 (*)
+      │   │   │   ├── wayland-protocols v0.31.2 (*)
+      │   │   │   ├── wayland-protocols v0.32.13 (*)
+      │   │   │   └── wayland-protocols-plasma v0.2.0 (*)
+      │   │   ├── wayland-client v0.31.15 (*)
+      │   │   ├── wayland-cursor v0.31.14 (*)
+      │   │   ├── x11rb v0.13.2 (*)
+      │   │   └── zbus v5.19.0 (*)
+      │   └── signal-hook-registry v1.4.9
+      │       └── async-signal v0.2.15 (*)
+      ├── home v0.5.12
+      │   └── which v6.0.3 (*)
+      ├── mio v1.2.5
+      │   └── tokio v1.54.1
+      │       ├── h2 v0.4.21
+      │       │   ├── hyper v1.13.0
+      │       │   │   ├── hyper-rustls v0.27.10
+      │       │   │   │   └── zed-reqwest v0.12.15-zed
+      │       │   │   │       └── gpui_http_client v0.2.2 (*)
+      │       │   │   ├── hyper-util v0.1.21
+      │       │   │   │   ├── hyper-rustls v0.27.10 (*)
+      │       │   │   │   └── zed-reqwest v0.12.15-zed (*)
+      │       │   │   └── zed-reqwest v0.12.15-zed (*)
+      │       │   └── zed-reqwest v0.12.15-zed (*)
+      │       ├── hyper v1.13.0 (*)
+      │       ├── hyper-rustls v0.27.10 (*)
+      │       ├── hyper-util v0.1.21 (*)
+      │       ├── tokio-rustls v0.26.6
+      │       │   ├── hyper-rustls v0.27.10 (*)
+      │       │   └── zed-reqwest v0.12.15-zed (*)
+      │       ├── tokio-socks v0.5.3
+      │       │   └── zed-reqwest v0.12.15-zed (*)
+      │       ├── tokio-util v0.7.20
+      │       │   ├── h2 v0.4.21 (*)
+      │       │   └── zed-reqwest v0.12.15-zed (*)
+      │       ├── tower v0.5.3
+      │       │   └── zed-reqwest v0.12.15-zed (*)
+      │       └── zed-reqwest v0.12.15-zed (*)
+      ├── rustix v1.1.6 (*)
+      ├── schannel v0.1.30
+      │   └── rustls-native-certs v0.8.5
+      │       ├── hyper-rustls v0.27.10 (*)
+      │       └── zed-reqwest v0.12.15-zed (*)
+      ├── socket2 v0.6.5
+      │   ├── hyper-util v0.1.21 (*)
+      │   └── tokio v1.54.1 (*)
+      ├── stacker v0.1.25
+      │   └── stacksafe v0.1.4
+      │       └── gpui v0.2.2 (*)
+      ├── tempfile v3.27.0 (*)
+      ├── tokio v1.54.1 (*)
+      ├── uds_windows v1.2.1 (*)
+      ├── winapi-util v0.1.11
+      │   ├── same-file v1.0.6
+      │   │   └── walkdir v2.5.1
+      │   │       ├── gpui_util v0.2.2 (*)
+      │   │       ├── rust-embed v8.14.0
+      │   │       │   └── gpui_util v0.2.2 (*)
+      │   │       ├── rust-embed-impl v8.14.0
+      │   │       │   └── rust-embed v8.14.0 (*)
+      │   │       ├── rust-embed-utils v8.14.0
+      │   │       │   ├── rust-embed v8.14.0 (*)
+      │   │       │   └── rust-embed-impl v8.14.0 (*)
+      │   │       └── zed-font-kit v0.14.1-zed
+      │   │           └── gpui v0.2.2 (*)
+      │   ├── termcolor v1.4.1
+      │   │   └── codespan-reporting v0.12.0
+      │   │       ├── blade-graphics v0.7.1
+      │   │       │   ├── blade-util v0.3.0
+      │   │       │   │   └── gpui v0.2.2 (*)
+      │   │       │   └── gpui v0.2.2 (*)
+      │   │       └── naga v25.0.1
+      │   │           ├── blade-graphics v0.7.1 (*)
+      │   │           └── (build) gpui v0.2.2 (*)
+      │   └── walkdir v2.5.1 (*)
+      └── zbus v5.19.0 (*)
+    ├ windows-sys v0.101.0
+      ├── async-signal v0.2.15
+      │   └── async-process v2.6.0
+      │       ├── async-std v1.13.2
+      │       │   └── zed-async-tar v0.5.0-zed
+      │       │       └── gpui_http_client v0.2.2
+      │       │           └── gpui v0.2.2
+      │       │               └── rebased-app v0.1.0
+      │       ├── smol v2.0.2
+      │       │   ├── gpui v0.2.2 (*)
+      │       │   └── gpui_util v0.2.2
+      │       │       ├── gpui v0.2.2 (*)
+      │       │       └── gpui_http_client v0.2.2 (*)
+      │       └── zbus v5.19.0
+      │           ├── ashpd v0.11.1
+      │           │   └── gpui v0.2.2 (*)
+      │           ├── ashpd v0.12.3
+      │           │   └── oo7 v0.5.0
+      │           │       └── gpui v0.2.2 (*)
+      │           └── oo7 v0.5.0 (*)
+      └── polling v3.12.0
+          ├── async-io v2.6.0
+          │   ├── async-global-executor v2.4.1
+          │   │   └── async-std v1.13.2 (*)
+          │   ├── async-net v2.0.0
+          │   │   ├── ashpd v0.11.1 (*)
+          │   │   ├── ashpd v0.12.3 (*)
+          │   │   └── smol v2.0.2 (*)
+          │   ├── async-process v2.6.0 (*)
+          │   ├── async-signal v0.2.15 (*)
+          │   ├── async-std v1.13.2 (*)
+          │   ├── oo7 v0.5.0 (*)
+          │   ├── smol v2.0.2 (*)
+          │   └── zbus v5.19.0 (*)
+          └── calloop v0.13.0
+              ├── calloop-wayland-source v0.3.0
+              │   └── gpui v0.2.2 (*)
+              └── gpui v0.2.2 (*)
+
+warning[duplicate]: found 3 duplicate entries for crate 'windows-targets'
+    ┌─ /home/box/repos/rivet/native/rebased/Cargo.lock:570:1
+    │  
+570 │ ╭ windows-targets 0.48.5 registry+https://github.com/rust-lang/crates.io-index
+571 │ │ windows-targets 0.52.6 registry+https://github.com/rust-lang/crates.io-index
+572 │ │ windows-targets 0.53.5 registry+https://github.com/rust-lang/crates.io-index
+    │ ╰────────────────────────────────────────────────────────────────────────────┘ lock entries
+    │  
+    ├ windows-targets v0.48.5
+      └── windows-sys v0.48.0
+          └── dirs-sys v0.4.1
+              └── dirs v5.0.1
+                  └── zed-font-kit v0.14.1-zed
+                      └── gpui v0.2.2
+                          └── rebased-app v0.1.0
+    ├ windows-targets v0.52.6
+      └── windows-sys v0.59.0
+          └── rustix v0.38.44
+              ├── calloop v0.13.0
+              │   ├── calloop-wayland-source v0.3.0
+              │   │   └── gpui v0.2.2
+              │   │       └── rebased-app v0.1.0
+              │   └── gpui v0.2.2 (*)
+              ├── calloop-wayland-source v0.3.0 (*)
+              └── which v6.0.3
+                  └── gpui_util v0.2.2
+                      ├── gpui v0.2.2 (*)
+                      └── gpui_http_client v0.2.2
+                          └── gpui v0.2.2 (*)
+    ├ windows-targets v0.53.5
+      └── windows-registry v0.4.0
+          └── zed-reqwest v0.12.15-zed
+              └── gpui_http_client v0.2.2
+                  └── gpui v0.2.2
+                      └── rebased-app v0.1.0
+
+warning[duplicate]: found 3 duplicate entries for crate 'windows_x86_64_gnu'
+    ┌─ /home/box/repos/rivet/native/rebased/Cargo.lock:574:1
+    │  
+574 │ ╭ windows_x86_64_gnu 0.48.5 registry+https://github.com/rust-lang/crates.io-index
+575 │ │ windows_x86_64_gnu 0.52.6 registry+https://github.com/rust-lang/crates.io-index
+576 │ │ windows_x86_64_gnu 0.53.1 registry+https://github.com/rust-lang/crates.io-index
+    │ ╰───────────────────────────────────────────────────────────────────────────────┘ lock entries
+    │  
+    ├ windows_x86_64_gnu v0.48.5
+      └── windows-targets v0.48.5
+          └── windows-sys v0.48.0
+              └── dirs-sys v0.4.1
+                  └── dirs v5.0.1
+                      └── zed-font-kit v0.14.1-zed
+                          └── gpui v0.2.2
+                              └── rebased-app v0.1.0
+    ├ windows_x86_64_gnu v0.52.6
+      └── windows-targets v0.52.6
+          └── windows-sys v0.59.0
+              └── rustix v0.38.44
+                  ├── calloop v0.13.0
+                  │   ├── calloop-wayland-source v0.3.0
+                  │   │   └── gpui v0.2.2
+                  │   │       └── rebased-app v0.1.0
+                  │   └── gpui v0.2.2 (*)
+                  ├── calloop-wayland-source v0.3.0 (*)
+                  └── which v6.0.3
+                      └── gpui_util v0.2.2
+                          ├── gpui v0.2.2 (*)
+                          └── gpui_http_client v0.2.2
+                              └── gpui v0.2.2 (*)
+    ├ windows_x86_64_gnu v0.53.1
+      └── windows-targets v0.53.5
+          └── windows-registry v0.4.0
+              └── zed-reqwest v0.12.15-zed
+                  └── gpui_http_client v0.2.2
+                      └── gpui v0.2.2
+                          └── rebased-app v0.1.0
+
+warning[duplicate]: found 2 duplicate entries for crate 'winnow'
+    ┌─ /home/box/repos/rivet/native/rebased/Cargo.lock:577:1
+    │  
+577 │ ╭ winnow 0.7.15 registry+https://github.com/rust-lang/crates.io-index
+578 │ │ winnow 1.0.5 registry+https://github.com/rust-lang/crates.io-index
+    │ ╰──────────────────────────────────────────────────────────────────┘ lock entries
+    │  
+    ├ winnow v0.7.15
+      └── toml_edit v0.22.27
+          └── toml v0.8.23
+              └── cbindgen v0.28.0
+                  └── (build) gpui v0.2.2
+                      └── rebased-app v0.1.0
+    ├ winnow v1.0.5
+      ├── toml v1.2.3+spec-1.1.0
+      │   └── embed-resource v3.0.12
+      │       └── (build) gpui v0.2.2
+      │           └── rebased-app v0.1.0
+      ├── toml_edit v0.25.21+spec-1.1.0
+      │   └── proc-macro-crate v3.5.0
+      │       ├── zbus_macros v5.19.0
+      │       │   ├── oo7 v0.5.0
+      │       │   │   └── gpui v0.2.2 (*)
+      │       │   └── zbus v5.19.0
+      │       │       ├── ashpd v0.11.1
+      │       │       │   └── gpui v0.2.2 (*)
+      │       │       ├── ashpd v0.12.3
+      │       │       │   └── oo7 v0.5.0 (*)
+      │       │       └── oo7 v0.5.0 (*)
+      │       └── zvariant_derive v5.15.1
+      │           └── zvariant v5.15.1
+      │               ├── oo7 v0.5.0 (*)
+      │               ├── zbus v5.19.0 (*)
+      │               ├── zbus_macros v5.19.0 (*)
+      │               └── zbus_names v4.3.5
+      │                   ├── zbus v5.19.0 (*)
+      │                   └── zbus_macros v5.19.0 (*)
+      ├── toml_parser v1.1.7+spec-1.1.0
+      │   ├── toml v1.2.3+spec-1.1.0 (*)
+      │   └── toml_edit v0.25.21+spec-1.1.0 (*)
+      ├── zbus v5.19.0 (*)
+      ├── zbus_names v4.3.5 (*)
+      ├── zvariant v5.15.1 (*)
+      └── zvariant_utils v4.2.0
+          ├── zbus_macros v5.19.0 (*)
+          ├── zvariant v5.15.1 (*)
+          └── zvariant_derive v5.15.1 (*)
+
+warning[license-not-encountered]: license was not encountered
+   ┌─ /home/box/repos/rivet/native/rebased/deny.toml:40:6
+   │
+40 │     "Unicode-DFS-2016",
+   │      ━━━━━━━━━━━━━━━━ unmatched license allowance
+
+advisories ok, bans ok, licenses ok, sources ok

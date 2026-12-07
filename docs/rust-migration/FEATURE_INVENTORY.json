@@ -1,0 +1,80 @@
+{
+  "schema_version": 1,
+  "generated_at": null,
+  "generator": "static-seed",
+  "oracle_commit": "578a2c695f5f8696fbc2da4754474493e6e918eb",
+  "matrix_ref": "FEATURE_MATRIX.md",
+  "coverage": {
+    "matrix_rows": 93,
+    "exported_items": 0,
+    "complete": false,
+    "note": null,
+    "static_note": "Static plugin_xml counts only. Not a live original-IDE runtime export. Original Rebased/IntelliJ cannot run on this sparse Linux host. Under 2026-12-07 engineering-host gates, inventory-in-place is sufficient for M0 close-out.",
+    "m0_host_gate": "satisfied_by_static_inventory_in_place"
+  },
+  "sources": [
+    {
+      "kind": "plugin_xml",
+      "path": "plugins/git4idea/backend/resources/intellij.vcs.git.backend.xml",
+      "actions": 125,
+      "groups": 44,
+      "note": "static recount 2026-12-07"
+    },
+    {
+      "kind": "plugin_xml",
+      "path": "plugins/git4idea/frontend/resources/intellij.vcs.git.frontend.xml",
+      "actions": 1,
+      "groups": 2,
+      "note": "static recount 2026-12-07"
+    },
+    {
+      "kind": "plugin_xml",
+      "path": "platform/vcs/plugin/resources/META-INF/plugin.xml",
+      "actions": 0,
+      "groups": 0,
+      "note": "static count"
+    },
+    {
+      "kind": "product_layout",
+      "path": "platform/build-scripts/src/org/jetbrains/intellij/build/BaseIdeaProperties.kt",
+      "note": "REBASED_BUNDLED_PLUGINS at line 13"
+    },
+    {
+      "kind": "product_layout",
+      "path": "platform/build-scripts/src/org/jetbrains/intellij/build/productLayout/ProductModulesLayout.kt",
+      "note": "DEFAULT_BUNDLED_PLUGINS at line 93"
+    },
+    {
+      "kind": "module_set",
+      "path": "platform/build-scripts/src/org/jetbrains/intellij/build/productLayout/CommunityModuleSets.kt",
+      "note": "ideCommon() at line 434"
+    },
+    {
+      "kind": "test_data",
+      "path": "platform/vcs-log/graph/testData/",
+      "note": "8 directories; graph differential fixtures"
+    },
+    {
+      "kind": "plugin_xml",
+      "path": "plugins/git4idea/localHistory/resources/intellij.vcs.git.localHistory.xml",
+      "actions": 0,
+      "groups": 2,
+      "note": "static seed 2026-12-07"
+    },
+    {
+      "kind": "plugin_xml",
+      "path": "plugins/git4idea/shared/resources/intellij.vcs.git.shared.xml",
+      "actions": 9,
+      "groups": 6,
+      "note": "static seed 2026-12-07"
+    },
+    {
+      "kind": "messages",
+      "path": "plugins/git4idea/shared/resources/messages/GitBundle.properties",
+      "actions": 0,
+      "groups": 0,
+      "note": "static AS-007; Apache-2.0 module"
+    }
+  ],
+  "items": []
+}

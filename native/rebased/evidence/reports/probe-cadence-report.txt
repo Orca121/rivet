@@ -1,0 +1,14 @@
+frame_time_report
+source: native/rebased/evidence/samples/windows-probe-cadence-ms.txt
+percentile_method: nearest_rank
+samples: 151
+min_ms: 0.0000
+mean_ms: 9.9338
+p50_ms: 10.0000
+p95_ms: 10.0000
+p99_ms: 10.0150
+max_ms: 10.5390
+p95_threshold_ms: 16.7
+p99_threshold_ms: 33.4
+p95_pass: true
+p99_pass: true
