@@ -397,7 +397,7 @@ mod tests {
 
 #[cfg(windows)]
 mod win {
-    use super::{GpuSample, MemSample, TreeSample, descendants};
+    use super::{descendants, GpuSample, MemSample, TreeSample};
     use std::cell::RefCell;
     use std::ffi::{c_char, c_void};
     use std::time::{Duration, Instant};
