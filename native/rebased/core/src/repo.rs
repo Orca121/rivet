@@ -8,7 +8,7 @@
 
 use std::fmt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use crate::diff::DiffLine;
 use crate::git_compat::{detect_repo, RepoGitFacts};
@@ -316,6 +316,37 @@ impl RepositorySession {
     pub fn text_diff_lines(&self, old_rev: &str, new_rev: &str, path: Option<&str>) -> Result<Vec<DiffLine>, RepoError> {
         let text = self.text_diff(old_rev, new_rev, path)?;
         Ok(RepoDiff::parse(&text)?.diff_lines())
+    }
+
+    /// Resolve the object ID of the empty tree in the object format of the
+    /// repository.
+    ///
+    /// A root commit has no parent. A diff of a root commit uses the empty
+    /// tree as the old revision.
+    pub fn empty_tree_oid(&self) -> Result<String, RepoError> {
+        let args = ["hash-object", "-t", "tree", "--stdin"];
+        let mut child = Command::new("git")
+            .arg("-C")
+            .arg(&self.path)
+            .env("GIT_OPTIONAL_LOCKS", "0")
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|error| RepoError::Spawn(format!("failed to run `git {}`: {error}", args.join(" "))))?;
+        // An empty stdin hashes the empty tree.
+        drop(child.stdin.take());
+        let output = child
+            .wait_with_output()
+            .map_err(|error| RepoError::Spawn(format!("failed to run `git {}`: {error}", args.join(" "))))?;
+        if !output.status.success() {
+            return Err(RepoError::Git {
+                args: args.join(" "),
+                stderr: String::from_utf8_lossy(&output.stderr).trim().to_string(),
+            });
+        }
+        Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
     }
 
     /// Resolve the commit that the log starts from.
@@ -893,6 +924,23 @@ mod tests {
         assert_eq!(log[0].oid.len(), 64);
         assert_eq!(log[0].subject, "sha256 commit");
         assert_eq!(log[0].oid, raw_git(dir.path(), &["rev-parse", "HEAD"]));
+    }
+
+    #[test]
+    fn empty_tree_oid_matches_the_root_commit_diff() {
+        let (dir, session) = init_with_commits("empty_tree");
+        let oid = session.empty_tree_oid().unwrap();
+        assert_eq!(raw_git(dir.path(), &["cat-file", "-t", &oid]), "tree");
+        let oid_len = if session.facts().object_format == "sha256" { 64 } else { 40 };
+        assert_eq!(oid.len(), oid_len);
+
+        let root = raw_git(dir.path(), &["rev-list", "--max-parents=0", "HEAD"]);
+        let expected = String::from_utf8(raw_git_bytes(
+            dir.path(),
+            &["diff-tree", "--no-commit-id", "--root", "-p", "--no-color", &root],
+        ))
+        .unwrap();
+        assert_eq!(session.text_diff(&oid, &root, None).unwrap(), expected);
     }
 
     #[test]

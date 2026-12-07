@@ -1,22 +1,37 @@
-//! GPUI vertical slice with four surfaces.
+//! GPUI vertical slice with M0 and M1 surfaces.
 //!
+//! M0 surfaces:
 //! 1. A one-million-line virtual log. It has two layouts: an editor area and a
 //!    tool window. A separate OS window also shows the tool-window layout.
 //! 2. A 10 MB file editor that opens a real 10 MB file.
 //! 3. A plain text diff.
 //! 4. A three-way merge with a conflict resolution entry.
 //!
+//! M1 surfaces read a real repository through `RepositorySession`:
+//! `Status (git)`, `Commit log`, and `Commit diff`. The repository is the
+//! directory in the `REBASED_REPO` environment variable. Without it, the app
+//! creates a small temporary fixture with three commits.
+//!
 //! The data for every surface comes from `rebased-core`. The app crate holds
 //! only rendering and interaction.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
 
 use gpui::{
     div, prelude::*, px, rgb, size, uniform_list, App, Application, Bounds, Context, SharedString, Window, WindowBounds, WindowKind,
     WindowOptions,
 };
-use rebased_core::{diff_lines, merge, DiffLine, LargeFile, MergeHunk, MergeResult, Resolution, SampleFile, VirtualLog, DEFAULT_LOG_LINES};
+use rebased_core::{
+    diff_lines, init_repo, merge, CommitDetail, CommitSummary, DiffLine, LargeFile, MergeHunk, MergeResult, RepositorySession, Resolution,
+    SampleFile, StatusEntry, VirtualLog, DEFAULT_LOG_LINES,
+};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Surface {
+    Status,
+    CommitLog,
+    CommitDiff,
     Log,
     Editor,
     Diff,
@@ -35,9 +50,25 @@ const MERGE_BASE: &str = "header\nvalue = 1\nfooter";
 const MERGE_OURS: &str = "header\nvalue = 2\nfooter";
 const MERGE_THEIRS: &str = "header\nvalue = 3\nfooter";
 
+/// Render diff lines as colored rows. The commit diff and the commit log
+/// preview share this form.
+fn commit_diff_rows(lines: &[DiffLine]) -> Vec<gpui::Div> {
+    lines
+        .iter()
+        .map(|line| {
+            let (sign, text, color) = match line {
+                DiffLine::Context(text) => ("  ", text.as_str(), rgb(0xd4d4d4)),
+                DiffLine::Added(text) => ("+ ", text.as_str(), rgb(0x4ec9b0)),
+                DiffLine::Removed(text) => ("- ", text.as_str(), rgb(0xf14c4c)),
+            };
+            div().px_2().text_xs().text_color(color).child(format!("{sign}{text}"))
+        })
+        .collect()
+}
+
 fn main() {
     Application::new().run(|cx: &mut App| {
-        let bounds = Bounds::centered(None, size(px(1180.0), px(760.0)), cx);
+        let bounds = Bounds::centered(None, size(px(1920.0), px(1080.0)), cx);
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -58,6 +89,177 @@ struct RootView {
     editor_bytes: usize,
     diff: Vec<DiffLine>,
     merge: MergeResult,
+    git: GitPanel,
+}
+
+/// The read state of the M1 Git surfaces.
+struct GitPanel {
+    repo_path: PathBuf,
+    repo_source: &'static str,
+    session: Option<RepositorySession>,
+    error: Option<String>,
+    status: Vec<StatusEntry>,
+    commits: Vec<CommitSummary>,
+    selected: Option<usize>,
+    detail: Option<CommitDetail>,
+    diff: Vec<DiffLine>,
+}
+
+impl GitPanel {
+    fn load() -> Self {
+        let (repo_path, repo_source) = match std::env::var_os("REBASED_REPO") {
+            Some(path) => (PathBuf::from(path), "REBASED_REPO"),
+            None => match create_fixture() {
+                Ok(path) => (path, "temporary fixture"),
+                Err(error) => {
+                    return Self {
+                        repo_path: PathBuf::from("<fixture failed>"),
+                        repo_source: "temporary fixture",
+                        session: None,
+                        error: Some(error),
+                        status: Vec::new(),
+                        commits: Vec::new(),
+                        selected: None,
+                        detail: None,
+                        diff: Vec::new(),
+                    };
+                }
+            },
+        };
+
+        let mut panel = Self {
+            repo_path,
+            repo_source,
+            session: None,
+            error: None,
+            status: Vec::new(),
+            commits: Vec::new(),
+            selected: None,
+            detail: None,
+            diff: Vec::new(),
+        };
+        match RepositorySession::open(&panel.repo_path) {
+            Ok(session) => {
+                panel.session = Some(session);
+                panel.refresh();
+            }
+            Err(error) => panel.error = Some(error.to_string()),
+        }
+        panel
+    }
+
+    fn refresh(&mut self) {
+        let Some(session) = self.session.clone() else {
+            return;
+        };
+        self.error = None;
+        match session.status() {
+            Ok(status) => self.status = status,
+            Err(error) => self.error = Some(format!("status: {error}")),
+        }
+        match session.log(0, 100) {
+            Ok(commits) => self.commits = commits,
+            Err(error) => {
+                self.commits.clear();
+                self.error = Some(format!("log: {error}"));
+            }
+        }
+        if self.commits.is_empty() {
+            self.selected = None;
+            self.detail = None;
+            self.diff.clear();
+        } else {
+            self.load_commit(0);
+        }
+    }
+
+    fn load_commit(&mut self, index: usize) {
+        let Some(session) = self.session.clone() else {
+            return;
+        };
+        let Some(summary) = self.commits.get(index).cloned() else {
+            return;
+        };
+        self.selected = Some(index);
+        match session.commit_detail(&summary.oid) {
+            Ok(detail) => {
+                let parent = detail.parents.first().cloned().or_else(|| session.empty_tree_oid().ok());
+                self.detail = Some(detail);
+                self.diff = match parent {
+                    Some(parent) => session.text_diff_lines(&parent, &summary.oid, None).unwrap_or_default(),
+                    None => Vec::new(),
+                };
+            }
+            Err(error) => {
+                self.error = Some(format!("commit: {error}"));
+                self.detail = None;
+                self.diff.clear();
+            }
+        }
+    }
+}
+
+/// Create a repository with three commits and a dirty work tree.
+fn create_fixture() -> Result<PathBuf, String> {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|error| format!("system clock: {error}"))?
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!("rebased-m1-fixture-{}-{nanos}", std::process::id()));
+    std::fs::create_dir_all(&dir).map_err(|error| format!("create {}: {error}", dir.display()))?;
+    init_repo(&dir, None, None)?;
+
+    let notes = dir.join("notes.txt");
+    std::fs::write(&notes, "alpha\n").map_err(|error| format!("write notes.txt: {error}"))?;
+    fixture_commit(&dir, "Add notes")?;
+
+    std::fs::write(&notes, "alpha\nbeta\n").map_err(|error| format!("write notes.txt: {error}"))?;
+    fixture_commit(
+        &dir,
+        "Extend notes with a second line\n\nThis commit demonstrates a real text diff.",
+    )?;
+
+    std::fs::write(&notes, "alpha\nbeta\ngamma\n").map_err(|error| format!("write notes.txt: {error}"))?;
+    fixture_commit(&dir, "Add a third line")?;
+
+    // Leave a modified tracked file and an untracked file for the Status surface.
+    std::fs::write(&notes, "alpha\nbeta\ngamma\ndelta\n").map_err(|error| format!("write notes.txt: {error}"))?;
+    std::fs::write(dir.join("scratch.txt"), "not tracked yet\n").map_err(|error| format!("write scratch.txt: {error}"))?;
+    Ok(dir)
+}
+
+fn fixture_commit(dir: &Path, message: &str) -> Result<(), String> {
+    fixture_git(dir, &["add", "-A"])?;
+    fixture_git(
+        dir,
+        &[
+            "-c",
+            "user.name=Maintainer",
+            "-c",
+            "user.email=maintainer@example.invalid",
+            "commit",
+            "-q",
+            "-m",
+            message,
+        ],
+    )
+}
+
+fn fixture_git(dir: &Path, args: &[&str]) -> Result<(), String> {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .output()
+        .map_err(|error| format!("failed to run `git {}`: {error}", args.join(" ")))?;
+    if !output.status.success() {
+        return Err(format!(
+            "`git {}` failed: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    Ok(())
 }
 
 impl RootView {
@@ -68,13 +270,14 @@ impl RootView {
             Err(_) => (None, 0),
         };
         RootView {
-            surface: Surface::Log,
+            surface: Surface::Status,
             log_layout: LogLayout::EditorArea,
             log: VirtualLog::new(DEFAULT_LOG_LINES),
             editor,
             editor_bytes,
             diff: diff_lines(DIFF_OLD, DIFF_NEW),
             merge: merge(MERGE_BASE, MERGE_OURS, MERGE_THEIRS),
+            git: GitPanel::load(),
         }
     }
 
@@ -102,14 +305,42 @@ impl RootView {
             .h(px(40.0))
             .flex_none()
             .bg(rgb(0x252526))
-            .child(Self::surface_button("Log", Surface::Log, self.surface == Surface::Log, cx))
+            .child(Self::surface_button(
+                "Status (git)",
+                Surface::Status,
+                self.surface == Surface::Status,
+                cx,
+            ))
+            .child(Self::surface_button(
+                "Commit log",
+                Surface::CommitLog,
+                self.surface == Surface::CommitLog,
+                cx,
+            ))
+            .child(Self::surface_button(
+                "Commit diff",
+                Surface::CommitDiff,
+                self.surface == Surface::CommitDiff,
+                cx,
+            ))
+            .child(Self::surface_button(
+                "Log (synthetic)",
+                Surface::Log,
+                self.surface == Surface::Log,
+                cx,
+            ))
             .child(Self::surface_button(
                 "10 MB editor",
                 Surface::Editor,
                 self.surface == Surface::Editor,
                 cx,
             ))
-            .child(Self::surface_button("Diff", Surface::Diff, self.surface == Surface::Diff, cx))
+            .child(Self::surface_button(
+                "Diff (sample)",
+                Surface::Diff,
+                self.surface == Surface::Diff,
+                cx,
+            ))
             .child(Self::surface_button("Merge", Surface::Merge, self.surface == Surface::Merge, cx))
             .child(
                 div()
@@ -196,10 +427,23 @@ impl RootView {
     fn content(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let mut container = div().flex().flex_col().flex_1().p_2().gap_2().bg(rgb(0x1e1e1e));
         match self.surface {
+            Surface::Status => {
+                container = container.child(self.status_panel());
+            }
+            Surface::CommitLog => {
+                container = container.child(self.commit_log_panel(cx));
+            }
+            Surface::CommitDiff => {
+                container = container.child(self.commit_diff_panel());
+            }
             Surface::Log => match self.log_layout {
                 LogLayout::EditorArea => {
                     container = container
-                        .child(div().text_sm().child("Log — editor area layout (1,000,000 virtual lines)"))
+                        .child(
+                            div()
+                                .text_sm()
+                                .child("Synthetic log (M0) — editor area layout (1,000,000 virtual lines)"),
+                        )
                         .child(div().flex_1().border_1().border_color(rgb(0x3c3c3c)).child(self.log_list(cx)));
                 }
                 LogLayout::ToolWindow => {
@@ -216,7 +460,7 @@ impl RootView {
                                 .flex_none()
                                 .border_1()
                                 .border_color(rgb(0x0e639c))
-                                .child(div().px_2().text_sm().child("Log — tool window layout (docked)"))
+                                .child(div().px_2().text_sm().child("Synthetic log (M0) — tool window layout (docked)"))
                                 .child(self.log_list(cx)),
                         );
                 }
@@ -232,6 +476,230 @@ impl RootView {
             }
         }
         container
+    }
+
+    fn status_panel(&self) -> impl IntoElement {
+        let mut rows = Vec::new();
+        if let Some(error) = &self.git.error {
+            rows.push(div().px_2().text_xs().text_color(rgb(0xf14c4c)).child(error.clone()));
+        }
+        if self.git.status.is_empty() {
+            rows.push(div().px_2().text_xs().text_color(rgb(0x9cdcfe)).child("working tree clean"));
+        }
+        for entry in &self.git.status {
+            let color = if entry.index == '?' {
+                rgb(0x4ec9b0)
+            } else if entry.index == 'D' || entry.worktree == 'D' {
+                rgb(0xf14c4c)
+            } else {
+                rgb(0xd7ba7d)
+            };
+            let mut text = format!("{}{}  {}", entry.index, entry.worktree, entry.path);
+            if let Some(original) = &entry.original_path {
+                text.push_str(&format!("  <- {original}"));
+            }
+            rows.push(div().px_2().text_xs().text_color(color).child(text));
+        }
+        div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .gap_2()
+            .child(div().text_sm().child(format!(
+                "Status (git) — {} entries — {}",
+                self.git.status.len(),
+                self.git.repo_path.display()
+            )))
+            .child(
+                div()
+                    .px_2()
+                    .text_xs()
+                    .text_color(rgb(0x8a8a8a))
+                    .child("index worktree  path  (?? untracked, M modified, D deleted)"),
+            )
+            .child(
+                div()
+                    .id("status-list")
+                    .flex_1()
+                    .border_1()
+                    .border_color(rgb(0x3c3c3c))
+                    .overflow_y_scroll()
+                    .children(rows),
+            )
+    }
+
+    fn commit_log_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut list = Vec::new();
+        for (index, commit) in self.git.commits.iter().enumerate() {
+            let selected = self.git.selected == Some(index);
+            list.push(
+                div()
+                    .id(SharedString::from(format!("commit-{index}")))
+                    .px_2()
+                    .py_1()
+                    .cursor_pointer()
+                    .bg(if selected { rgb(0x094771) } else { rgb(0x1e1e1e) })
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(0x569cd6))
+                            .child(format!("{}  {}", commit.short_oid, commit.subject)),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(0x8a8a8a))
+                            .child(format!("{}  {}", commit.author_name, commit.author_time)),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.git.load_commit(index);
+                        this.surface = Surface::CommitLog;
+                        cx.notify();
+                    })),
+            );
+        }
+
+        let mut detail = vec![];
+        match &self.git_detail() {
+            Some(commit) => {
+                detail.push(
+                    div()
+                        .text_sm()
+                        .child(format!("{}  {}", commit.summary.short_oid, commit.summary.subject)),
+                );
+                if !commit.body.is_empty() {
+                    detail.push(div().px_2().text_xs().text_color(rgb(0xd4d4d4)).child(commit.body.clone()));
+                }
+                let parents = if commit.parents.is_empty() {
+                    "none (root commit)".to_string()
+                } else {
+                    commit.parents.join(", ")
+                };
+                detail.push(
+                    div()
+                        .px_2()
+                        .text_xs()
+                        .text_color(rgb(0x8a8a8a))
+                        .child(format!("parents: {parents}")),
+                );
+                detail.push(
+                    div()
+                        .px_2()
+                        .text_xs()
+                        .text_color(rgb(0x8a8a8a))
+                        .child(format!("changed paths: {}", commit.changed_paths.join(", "))),
+                );
+                if !self.git.diff.is_empty() {
+                    detail.push(div().px_2().text_xs().text_color(rgb(0x569cd6)).child("patch preview:"));
+                    for line in commit_diff_rows(&self.git.diff) {
+                        detail.push(line);
+                    }
+                }
+            }
+            None => detail.push(div().text_xs().text_color(rgb(0xf14c4c)).child("select a commit")),
+        }
+
+        div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .gap_2()
+            .child(div().text_sm().child(format!(
+                "Commit log (git) — {} commits — {}",
+                self.git.commits.len(),
+                self.git.repo_path.display()
+            )))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .flex_1()
+                    .gap_2()
+                    .child(
+                        div()
+                            .id("commit-list")
+                            .w(px(620.0))
+                            .flex_none()
+                            .flex()
+                            .flex_col()
+                            .border_1()
+                            .border_color(rgb(0x3c3c3c))
+                            .overflow_y_scroll()
+                            .children(list),
+                    )
+                    .child(
+                        div()
+                            .id("commit-detail")
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .gap_1()
+                            .border_1()
+                            .border_color(rgb(0x3c3c3c))
+                            .overflow_y_scroll()
+                            .children(detail),
+                    ),
+            )
+    }
+
+    fn git_detail(&self) -> Option<&CommitDetail> {
+        self.git.detail.as_ref()
+    }
+
+    fn commit_diff_panel(&self) -> impl IntoElement {
+        let mut header = "Commit diff (git) — no commit selected".to_string();
+        let mut basis = String::new();
+        if let Some(commit) = &self.git.detail {
+            header = format!("Commit diff (git) — {} {}", commit.summary.short_oid, commit.summary.subject);
+            basis = if commit.parents.is_empty() {
+                "against the empty tree (root commit)".to_string()
+            } else {
+                format!("against the first parent {}", &commit.parents[0][..commit.parents[0].len().min(12)])
+            };
+        }
+        div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .gap_2()
+            .child(div().text_sm().child(header))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(0x8a8a8a))
+                    .child(format!("{basis}  —  {}", self.git.repo_path.display())),
+            )
+            .child(
+                div()
+                    .id("commit-diff")
+                    .flex_1()
+                    .border_1()
+                    .border_color(rgb(0x3c3c3c))
+                    .overflow_y_scroll()
+                    .children(commit_diff_rows(&self.git.diff)),
+            )
+    }
+
+    fn chrome_bar(&self) -> impl IntoElement {
+        let facts = self
+            .git
+            .session
+            .as_ref()
+            .map(|session| format!(" — refs {}, objects {}", session.facts().ref_format, session.facts().object_format))
+            .unwrap_or_default();
+        div()
+            .h(px(24.0))
+            .flex_none()
+            .px_2()
+            .flex()
+            .items_center()
+            .bg(rgb(0x007acc))
+            .text_color(rgb(0xffffff))
+            .child(div().text_xs().child(format!(
+                "Repository ({}): {}{facts}",
+                self.git.repo_source,
+                self.git.repo_path.display()
+            )))
     }
 
     fn editor_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -290,7 +758,11 @@ impl RootView {
             .flex_col()
             .size_full()
             .gap_2()
-            .child(div().text_sm().child("Plain text diff (CJK line included)"))
+            .child(
+                div()
+                    .text_sm()
+                    .child("Plain text diff (M0 sample with a CJK line — not from a repository)"),
+            )
             .child(div().flex_1().border_1().border_color(rgb(0x3c3c3c)).children(rows))
     }
 
@@ -381,6 +853,7 @@ impl Render for RootView {
             .text_color(rgb(0xd4d4d4))
             .child(self.toolbar(cx))
             .child(self.content(cx))
+            .child(self.chrome_bar())
     }
 }
 
