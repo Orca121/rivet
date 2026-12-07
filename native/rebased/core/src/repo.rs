@@ -340,13 +340,23 @@ impl RepositorySession {
         crate::write_ops::worktree_unified_diff(&self.path, path).map_err(|message| adapter_error("diff HEAD", message))
     }
 
-    /// Stage one whole hunk of the HEAD to work-tree diff.
+    /// Read the index to work-tree diff for one path as unified diff text.
+    pub fn unstaged_unified_diff(&self, path: &str) -> Result<String, RepoError> {
+        crate::write_ops::unstaged_unified_diff(&self.path, path).map_err(|message| adapter_error("diff", message))
+    }
+
+    /// Read the HEAD to index diff for one path as unified diff text.
+    pub fn cached_unified_diff(&self, path: &str) -> Result<String, RepoError> {
+        crate::write_ops::cached_unified_diff(&self.path, path).map_err(|message| adapter_error("diff --cached", message))
+    }
+
+    /// Stage one whole hunk of the index to work-tree diff.
     ///
-    /// `hunk_index` counts the hunks of the diff for `path`. The method parses
-    /// the diff, builds a patch for that hunk, and applies it with
-    /// `git apply --cached`.
+    /// `hunk_index` counts the hunks of the unstaged diff for `path`. The
+    /// method parses the diff, builds a patch for that hunk, and applies it
+    /// with `git apply --cached`.
     pub fn stage_hunk_from_worktree(&self, path: &str, hunk_index: usize) -> Result<(), RepoError> {
-        let text = self.worktree_unified_diff(path)?;
+        let text = self.unstaged_unified_diff(path)?;
         let page = crate::diff::paged_hunks(&text, hunk_index, 1);
         let Some(hunk) = page.hunks.first() else {
             return Err(RepoError::Format(format!("diff for {path} has no hunk {hunk_index}")));
@@ -355,19 +365,49 @@ impl RepositorySession {
         self.stage_patch(&patch)
     }
 
-    /// Stage the selected lines of one hunk of the HEAD to work-tree diff.
+    /// Stage the selected lines of one hunk of the index to work-tree diff.
     ///
     /// `line_indices` are indices into `hunk.lines`. The method builds a patch
     /// that holds only the selected added or removed lines and applies it with
     /// `git apply --cached`.
     pub fn stage_lines_from_worktree(&self, path: &str, hunk_index: usize, line_indices: &[usize]) -> Result<(), RepoError> {
-        let text = self.worktree_unified_diff(path)?;
+        let text = self.unstaged_unified_diff(path)?;
         let page = crate::diff::paged_hunks(&text, hunk_index, 1);
         let Some(hunk) = page.hunks.first() else {
             return Err(RepoError::Format(format!("diff for {path} has no hunk {hunk_index}")));
         };
         let patch = crate::write_ops::unified_patch_for_selected_lines(path, hunk, line_indices).map_err(RepoError::Format)?;
         self.stage_patch(&patch)
+    }
+
+    /// Unstage one whole hunk of the HEAD to index diff.
+    ///
+    /// `hunk_index` counts the hunks of the cached diff for `path`. The
+    /// method parses the diff, builds a patch for that hunk, and reverses it
+    /// into the index with `git apply --cached --reverse`.
+    pub fn unstage_hunk_from_index(&self, path: &str, hunk_index: usize) -> Result<(), RepoError> {
+        let text = self.cached_unified_diff(path)?;
+        let page = crate::diff::paged_hunks(&text, hunk_index, 1);
+        let Some(hunk) = page.hunks.first() else {
+            return Err(RepoError::Format(format!("cached diff for {path} has no hunk {hunk_index}")));
+        };
+        let patch = crate::write_ops::unified_patch_for_hunk(path, hunk);
+        crate::write_ops::unstage_patch(&self.path, &patch).map_err(|message| adapter_error("apply --cached --reverse", message))
+    }
+
+    /// Unstage the selected lines of one hunk of the HEAD to index diff.
+    ///
+    /// `line_indices` are indices into `hunk.lines`. The method builds a
+    /// patch that holds only the selected added or removed lines and reverses
+    /// it into the index with `git apply --cached --reverse`.
+    pub fn unstage_lines_from_index(&self, path: &str, hunk_index: usize, line_indices: &[usize]) -> Result<(), RepoError> {
+        let text = self.cached_unified_diff(path)?;
+        let page = crate::diff::paged_hunks(&text, hunk_index, 1);
+        let Some(hunk) = page.hunks.first() else {
+            return Err(RepoError::Format(format!("cached diff for {path} has no hunk {hunk_index}")));
+        };
+        let patch = crate::write_ops::unified_unstage_patch_for_selected_lines(path, hunk, line_indices).map_err(RepoError::Format)?;
+        crate::write_ops::unstage_patch(&self.path, &patch).map_err(|message| adapter_error("apply --cached --reverse", message))
     }
 
     /// Unstage a path from the index.

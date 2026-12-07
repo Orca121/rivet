@@ -42,7 +42,8 @@ pub use refresh::{refresh_plan, snapshot, RefTip, RefreshPlan, RepoSnapshot};
 pub use repo::{CommitDetail, CommitSummary, RepoDiff, RepoDiffLine, RepoError, RepositorySession, StatusEntry};
 pub use topology::{disk_topology, DiskTopology, PackInfo};
 pub use write_ops::{
-    abort_merge, conflicted_paths, create_branch, create_commit, detect_credential_ssh, list_branches, merge_branch, remote_add,
-    remote_list, stage_patch, stage_path, switch_branch, unified_patch_for_hunk, unified_patch_for_selected_lines, unstage_path,
-    worktree_unified_diff, BranchInfo, CommitResult, CredentialSshFacts, MergeResult as WriteMergeResult, MergeStatus,
+    abort_merge, cached_unified_diff, conflicted_paths, create_branch, create_commit, detect_credential_ssh, list_branches, merge_branch,
+    remote_add, remote_list, stage_patch, stage_path, switch_branch, unified_patch_for_hunk, unified_patch_for_selected_lines,
+    unified_unstage_patch_for_selected_lines, unstage_patch, unstage_path, unstaged_unified_diff, worktree_unified_diff, BranchInfo,
+    CommitResult, CredentialSshFacts, MergeResult as WriteMergeResult, MergeStatus,
 };

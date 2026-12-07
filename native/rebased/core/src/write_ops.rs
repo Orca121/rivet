@@ -164,6 +164,66 @@ pub fn worktree_unified_diff(repo: &Path, path: &str) -> Result<String, String> 
     git_stdout(repo, &["diff", "--no-ext-diff", "--no-color", "HEAD", "--", path])
 }
 
+/// Read the index to work-tree diff for one path as unified diff text.
+///
+/// The output holds only unstaged changes, so a staging patch applies to the
+/// index without a line number shift from an earlier staged hunk.
+pub fn unstaged_unified_diff(repo: &Path, path: &str) -> Result<String, String> {
+    if path.is_empty() || path.starts_with('-') {
+        return Err("path must be a non-empty relative path".to_string());
+    }
+    git_stdout(repo, &["diff", "--no-ext-diff", "--no-color", "--", path])
+}
+
+/// Read the HEAD to index diff for one path as unified diff text.
+///
+/// The output holds only staged changes. It is the source for a line or hunk
+/// unstage patch.
+pub fn cached_unified_diff(repo: &Path, path: &str) -> Result<String, String> {
+    if path.is_empty() || path.starts_with('-') {
+        return Err("path must be a non-empty relative path".to_string());
+    }
+    git_stdout(repo, &["diff", "--cached", "--no-ext-diff", "--no-color", "--", path])
+}
+
+/// Apply a unified diff to the index in reverse with `git apply --cached --reverse`.
+///
+/// This is the line/hunk unstage path: the patch covers the staged lines that
+/// must leave the index. The error handling matches `stage_patch`.
+pub fn unstage_patch(repo: &Path, patch: &str) -> Result<(), String> {
+    if patch.trim().is_empty() {
+        return Err("patch must not be empty".to_string());
+    }
+    let mut child = Command::new("git")
+        .arg("-C")
+        .arg(repo)
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .args(["apply", "--cached", "--reverse", "-"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| format!("failed to spawn `git apply --cached --reverse`: {error}"))?;
+    {
+        use std::io::Write;
+        let stdin = child.stdin.as_mut().ok_or_else(|| "git apply stdin was not captured".to_string())?;
+        stdin
+            .write_all(patch.as_bytes())
+            .map_err(|error| format!("failed to write patch to `git apply --reverse`: {error}"))?;
+    }
+    let output = child
+        .wait_with_output()
+        .map_err(|error| format!("failed to wait for `git apply --cached --reverse`: {error}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "`git apply --cached --reverse` failed in {}: {}",
+            repo.display(),
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    Ok(())
+}
+
 /// Build a patch that stages one whole hunk of a work-tree diff.
 ///
 /// The patch carries the `diff --git`, `---`, and `+++` headers and the
@@ -200,6 +260,30 @@ pub fn unified_patch_for_hunk(path: &str, hunk: &DiffHunk) -> String {
 /// An empty selection is an error. A selection with no added or removed line
 /// is also an error, because it would stage nothing.
 pub fn unified_patch_for_selected_lines(path: &str, hunk: &DiffHunk, selected: &[usize]) -> Result<String, String> {
+    selected_line_patch(path, hunk, selected, PatchDirection::Stage)
+}
+
+/// Build a patch that unstages only the selected lines of one cached hunk.
+///
+/// The patch is in the HEAD to index orientation, so `unstage_patch` applies
+/// it with `--reverse`. A selected added line leaves the index. A selected
+/// removed line returns to the index. An unselected added line stays in the
+/// index and becomes a context line. An unselected removed line stays out of
+/// the index and is left out of the patch.
+///
+/// An empty selection is an error. A selection with no added or removed line
+/// is also an error, because it would unstage nothing.
+pub fn unified_unstage_patch_for_selected_lines(path: &str, hunk: &DiffHunk, selected: &[usize]) -> Result<String, String> {
+    selected_line_patch(path, hunk, selected, PatchDirection::Unstage)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PatchDirection {
+    Stage,
+    Unstage,
+}
+
+fn selected_line_patch(path: &str, hunk: &DiffHunk, selected: &[usize], direction: PatchDirection) -> Result<String, String> {
     if selected.is_empty() {
         return Err("line selection must not be empty".to_string());
     }
@@ -226,10 +310,12 @@ pub fn unified_patch_for_selected_lines(path: &str, hunk: &DiffHunk, selected: &
                     body.push('-');
                     old_count += 1;
                     changed = true;
-                } else {
+                } else if direction == PatchDirection::Stage {
                     body.push(' ');
                     old_count += 1;
                     new_count += 1;
+                } else {
+                    continue;
                 }
                 body.push_str(text);
                 body.push('\n');
@@ -241,6 +327,12 @@ pub fn unified_patch_for_selected_lines(path: &str, hunk: &DiffHunk, selected: &
                     body.push('\n');
                     new_count += 1;
                     changed = true;
+                } else if direction == PatchDirection::Unstage {
+                    body.push(' ');
+                    body.push_str(text);
+                    body.push('\n');
+                    old_count += 1;
+                    new_count += 1;
                 }
             }
         }
@@ -248,9 +340,12 @@ pub fn unified_patch_for_selected_lines(path: &str, hunk: &DiffHunk, selected: &
     if !changed {
         return Err("line selection holds no added or removed line".to_string());
     }
-    let start = hunk.old_start;
+    let (old_start, new_start) = match direction {
+        PatchDirection::Stage => (hunk.old_start, hunk.old_start),
+        PatchDirection::Unstage => (hunk.old_start, hunk.new_start),
+    };
     Ok(format!(
-        "diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n@@ -{start},{old_count} +{start},{new_count} @@\n{body}"
+        "diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n@@ -{old_start},{old_count} +{new_start},{new_count} @@\n{body}"
     ))
 }
 
@@ -606,7 +701,7 @@ mod tests {
         assert!(!indexed.contains("line18 changed"));
         assert!(fs::read_to_string(repo.path().join("p.txt")).unwrap().contains("line18 changed"));
 
-        session.stage_hunk_from_worktree("p.txt", 1).unwrap();
+        session.stage_hunk_from_worktree("p.txt", 0).unwrap();
         let indexed = git_stdout(repo.path(), &["show", ":p.txt"]).unwrap();
         assert!(indexed.contains("line2 changed") && indexed.contains("line18 changed"));
     }
@@ -792,6 +887,157 @@ mod tests {
         assert!(git_stdout_optional(repo.path(), &["rev-parse", "--verify", "MERGE_HEAD"])
             .unwrap()
             .is_none());
+    }
+
+    #[test]
+    fn unstage_hunk_from_index_restores_one_of_two_hunks() {
+        use crate::RepositorySession;
+        let repo = TempRepo::new("hunk_unstage");
+        let session = RepositorySession::open(repo.path()).unwrap();
+        fs::write(repo.path().join("p.txt"), numbered_lines(24)).unwrap();
+        stage_path(repo.path(), "p.txt", false).unwrap();
+        create_commit(repo.path(), "base").unwrap();
+
+        let mut lines: Vec<String> = Vec::new();
+        for index in 1..=24 {
+            if index == 2 {
+                lines.push("line2 changed".to_string());
+                lines.push("line2 added".to_string());
+            } else if index == 18 {
+                lines.push("line18 changed".to_string());
+            } else {
+                lines.push(format!("line{index}"));
+            }
+        }
+        let worktree: String = lines.iter().map(|line| format!("{line}\n")).collect();
+        fs::write(repo.path().join("p.txt"), &worktree).unwrap();
+        stage_path(repo.path(), "p.txt", false).unwrap();
+
+        let cached = session.cached_unified_diff("p.txt").unwrap();
+        let page = crate::diff::paged_hunks(&cached, 0, 10);
+        assert_eq!(page.total_hunks, 2, "cached={cached}");
+
+        session.unstage_hunk_from_index("p.txt", 0).unwrap();
+        let cached = session.cached_unified_diff("p.txt").unwrap();
+        assert!(!cached.contains("line2 changed"), "cached={cached}");
+        assert!(!cached.contains("line2 added"), "cached={cached}");
+        assert!(cached.contains("line18 changed"), "cached={cached}");
+        let indexed = git_stdout(repo.path(), &["show", ":p.txt"]).unwrap();
+        assert!(!indexed.contains("line2 changed"));
+        assert!(indexed.contains("line18 changed"));
+        let work = fs::read_to_string(repo.path().join("p.txt")).unwrap();
+        assert!(work.contains("line2 changed") && work.contains("line18 changed"));
+    }
+
+    #[test]
+    fn unstage_lines_from_index_restores_one_change_of_a_hunk() {
+        use crate::RepositorySession;
+        let repo = TempRepo::new("line_unstage");
+        let session = RepositorySession::open(repo.path()).unwrap();
+        fs::write(repo.path().join("q.txt"), "alpha\nbeta\ngamma\ndelta\nepsilon\n").unwrap();
+        stage_path(repo.path(), "q.txt", false).unwrap();
+        create_commit(repo.path(), "base").unwrap();
+        fs::write(repo.path().join("q.txt"), "ALPHA\nbeta\nGAMMA\ndelta\nepsilon\n").unwrap();
+        stage_path(repo.path(), "q.txt", false).unwrap();
+
+        let cached = session.cached_unified_diff("q.txt").unwrap();
+        let page = crate::diff::paged_hunks(&cached, 0, 10);
+        assert_eq!(page.total_hunks, 1, "cached={cached}");
+        let hunk = &page.hunks[0];
+        let mut selected = Vec::new();
+        for (index, line) in hunk.lines.iter().enumerate() {
+            match line {
+                crate::diff::DiffLine::Removed(text) if text == "alpha" => selected.push(index),
+                crate::diff::DiffLine::Added(text) if text == "ALPHA" => selected.push(index),
+                _ => {}
+            }
+        }
+        assert_eq!(selected.len(), 2, "hunk={hunk:?}");
+
+        session.unstage_lines_from_index("q.txt", 0, &selected).unwrap();
+        let indexed = git_stdout(repo.path(), &["show", ":q.txt"]).unwrap();
+        assert_eq!(indexed, "alpha\nbeta\nGAMMA\ndelta\nepsilon");
+        let cached = session.cached_unified_diff("q.txt").unwrap();
+        assert!(!cached.contains("+ALPHA"), "cached={cached}");
+        assert!(cached.contains("+GAMMA"), "cached={cached}");
+        let work = fs::read_to_string(repo.path().join("q.txt")).unwrap();
+        assert_eq!(work, "ALPHA\nbeta\nGAMMA\ndelta\nepsilon\n");
+    }
+
+    #[test]
+    fn unstage_lines_from_index_handles_one_selected_line() {
+        use crate::RepositorySession;
+        let repo = TempRepo::new("single_line_unstage");
+        let session = RepositorySession::open(repo.path()).unwrap();
+        fs::write(repo.path().join("t.txt"), "alpha\nbeta\ngamma\n").unwrap();
+        stage_path(repo.path(), "t.txt", false).unwrap();
+        create_commit(repo.path(), "base").unwrap();
+        fs::write(repo.path().join("t.txt"), "ALPHA\nbeta\ngamma\n").unwrap();
+        stage_path(repo.path(), "t.txt", false).unwrap();
+
+        let cached = session.cached_unified_diff("t.txt").unwrap();
+        let page = crate::diff::paged_hunks(&cached, 0, 10);
+        let hunk = &page.hunks[0];
+        let selected: Vec<usize> = hunk
+            .lines
+            .iter()
+            .enumerate()
+            .filter(|(_, line)| matches!(line, crate::diff::DiffLine::Added(text) if text == "ALPHA"))
+            .map(|(index, _)| index)
+            .collect();
+        assert_eq!(selected.len(), 1, "hunk={hunk:?}");
+
+        session.unstage_lines_from_index("t.txt", 0, &selected).unwrap();
+        let indexed = git_stdout(repo.path(), &["show", ":t.txt"]).unwrap();
+        assert_eq!(indexed, "beta\ngamma");
+        let work = fs::read_to_string(repo.path().join("t.txt")).unwrap();
+        assert_eq!(work, "ALPHA\nbeta\ngamma\n");
+    }
+
+    #[test]
+    fn unstage_lines_from_index_rejects_an_empty_or_out_of_range_selection() {
+        use crate::RepositorySession;
+        let repo = TempRepo::new("unstage_selection_errors");
+        let session = RepositorySession::open(repo.path()).unwrap();
+        fs::write(repo.path().join("u.txt"), "one\ntwo\nthree\n").unwrap();
+        stage_path(repo.path(), "u.txt", false).unwrap();
+        create_commit(repo.path(), "base").unwrap();
+        fs::write(repo.path().join("u.txt"), "one\nTWO\nthree\n").unwrap();
+        stage_path(repo.path(), "u.txt", false).unwrap();
+
+        let cached = session.cached_unified_diff("u.txt").unwrap();
+        let page = crate::diff::paged_hunks(&cached, 0, 10);
+        let hunk = &page.hunks[0];
+        assert!(unified_unstage_patch_for_selected_lines("u.txt", hunk, &[]).is_err());
+        assert!(unified_unstage_patch_for_selected_lines("u.txt", hunk, &[hunk.lines.len()]).is_err());
+        let empty = session.unstage_lines_from_index("u.txt", 0, &[]).unwrap_err();
+        assert!(matches!(empty, crate::RepoError::Format(_)), "error={empty:?}");
+        let range = session.unstage_lines_from_index("u.txt", 0, &[99]).unwrap_err();
+        assert!(matches!(range, crate::RepoError::Format(_)), "error={range:?}");
+        let missing_hunk = session.unstage_hunk_from_index("u.txt", 7).unwrap_err();
+        assert!(matches!(missing_hunk, crate::RepoError::Format(_)), "error={missing_hunk:?}");
+        assert_eq!(status_porcelain(repo.path()), "M  u.txt");
+    }
+
+    #[test]
+    fn session_stages_then_unstages_the_same_hunk() {
+        use crate::RepositorySession;
+        let repo = TempRepo::new("session_round_trip");
+        let session = RepositorySession::open(repo.path()).unwrap();
+        fs::write(repo.path().join("v.txt"), "alpha\nbeta\ngamma\ndelta\nepsilon\n").unwrap();
+        session.stage_path("v.txt", false).unwrap();
+        session.create_commit("base").unwrap();
+        fs::write(repo.path().join("v.txt"), "ALPHA\nbeta\ngamma\ndelta\nepsilon\n").unwrap();
+
+        session.stage_hunk_from_worktree("v.txt", 0).unwrap();
+        let cached = session.cached_unified_diff("v.txt").unwrap();
+        assert!(cached.contains("+ALPHA"), "cached={cached}");
+        session.unstage_hunk_from_index("v.txt", 0).unwrap();
+        assert!(session.cached_unified_diff("v.txt").unwrap().is_empty());
+        let indexed = git_stdout(repo.path(), &["show", ":v.txt"]).unwrap();
+        assert_eq!(indexed, "alpha\nbeta\ngamma\ndelta\nepsilon");
+        let work = fs::read_to_string(repo.path().join("v.txt")).unwrap();
+        assert_eq!(work, "ALPHA\nbeta\ngamma\ndelta\nepsilon\n");
     }
 
     #[test]
