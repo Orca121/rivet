@@ -19,8 +19,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use gpui::{
-    div, prelude::*, px, rgb, size, uniform_list, App, Application, Bounds, Context, SharedString, Window, WindowBounds, WindowKind,
-    WindowOptions,
+    div, prelude::*, px, rgb, size, uniform_list, App, Application, Bounds, Context, FocusHandle, Focusable, KeyDownEvent, ScrollHandle,
+    ScrollStrategy, SharedString, UniformListScrollHandle, Window, WindowBounds, WindowKind, WindowOptions,
 };
 use rebased_core::{
     diff_lines, init_repo, merge, CommitDetail, CommitSummary, DiffLine, LargeFile, MergeHunk, MergeResult, RepositorySession, Resolution,
@@ -59,18 +59,17 @@ const MERGE_THEIRS: &str = "header\nvalue = 3\nfooter";
 
 /// Render diff lines as colored rows. The commit diff and the commit log
 /// preview share this form.
+fn commit_diff_row(line: &DiffLine) -> gpui::Div {
+    let (sign, text, color) = match line {
+        DiffLine::Context(text) => ("  ", text.as_str(), rgb(0xd4d4d4)),
+        DiffLine::Added(text) => ("+ ", text.as_str(), rgb(0x4ec9b0)),
+        DiffLine::Removed(text) => ("- ", text.as_str(), rgb(0xf14c4c)),
+    };
+    div().px_2().text_xs().text_color(color).child(format!("{sign}{text}"))
+}
+
 fn commit_diff_rows(lines: &[DiffLine]) -> Vec<gpui::Div> {
-    lines
-        .iter()
-        .map(|line| {
-            let (sign, text, color) = match line {
-                DiffLine::Context(text) => ("  ", text.as_str(), rgb(0xd4d4d4)),
-                DiffLine::Added(text) => ("+ ", text.as_str(), rgb(0x4ec9b0)),
-                DiffLine::Removed(text) => ("- ", text.as_str(), rgb(0xf14c4c)),
-            };
-            div().px_2().text_xs().text_color(color).child(format!("{sign}{text}"))
-        })
-        .collect()
+    lines.iter().map(commit_diff_row).collect()
 }
 
 fn main() {
@@ -81,7 +80,12 @@ fn main() {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 ..Default::default()
             },
-            |_, cx| cx.new(|_| RootView::new()),
+            |window, cx| {
+                let view = cx.new(RootView::new);
+                let focus = view.read(cx).focus_handle.clone();
+                window.focus(&focus);
+                view
+            },
         )
         .unwrap();
         cx.activate(true);
@@ -97,6 +101,10 @@ struct RootView {
     diff: Vec<DiffLine>,
     merge: MergeResult,
     git: GitPanel,
+    focus_handle: FocusHandle,
+    status_scroll: ScrollHandle,
+    commit_scroll: UniformListScrollHandle,
+    diff_scroll: UniformListScrollHandle,
 }
 
 /// The read state of the M1 Git surfaces.
@@ -106,6 +114,7 @@ struct GitPanel {
     session: Option<RepositorySession>,
     error: Option<String>,
     status: Vec<StatusEntry>,
+    status_selected: Option<usize>,
     commits: Vec<CommitSummary>,
     log_total: usize,
     selected: Option<usize>,
@@ -126,6 +135,7 @@ impl GitPanel {
                         session: None,
                         error: Some(error),
                         status: Vec::new(),
+                        status_selected: None,
                         commits: Vec::new(),
                         log_total: 0,
                         selected: None,
@@ -142,6 +152,7 @@ impl GitPanel {
             session: None,
             error: None,
             status: Vec::new(),
+            status_selected: None,
             commits: Vec::new(),
             log_total: 0,
             selected: None,
@@ -164,7 +175,10 @@ impl GitPanel {
         };
         self.error = None;
         match session.status() {
-            Ok(status) => self.status = status,
+            Ok(status) => {
+                self.status_selected = if status.is_empty() { None } else { Some(0) };
+                self.status = status;
+            }
             Err(error) => self.error = Some(format!("status: {error}")),
         }
         self.log_total = session.commit_count().unwrap_or(0);
@@ -277,7 +291,7 @@ fn fixture_git(dir: &Path, args: &[&str]) -> Result<(), String> {
 }
 
 impl RootView {
-    fn new() -> Self {
+    fn new(cx: &mut Context<Self>) -> Self {
         let path = std::env::temp_dir().join("m0_gpui_10mb.txt");
         let (editor, editor_bytes) = match SampleFile::write_10mb(&path).and_then(|n| LargeFile::open(&path).map(|f| (f, n))) {
             Ok((f, n)) => (Some(f), n),
@@ -292,7 +306,139 @@ impl RootView {
             diff: diff_lines(DIFF_OLD, DIFF_NEW),
             merge: merge(MERGE_BASE, MERGE_OURS, MERGE_THEIRS),
             git: GitPanel::load(),
+            focus_handle: cx.focus_handle(),
+            status_scroll: ScrollHandle::new(),
+            commit_scroll: UniformListScrollHandle::new(),
+            diff_scroll: UniformListScrollHandle::new(),
         }
+    }
+
+    fn set_surface(&mut self, surface: Surface, cx: &mut Context<Self>) {
+        self.surface = surface;
+        cx.notify();
+    }
+
+    /// Handle one key press of the read-only navigation model.
+    ///
+    /// Bindings: `1` Status, `2` Commit log, `3` Commit diff, Tab cycles the
+    /// three read surfaces. Up/Down or `k`/`j` move the selection. Home/End
+    /// jump to the first or last row. PageUp/PageDown page. Enter opens the
+    /// selected commit in Commit diff. Escape returns to Commit log.
+    fn handle_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+        let modifiers = event.keystroke.modifiers;
+        if modifiers.control || modifiers.alt || modifiers.platform {
+            return;
+        }
+        match event.keystroke.key.as_str() {
+            "1" => self.set_surface(Surface::Status, cx),
+            "2" => self.set_surface(Surface::CommitLog, cx),
+            "3" => self.set_surface(Surface::CommitDiff, cx),
+            "tab" => {
+                let next = match self.surface {
+                    Surface::Status => Surface::CommitLog,
+                    Surface::CommitLog => Surface::CommitDiff,
+                    _ => Surface::Status,
+                };
+                self.set_surface(next, cx);
+            }
+            "up" | "k" => self.move_selection(-1, cx),
+            "down" | "j" => self.move_selection(1, cx),
+            "home" => self.jump_selection(false, cx),
+            "end" => self.jump_selection(true, cx),
+            "pageup" => {
+                if self.surface == Surface::CommitDiff {
+                    self.scroll_diff(-40, cx);
+                } else {
+                    self.move_selection(-20, cx);
+                }
+            }
+            "pagedown" => {
+                if self.surface == Surface::CommitDiff {
+                    self.scroll_diff(40, cx);
+                } else {
+                    self.move_selection(20, cx);
+                }
+            }
+            "enter" => {
+                if self.surface == Surface::CommitLog {
+                    if let Some(index) = self.git.selected {
+                        self.git.load_commit(index);
+                        self.set_surface(Surface::CommitDiff, cx);
+                    }
+                }
+            }
+            "escape" => {
+                if self.surface == Surface::CommitDiff {
+                    self.set_surface(Surface::CommitLog, cx);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn move_selection(&mut self, delta: isize, cx: &mut Context<Self>) {
+        match self.surface {
+            Surface::Status => {
+                if self.git.status.is_empty() {
+                    return;
+                }
+                let current = self.git.status_selected.unwrap_or(0) as isize;
+                let next = (current + delta).clamp(0, self.git.status.len() as isize - 1) as usize;
+                self.git.status_selected = Some(next);
+                self.status_scroll.scroll_to_item(next);
+                cx.notify();
+            }
+            Surface::CommitLog => {
+                if self.git.commits.is_empty() {
+                    return;
+                }
+                let current = self.git.selected.unwrap_or(0) as isize;
+                let next = (current + delta).clamp(0, self.git.commits.len() as isize - 1) as usize;
+                self.select_commit(next, cx);
+            }
+            Surface::CommitDiff => {
+                self.scroll_diff(if delta > 0 { 1 } else { -1 }, cx);
+            }
+            _ => {}
+        }
+    }
+
+    fn jump_selection(&mut self, to_end: bool, cx: &mut Context<Self>) {
+        match self.surface {
+            Surface::Status => {
+                if self.git.status.is_empty() {
+                    return;
+                }
+                let index = if to_end { self.git.status.len() - 1 } else { 0 };
+                self.git.status_selected = Some(index);
+                self.status_scroll.scroll_to_item(index);
+                cx.notify();
+            }
+            Surface::CommitLog => {
+                if self.git.commits.is_empty() {
+                    return;
+                }
+                let index = if to_end { self.git.commits.len() - 1 } else { 0 };
+                self.select_commit(index, cx);
+            }
+            _ => {}
+        }
+    }
+
+    fn select_commit(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.git.load_commit(index);
+        self.commit_scroll.scroll_to_item(index, ScrollStrategy::Center);
+        cx.notify();
+    }
+
+    /// Move the diff viewport by `delta` rows. The uniform list reports the
+    /// first visible row, so the target row stays in bounds.
+    fn scroll_diff(&mut self, delta: isize, cx: &mut Context<Self>) {
+        let top = self.diff_scroll.0.borrow().base_handle.top_item();
+        let last = self.git.diff.len().saturating_sub(1);
+        let target = (top as isize + delta).clamp(0, last as isize) as usize;
+        self.diff_scroll.scroll_to_item_strict(target, ScrollStrategy::Top);
+        cx.notify();
     }
 
     fn surface_button(label: &'static str, target: Surface, active: bool, cx: &Context<Self>) -> impl IntoElement {
@@ -442,13 +588,13 @@ impl RootView {
         let mut container = div().flex().flex_col().flex_1().p_2().gap_2().bg(rgb(0x1e1e1e));
         match self.surface {
             Surface::Status => {
-                container = container.child(self.status_panel());
+                container = container.child(self.status_panel(cx));
             }
             Surface::CommitLog => {
                 container = container.child(self.commit_log_panel(cx));
             }
             Surface::CommitDiff => {
-                container = container.child(self.commit_diff_panel());
+                container = container.child(self.commit_diff_panel(cx));
             }
             Surface::Log => match self.log_layout {
                 LogLayout::EditorArea => {
@@ -492,15 +638,29 @@ impl RootView {
         container
     }
 
-    fn status_panel(&self) -> impl IntoElement {
-        let mut rows = Vec::new();
+    fn status_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut rows = Vec::<gpui::AnyElement>::new();
         if let Some(error) = &self.git.error {
-            rows.push(div().px_2().text_xs().text_color(rgb(0xf14c4c)).child(error.clone()));
+            rows.push(
+                div()
+                    .px_2()
+                    .text_xs()
+                    .text_color(rgb(0xf14c4c))
+                    .child(error.clone())
+                    .into_any_element(),
+            );
         }
         if self.git.status.is_empty() {
-            rows.push(div().px_2().text_xs().text_color(rgb(0x9cdcfe)).child("working tree clean"));
+            rows.push(
+                div()
+                    .px_2()
+                    .text_xs()
+                    .text_color(rgb(0x9cdcfe))
+                    .child("working tree clean")
+                    .into_any_element(),
+            );
         }
-        for entry in &self.git.status {
+        for (index, entry) in self.git.status.iter().enumerate() {
             let color = if entry.index == '?' {
                 rgb(0x4ec9b0)
             } else if entry.index == 'D' || entry.worktree == 'D' {
@@ -512,7 +672,22 @@ impl RootView {
             if let Some(original) = &entry.original_path {
                 text.push_str(&format!("  <- {original}"));
             }
-            rows.push(div().px_2().text_xs().text_color(color).child(text));
+            let selected = self.git.status_selected == Some(index);
+            rows.push(
+                div()
+                    .id(SharedString::from(format!("status-{index}")))
+                    .px_2()
+                    .text_xs()
+                    .cursor_pointer()
+                    .bg(if selected { rgb(0x094771) } else { rgb(0x1e1e1e) })
+                    .text_color(color)
+                    .child(text)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.git.status_selected = Some(index);
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+            );
         }
         div()
             .flex()
@@ -529,7 +704,7 @@ impl RootView {
                     .px_2()
                     .text_xs()
                     .text_color(rgb(0x8a8a8a))
-                    .child("index worktree  path  (?? untracked, M modified, D deleted)"),
+                    .child("index worktree  path  (?? untracked, M modified, D deleted) — Up/Down moves the selection"),
             )
             .child(
                 div()
@@ -538,40 +713,53 @@ impl RootView {
                     .border_1()
                     .border_color(rgb(0x3c3c3c))
                     .overflow_y_scroll()
+                    .track_scroll(&self.status_scroll)
                     .children(rows),
             )
     }
 
     fn commit_log_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut list = Vec::new();
-        for (index, commit) in self.git.commits.iter().enumerate() {
-            let selected = self.git.selected == Some(index);
-            list.push(
-                div()
-                    .id(SharedString::from(format!("commit-{index}")))
-                    .px_2()
-                    .py_1()
-                    .cursor_pointer()
-                    .bg(if selected { rgb(0x094771) } else { rgb(0x1e1e1e) })
-                    .child(
+        let list = uniform_list(
+            "commit-virtual-list",
+            self.git.commits.len(),
+            cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
+                let mut rows = Vec::new();
+                for index in range {
+                    let Some(commit) = this.git.commits.get(index).cloned() else {
+                        continue;
+                    };
+                    let selected = this.git.selected == Some(index);
+                    rows.push(
                         div()
-                            .text_xs()
-                            .text_color(rgb(0x569cd6))
-                            .child(format!("{}  {}", commit.short_oid, commit.subject)),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(rgb(0x8a8a8a))
-                            .child(format!("{}  {}", commit.author_name, commit.author_time)),
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.git.load_commit(index);
-                        this.surface = Surface::CommitLog;
-                        cx.notify();
-                    })),
-            );
-        }
+                            .id(SharedString::from(format!("commit-{index}")))
+                            .px_2()
+                            .py_1()
+                            .cursor_pointer()
+                            .bg(if selected { rgb(0x094771) } else { rgb(0x1e1e1e) })
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(0x569cd6))
+                                    .child(format!("{}  {}", commit.short_oid, commit.subject)),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(0x8a8a8a))
+                                    .child(format!("{}  {}", commit.author_name, commit.author_time)),
+                            )
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.git.load_commit(index);
+                                this.surface = Surface::CommitLog;
+                                cx.notify();
+                            })),
+                    );
+                }
+                rows
+            }),
+        )
+        .track_scroll(self.commit_scroll.clone())
+        .h_full();
 
         let mut detail = vec![];
         match &self.git_detail() {
@@ -636,6 +824,13 @@ impl RootView {
             .child(div().text_sm().child(header))
             .child(
                 div()
+                    .px_2()
+                    .text_xs()
+                    .text_color(rgb(0x8a8a8a))
+                    .child("Up/Down or j/k select · Enter opens Commit diff · Home/End jump · Tab switches surface"),
+            )
+            .child(
+                div()
                     .flex()
                     .flex_row()
                     .flex_1()
@@ -649,8 +844,7 @@ impl RootView {
                             .flex_col()
                             .border_1()
                             .border_color(rgb(0x3c3c3c))
-                            .overflow_y_scroll()
-                            .children(list),
+                            .child(list),
                     )
                     .child(
                         div()
@@ -671,7 +865,7 @@ impl RootView {
         self.git.detail.as_ref()
     }
 
-    fn commit_diff_panel(&self) -> impl IntoElement {
+    fn commit_diff_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let mut header = "Commit diff (git) — no commit selected".to_string();
         let mut basis = String::new();
         if let Some(commit) = &self.git.detail {
@@ -696,12 +890,31 @@ impl RootView {
             )
             .child(
                 div()
+                    .px_2()
+                    .text_xs()
+                    .text_color(rgb(0x8a8a8a))
+                    .child("PageUp/PageDown or Up/Down scroll · Esc returns to Commit log"),
+            )
+            .child(
+                div()
                     .id("commit-diff")
+                    .flex()
+                    .flex_col()
                     .flex_1()
+                    .min_h(px(0.0))
                     .border_1()
                     .border_color(rgb(0x3c3c3c))
-                    .overflow_y_scroll()
-                    .children(commit_diff_rows(&self.git.diff)),
+                    .child(
+                        uniform_list(
+                            "commit-diff-lines",
+                            self.git.diff.len(),
+                            cx.processor(|this, range: std::ops::Range<usize>, _, _| {
+                                range.map(|index| commit_diff_row(&this.git.diff[index])).collect::<Vec<_>>()
+                            }),
+                        )
+                        .track_scroll(self.diff_scroll.clone())
+                        .h_full(),
+                    ),
             )
     }
 
@@ -718,6 +931,7 @@ impl RootView {
             .px_2()
             .flex()
             .items_center()
+            .justify_between()
             .bg(rgb(0x007acc))
             .text_color(rgb(0xffffff))
             .child(div().text_xs().child(format!(
@@ -725,6 +939,11 @@ impl RootView {
                 self.git.repo_source,
                 self.git.repo_path.display()
             )))
+            .child(
+                div()
+                    .text_xs()
+                    .child("keys: 1 Status · 2 Commit log · 3 Commit diff · Up/Down select · Enter open · Esc back"),
+            )
     }
 
     fn editor_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -868,6 +1087,12 @@ impl RootView {
     }
 }
 
+impl Focusable for RootView {
+    fn focus_handle(&self, _cx: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
 impl Render for RootView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
@@ -876,6 +1101,8 @@ impl Render for RootView {
             .size_full()
             .bg(rgb(0x1e1e1e))
             .text_color(rgb(0xd4d4d4))
+            .track_focus(&self.focus_handle)
+            .on_key_down(cx.listener(|this, event, _, cx| this.handle_key(event, cx)))
             .child(self.toolbar(cx))
             .child(self.content(cx))
             .child(self.chrome_bar())
