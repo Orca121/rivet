@@ -78,3 +78,19 @@ The peak figures are in `git-subprocess-stress.md`.
 - macOS and Linux are untested.
 
 Do not treat this slice as a passed kill gate.
+
+
+## Linux session, 2026-12-07 Asia/Shanghai
+
+- Host: Linux VM, `DISPLAY=:6`, no `/dev/dri`. Release `rebased-app` runs only
+  with Mesa lavapipe (`VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json`).
+- Screenshots of Log (two layouts), 10 MB editor, Diff and Merge:
+  `screenshots/` and `reports/screenshots.md`.
+- Linux probe self-tests: `samples/linux-probe-selftest.jsonl` and
+  `samples/linux-probe-tree-selftest.jsonl`. GPU DRM fdinfo has no client here.
+- `cargo deny check` licences/bans/sources pass; advisories fail on
+  `serde_json` RUSTSEC-2026-0650 while the gpui pin stays frozen.
+- Oracle commit for measurements: `578a2c695f5f8696fbc2da4754474493e6e918eb`.
+- Windows IME / UIA and real-GPU S0/P0 remain open. Do not treat this session
+  as a passed M0 kill gate.
+

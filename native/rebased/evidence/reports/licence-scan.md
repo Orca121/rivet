@@ -1,15 +1,24 @@
 # Licence closure review
 
-Status: PASS. `cargo deny 0.22.3` ran on 2026-12-07. The first run rejected three `MPL-2.0` crates. The project approved `MPL-2.0` on the same day, and the second run passes every check.
+Status: PARTIAL on Linux (2026-12-07 Asia/Shanghai). `cargo deny 0.22.3` and
+`cargo about 0.9.3` ran on this machine. Licences, bans and sources pass.
+Advisories fail on `serde_json 1.0.154` (`RUSTSEC-2026-0650`). The locked
+`gpui = "=0.2.2"` graph pulls that version; this workspace does not run
+`cargo update`. Oracle commit: `578a2c695f5f8696fbc2da4754474493e6e918eb`.
 
-The full output is in `cargo-deny.txt`.
+The Windows-era PASS note below is historical. The full Linux deny output is
+in `cargo-deny-linux.txt`. `cargo-about.html` was regenerated after adding
+`MPL-2.0` to `about.toml` (same explicit decision already in `deny.toml`).
 
-| Check | Result |
+| Check | Linux result 2026-12-07 |
 |---|---|
-| advisories | ok |
-| bans | ok, after `rebased-core` gained an exact `version` |
+| advisories | FAIL — RUSTSEC-2026-0650 on serde_json 1.0.154 via gpui |
+| bans | ok (duplicate versions warn) |
 | sources | ok |
-| licenses | ok, after `MPL-2.0` entered the allow list |
+| licenses | ok with MPL-2.0 allow |
+| cargo-about HTML | generated |
+
+## Historical Windows note
 
 ## Crate list
 
