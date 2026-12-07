@@ -10,6 +10,9 @@
 //!
 //! The version gates match `GitVersionSpecialty.kt` for the rows of the Git
 //! compatibility matrix that need one.
+//!
+//! Every Git invocation of this adapter sets `GIT_OPTIONAL_LOCKS=0`, so a read
+//! cannot take an optional lock.
 
 use std::fmt;
 use std::path::Path;
@@ -374,6 +377,7 @@ fn run_git(repo: &Path, args: &[&str]) -> Result<std::process::Output, String> {
     Command::new("git")
         .arg("-C")
         .arg(repo)
+        .env("GIT_OPTIONAL_LOCKS", "0")
         .args(args)
         .output()
         .map_err(|error| format!("failed to run `git {}`: {error}", args.join(" ")))

@@ -17,7 +17,10 @@ Implemented reads:
 - `text_diff` reads the text form of `git diff` for two revisions and an optional path.
 - `text_diff_lines` parses the diff into the `DiffLine` model. `RepoDiff::parse` exposes the parsed form.
 
-Every repository read sets `GIT_OPTIONAL_LOCKS=0` on the process. The shared `run_git` helper sets it for every call.
+Every repository read sets `GIT_OPTIONAL_LOCKS=0` on the process. The shared
+`run_git` helper of the session sets it for every call. Before the follow-up
+commit, the shared `run_git` helper of `git_compat` did not set it. After that
+commit, both helpers set the variable on every invocation.
 
 The session resolves the log start from `HEAD`. When `HEAD` is unborn and a local branch exists, the session uses the first branch in name order. A bare repository that received a push to a non-default branch is still readable.
 
