@@ -85,3 +85,19 @@ The GPUI app in `native/rebased/app` embeds no font, icon, theme, or
 TextMate bundle from the Rebased tree. It draws text with the GPUI default
 font and draws no image. The Status, Commit log, and Commit diff labels are
 original strings. `GitBundle.properties` is a review reference only.
+
+## M1 remaining licence files and language-pack check, 2026-12-07
+
+No new sparse path was added. The existing `plugins/textmate` and sparse
+`platform` paths supplied the files. Whole-tree checks use
+`git ls-tree -r HEAD` only, so they do not check out the tree.
+
+| ID | Path | Finding | State |
+|---|---|---|---|
+| AS-004k | `plugins/textmate/lib/bundles/{adoc,bazel,bicep,cmake,erlang,kconfig,kotlin,mdx,twig,viml}` licence files | The ten remaining bundle licence files match their `package.json` field: `adoc` MIT, `bazel` Apache-2.0, `bicep` MIT, `cmake` MIT, `erlang` Apache-2.0, `kconfig` MIT, `kotlin` Apache-2.0, `mdx` MIT, `twig` MIT, `viml` MIT. Each file carries the full licence text and a copyright line. | **Cleared** for reference with the notice. Not embedded. |
+| AS-004l | TextMate bundle licence count | `git ls-tree` finds 14 licence files under 65 bundle directories. The count matches the earlier AS-004a finding. Ten are at bundle root plus `erlang/LICENSE.md`, `mdx/license`, `twig/LICENSE.md`, `viml/LICENSE.txt`. | **Consistent**. The two MPL-2.0 bundles remain not cleared. |
+| AS-007d | Language packs | `git ls-tree -r HEAD` finds no language-pack module or bundle. The only locale-suffixed property files outside test data are `platform/platform-impl/resources/messages/AgreementsBundle_zh_CN.properties` and `updater/resources/messages/UpdaterBundle_zh_CN.properties`. Both are project string bundles with no third-party header. | Project files under AS-001. **Cleared** as copy references. Not embedded. The language-pack review stays `source_gap`. |
+
+The two `zh_CN` bundles are read with `git show HEAD:<path>`. No sparse add was
+needed because neither path has a licence file. The GPUI app embeds no
+language-pack asset and shows only original English labels.
