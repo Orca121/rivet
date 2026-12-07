@@ -101,3 +101,21 @@ No new sparse path was added. The existing `plugins/textmate` and sparse
 The two `zh_CN` bundles are read with `git show HEAD:<path>`. No sparse add was
 needed because neither path has a licence file. The GPUI app embeds no
 language-pack asset and shows only original English labels.
+
+## M1 third pass, 2026-12-08
+
+Whole-tree checks use `git ls-tree` and `git show` only. No sparse path was
+added.
+
+| ID | Path | Finding | State |
+|---|---|---|---|
+| AS-004m | `plugins/textmate/lib/bundles/hcl/LICENSE` and `bundles/terraform/LICENSE` | Both files start with `Copyright IBM Corp. 2022, 2025` and then the full Mozilla Public License 2.0 text. The two files differ, so each bundle keeps its own notice. | **Not cleared**. MPL-2.0 file-level copyleft needs the source-availability decision first. Not embedded. |
+| AS-005c | `platform/platform-resources/src/fonts/Roboto-Light.ttf` | `git ls-tree -r HEAD` finds the font and no `LICENSE`, `NOTICE`, `COPYING` or `OFL` file under `platform/platform-resources`. The root `LICENSE.txt` is the JetBrains open-source build terms, not the Apache-2.0 text. | **Not cleared**. The Apache-2.0 notice in the font name table is not a licence file. Not embedded. |
+| AS-007e | Language packs | `git ls-tree -r HEAD` again finds no language-pack module or bundle. The matches for `Bundle.properties` are build-script test data. | `source_gap` stays. |
+
+Embedding check for the GPUI app: `grep` for `include_bytes`, `include_str`,
+`font(`, `.png`, `.svg`, `.ttf` and `.otf` in `app/src` and `core/src` finds no
+match. The app loads no asset and no property bundle.
+
+Open points stay as before. The MPL-2.0 bundles, the Roboto font, the `joni`
+and `jcodings` jars, and the signed icons and marks stay outside the UI.

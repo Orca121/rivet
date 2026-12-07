@@ -3,6 +3,7 @@
 //! Modes:
 //!   m1_evidence generate --dir PATH [--commits 1000] [--files-per-commit 10]
 //!   m1_evidence session --repo PATH [--runs 5] [--hold-ms 5000] [--out FILE]
+//!   m1_evidence pages --repo PATH [--page 2000] [--out FILE]
 //!
 //! `generate` builds a repository with `git fast-import`, then checks out the
 //! files. The default size is 1,000 commits and about 10,000 files, the S1
@@ -35,13 +36,15 @@ fn run(args: &[String], start: Instant) -> Result<(), String> {
     match args.first().map(String::as_str) {
         Some("generate") => run_generate(&args[1..]),
         Some("session") => run_session(&args[1..], start),
+        Some("pages") => run_pages(&args[1..]),
         _ => Err(usage()),
     }
 }
 
 fn usage() -> String {
     "m1_evidence generate --dir PATH [--commits N] [--files-per-commit N]\n\
-     m1_evidence session --repo PATH [--runs N] [--hold-ms N] [--out FILE]"
+     m1_evidence session --repo PATH [--runs N] [--hold-ms N] [--out FILE]\n\
+     m1_evidence pages --repo PATH [--page N] [--out FILE]"
         .to_string()
 }
 
@@ -317,6 +320,51 @@ fn measure<T>(runs: usize, mut operation: impl FnMut() -> Result<T, rebased_core
     samples.sort_by(|left, right| left.partial_cmp(right).expect("timings are finite"));
     let median = samples[samples.len() / 2];
     (median, last.expect("one run"))
+}
+
+/// Measure one full page walk of the commit log.
+///
+/// Each page asks `RepositorySession::log(start, limit)` for the same range the
+/// Commit log surface requests. The runner writes one JSON line per page. The
+/// page walk is sequential, so the numbers show the cost of a direct jump and
+/// the cost of a step to the next page.
+fn run_pages(args: &[String]) -> Result<(), String> {
+    let options = Options::parse(args)?;
+    let repo = PathBuf::from(options.required("repo")?);
+    let page = options.number("page", 2000)?.max(1);
+
+    let session = RepositorySession::open(&repo).map_err(|error| format!("cannot open {}: {error}", repo.display()))?;
+    let started = Instant::now();
+    let total = session.commit_count().map_err(|error| format!("commit count failed: {error}"))?;
+    let count_ms = started.elapsed().as_secs_f64() * 1000.0;
+
+    let mut lines = Vec::new();
+    lines.push(format!(
+        "{{\"page\":\"summary\",\"total\":{total},\"page_size\":{page},\"commit_count_ms\":{count_ms:.3}}}"
+    ));
+    let mut start = 0usize;
+    while start < total {
+        let limit = page.min(total - start);
+        let read = Instant::now();
+        let rows = session
+            .log(start, limit)
+            .map_err(|error| format!("log page at {start} failed: {error}"))?;
+        let ms = read.elapsed().as_secs_f64() * 1000.0;
+        let first = rows.first().map(|row| row.oid.clone()).unwrap_or_default();
+        let last = rows.last().map(|row| row.oid.clone()).unwrap_or_default();
+        lines.push(format!(
+            "{{\"page\":\"read\",\"start\":{start},\"limit\":{limit},\"rows\":{},\"ms\":{ms:.3},\
+\"first_oid\":\"{first}\",\"last_oid\":\"{last}\"}}",
+            rows.len()
+        ));
+        start += limit.max(1);
+    }
+    let text = lines.join("\n") + "\n";
+    if let Some(file) = options.values.get("out") {
+        std::fs::write(file, &text).map_err(|error| format!("cannot write {file}: {error}"))?;
+    }
+    print!("{text}");
+    Ok(())
 }
 
 fn escape(text: &str) -> String {
