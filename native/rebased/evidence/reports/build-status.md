@@ -114,3 +114,21 @@ Command with lavapipe: `VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json ./
 Result: window opens. Screenshots of Log (two layouts), 10 MB editor, Diff and Merge are in `evidence/screenshots/`. See `screenshots.md`.
 
 This is a software-Vulkan path. It does not close Windows IME, UIA, or real-GPU S0/P0 gates.
+
+### serde_json advisory update
+
+Date: 2026-12-07 (Asia/Shanghai). Parent commit: `e48559c379631a1cac5d8f43e6351b35ec4a1fc2`.
+
+Patrick authorized a targeted `cargo update -p serde_json` to clear `RUSTSEC-2026-0650`. Command: `cargo update -p serde_json`. Result: `serde_json` 1.0.154 → 1.0.157. Only that package version and checksum changed in `Cargo.lock`. Package count stays 713. The `gpui = "=0.2.2"` pin and checksum `979b45cfa6ec723b6f42330915a1b3769b930d02b2d505f9697f8ca602bee707` are unchanged.
+
+Command: `cargo deny check`
+Result: pass — advisories ok, bans ok, licenses ok, sources ok. Duplicate-version and unused `Unicode-DFS-2016` allowance warnings remain.
+
+Command: `cargo test -p rebased-core`
+Result: pass, 20 core tests and 9 probe tests.
+
+Command: `cargo fmt --check`
+Result: clean.
+
+Command: `cargo build --release -p rebased-app`
+Result: pass in 44.57 s. Produced `target/release/rebased-app`, 25,152,960 bytes, SHA-256 `7fef2334eecf01d61a5430f985b5e5060e9874b5fc107dc3dbd7fafda73b7f04`.

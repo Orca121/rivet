@@ -1,5 +1,7 @@
 # M0 GPUI kill-gate vertical slice.
-# The dependency pin is frozen. Do not run `cargo update` in this workspace.
+# The gpui pin is frozen. Do not run a blanket `cargo update` in this workspace.
+# A targeted `cargo update -p serde_json` was authorized on 2026-12-07 to clear
+# RUSTSEC-2026-0650 (1.0.154 -> 1.0.157).
 # Every artefact of this slice stays under native/rebased/.
 
 [workspace]

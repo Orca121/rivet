@@ -88,8 +88,9 @@ Do not treat this slice as a passed kill gate.
   `screenshots/` and `reports/screenshots.md`.
 - Linux probe self-tests: `samples/linux-probe-selftest.jsonl` and
   `samples/linux-probe-tree-selftest.jsonl`. GPU DRM fdinfo has no client here.
-- `cargo deny check` licences/bans/sources pass; advisories fail on
-  `serde_json` RUSTSEC-2026-0650 while the gpui pin stays frozen.
+- `cargo deny check` now passes advisories, bans, licenses and sources
+  after a targeted `cargo update -p serde_json` (1.0.154 → 1.0.157).
+  The `gpui = "=0.2.2"` pin is unchanged.
 - Oracle commit for measurements: `578a2c695f5f8696fbc2da4754474493e6e918eb`.
 - Windows IME / UIA and real-GPU S0/P0 remain open. Do not treat this session
   as a passed M0 kill gate.
