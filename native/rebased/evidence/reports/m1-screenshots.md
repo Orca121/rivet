@@ -7,9 +7,9 @@ Date: 2026-12-07 (Asia/Shanghai). Linux only. Software Vulkan (Mesa lavapipe).
 - Host: Linux box. `DISPLAY=:6` (Xvfb 1920×1200) with Xfce and picom. No `/dev/dri`.
 - `VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json`.
 - Binary: `native/rebased/target/release/rebased-app`, SHA-256
-  `cb991930b26e87b04e3b3a613ed6a5e469ead9bfdf70e6cac05abed25d542226`.
+  `67713c3d03bd957c37641e072e71e19468e20854576aeb48b2a9145a4d5652bf`.
 - Repository: temporary fixture from `GitPanel::load` at
-  `/tmp/rebased-m1-fixture-250562-1796656460651852735`. The fixture has three
+  `/tmp/rebased-m1-fixture-261202-1796656971419177891`. The fixture has three
   commits and a dirty work tree. `REBASED_REPO` was not set.
 - The app requests a `1920×1080` client window. X placed the client at
   `+10+58`. The client extends 10 px past the 1920 px screen edge, so
