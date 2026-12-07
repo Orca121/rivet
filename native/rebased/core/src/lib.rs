@@ -18,6 +18,7 @@ pub mod query_index;
 pub mod refresh;
 pub mod repo;
 pub mod topology;
+pub mod write_ops;
 
 pub use cache::{ByteCache, CacheStats};
 pub use cancel::{CancelToken, Cancelled};
@@ -40,3 +41,7 @@ pub use query_index::{IndexRecord, IndexStats, QueryFilter, QueryIndex, QueryPag
 pub use refresh::{refresh_plan, snapshot, RefTip, RefreshPlan, RepoSnapshot};
 pub use repo::{CommitDetail, CommitSummary, RepoDiff, RepoDiffLine, RepoError, RepositorySession, StatusEntry};
 pub use topology::{disk_topology, DiskTopology, PackInfo};
+pub use write_ops::{
+    create_branch, create_commit, detect_credential_ssh, list_branches, remote_add, remote_list, stage_patch, stage_path, switch_branch,
+    unstage_path, BranchInfo, CommitResult, CredentialSshFacts,
+};

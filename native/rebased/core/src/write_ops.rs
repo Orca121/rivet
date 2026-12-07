@@ -1,0 +1,402 @@
+//! M3 write adapters over the Git CLI.
+//!
+//! These helpers create commits, manage branches, stage paths or a cached
+//! patch, and manage remotes. Credential and SSH detection is read-only: it
+//! reports helper and SSH configuration without contacting a network host and
+//! without reading secret material from a helper.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+/// One local or remote-tracking branch from `git for-each-ref`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BranchInfo {
+    /// Full ref name, for example `refs/heads/main`.
+    pub refname: String,
+    /// Short name without the `refs/heads/` or `refs/remotes/` prefix when
+    /// that prefix is present.
+    pub name: String,
+    /// Object ID at the tip.
+    pub oid: String,
+    /// True when this branch is the current HEAD.
+    pub current: bool,
+}
+
+/// Result of creating a commit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommitResult {
+    /// New commit object ID.
+    pub oid: String,
+    /// Short object ID.
+    pub short_oid: String,
+}
+
+/// Detection of credential helper and SSH configuration. No secret values.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CredentialSshFacts {
+    /// Raw `credential.helper` values from `git config --get-all`, in order.
+    pub credential_helpers: Vec<String>,
+    /// `core.sshCommand` when set.
+    pub ssh_command: Option<String>,
+    /// True when `SSH_AUTH_SOCK` is present in the process environment.
+    pub ssh_agent_sock_present: bool,
+    /// Path of `~/.ssh` when that directory exists.
+    pub ssh_dir: Option<PathBuf>,
+    /// True when `~/.ssh/config` exists.
+    pub ssh_config_present: bool,
+    /// True when `~/.ssh/known_hosts` exists.
+    pub known_hosts_present: bool,
+    /// Public key file names under `~/.ssh` that end with `.pub`. Names only.
+    pub public_key_names: Vec<String>,
+}
+
+/// Create a commit from the current index with `git commit-tree` + `git update-ref`.
+///
+/// The working tree and the index must already hold the intended tree. The
+/// message is the full commit message. Author and committer come from the
+/// process environment or the repository config, the same way Git does.
+pub fn create_commit(repo: &Path, message: &str) -> Result<CommitResult, String> {
+    if message.trim().is_empty() {
+        return Err("commit message must not be empty".to_string());
+    }
+    // `git commit` honours user.name / user.email and the index. It does not
+    // open an editor because `-m` is set.
+    git_ok(repo, &["commit", "-m", message])?;
+    let oid = git_stdout(repo, &["rev-parse", "HEAD"])?;
+    let short_oid = git_stdout(repo, &["rev-parse", "--short", "HEAD"])?;
+    Ok(CommitResult { oid, short_oid })
+}
+
+/// Stage one path with `git add --` (or `git add -u --` when `update_only`).
+pub fn stage_path(repo: &Path, path: &str, update_only: bool) -> Result<(), String> {
+    if path.is_empty() || path.starts_with('-') {
+        return Err("path must be a non-empty relative path".to_string());
+    }
+    if update_only {
+        git_ok(repo, &["add", "-u", "--", path])
+    } else {
+        git_ok(repo, &["add", "--", path])
+    }
+}
+
+/// Unstage one path with `git restore --staged --`.
+pub fn unstage_path(repo: &Path, path: &str) -> Result<(), String> {
+    if path.is_empty() || path.starts_with('-') {
+        return Err("path must be a non-empty relative path".to_string());
+    }
+    git_ok(repo, &["restore", "--staged", "--", path])
+}
+
+/// Apply a unified diff to the index with `git apply --cached`.
+///
+/// This is the line/hunk staging path: the caller builds a patch that covers
+/// only the lines that should enter the index.
+pub fn stage_patch(repo: &Path, patch: &str) -> Result<(), String> {
+    if patch.trim().is_empty() {
+        return Err("patch must not be empty".to_string());
+    }
+    let mut child = Command::new("git")
+        .arg("-C")
+        .arg(repo)
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .args(["apply", "--cached", "-"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| format!("failed to spawn `git apply --cached`: {error}"))?;
+    {
+        use std::io::Write;
+        let stdin = child.stdin.as_mut().ok_or_else(|| "git apply stdin was not captured".to_string())?;
+        stdin
+            .write_all(patch.as_bytes())
+            .map_err(|error| format!("failed to write patch to `git apply`: {error}"))?;
+    }
+    let output = child
+        .wait_with_output()
+        .map_err(|error| format!("failed to wait for `git apply --cached`: {error}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "`git apply --cached` failed in {}: {}",
+            repo.display(),
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    Ok(())
+}
+
+/// List local branches (`refs/heads/*`).
+pub fn list_branches(repo: &Path) -> Result<Vec<BranchInfo>, String> {
+    let current = git_stdout(repo, &["rev-parse", "--abbrev-ref", "HEAD"]).unwrap_or_default();
+    let text = git_stdout(repo, &["for-each-ref", "--format=%(objectname)%00%(refname)", "refs/heads"])?;
+    let mut branches = Vec::new();
+    for line in text.split('\n') {
+        if line.is_empty() {
+            continue;
+        }
+        let mut parts = line.split('\0');
+        let (Some(oid), Some(refname)) = (parts.next(), parts.next()) else {
+            return Err(format!("unexpected for-each-ref line: {line}"));
+        };
+        let name = refname.strip_prefix("refs/heads/").unwrap_or(refname).to_string();
+        branches.push(BranchInfo {
+            refname: refname.to_string(),
+            name: name.clone(),
+            oid: oid.to_string(),
+            current: name == current,
+        });
+    }
+    Ok(branches)
+}
+
+/// Create a branch at HEAD (or at `start_point` when set).
+pub fn create_branch(repo: &Path, name: &str, start_point: Option<&str>) -> Result<(), String> {
+    validate_branch_name(name)?;
+    match start_point {
+        Some(start) => git_ok(repo, &["branch", "--", name, start]),
+        None => git_ok(repo, &["branch", "--", name]),
+    }
+}
+
+/// Switch the working tree to `name` with `git switch`.
+pub fn switch_branch(repo: &Path, name: &str) -> Result<(), String> {
+    validate_branch_name(name)?;
+    git_ok(repo, &["switch", "--", name])
+}
+
+/// Add a remote with `git remote add`.
+pub fn remote_add(repo: &Path, name: &str, url: &str) -> Result<(), String> {
+    if name.is_empty() || name.contains(char::is_whitespace) {
+        return Err("remote name must be a non-empty token".to_string());
+    }
+    if url.is_empty() {
+        return Err("remote URL must not be empty".to_string());
+    }
+    git_ok(repo, &["remote", "add", name, url])
+}
+
+/// List remotes as `name\turl\t(fetch|push)` lines via `git remote -v`.
+pub fn remote_list(repo: &Path) -> Result<Vec<(String, String, String)>, String> {
+    let text = git_stdout(repo, &["remote", "-v"])?;
+    let mut rows = Vec::new();
+    for line in text.lines() {
+        if line.is_empty() {
+            continue;
+        }
+        let mut parts = line.split_whitespace();
+        let (Some(name), Some(url), Some(kind)) = (parts.next(), parts.next(), parts.next()) else {
+            return Err(format!("unexpected remote -v line: {line}"));
+        };
+        let kind = kind.trim_matches(|c| c == '(' || c == ')').to_string();
+        rows.push((name.to_string(), url.to_string(), kind));
+    }
+    Ok(rows)
+}
+
+/// Detect credential helper and SSH configuration without network calls.
+pub fn detect_credential_ssh(repo: &Path) -> Result<CredentialSshFacts, String> {
+    let helpers = git_stdout_optional(repo, &["config", "--get-all", "credential.helper"])?
+        .unwrap_or_default()
+        .lines()
+        .filter(|line| !line.is_empty())
+        .map(str::to_string)
+        .collect();
+    let ssh_command = git_stdout_optional(repo, &["config", "--get", "core.sshCommand"])?;
+    let ssh_agent_sock_present = std::env::var_os("SSH_AUTH_SOCK").is_some();
+    let ssh_dir = std::env::var_os("HOME").map(PathBuf::from).map(|home| home.join(".ssh"));
+    let (ssh_config_present, known_hosts_present, public_key_names, ssh_dir_out) = match &ssh_dir {
+        Some(dir) if dir.is_dir() => {
+            let config = dir.join("config").is_file();
+            let known = dir.join("known_hosts").is_file();
+            let mut pubs = Vec::new();
+            if let Ok(entries) = fs::read_dir(dir) {
+                for entry in entries.flatten() {
+                    let name = entry.file_name();
+                    let name = name.to_string_lossy();
+                    if name.ends_with(".pub") {
+                        pubs.push(name.into_owned());
+                    }
+                }
+            }
+            pubs.sort();
+            (config, known, pubs, Some(dir.clone()))
+        }
+        _ => (false, false, Vec::new(), None),
+    };
+    Ok(CredentialSshFacts {
+        credential_helpers: helpers,
+        ssh_command,
+        ssh_agent_sock_present,
+        ssh_dir: ssh_dir_out,
+        ssh_config_present,
+        known_hosts_present,
+        public_key_names,
+    })
+}
+
+fn validate_branch_name(name: &str) -> Result<(), String> {
+    if name.is_empty() || name.starts_with('-') || name.contains("..") || name.contains(' ') {
+        return Err(format!("invalid branch name: {name}"));
+    }
+    Ok(())
+}
+
+fn git_ok(repo: &Path, args: &[&str]) -> Result<(), String> {
+    let output = run_git(repo, args)?;
+    if !output.status.success() {
+        return Err(format!(
+            "`git {}` failed in {}: {}",
+            args.join(" "),
+            repo.display(),
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    Ok(())
+}
+
+fn git_stdout(repo: &Path, args: &[&str]) -> Result<String, String> {
+    let output = run_git(repo, args)?;
+    if !output.status.success() {
+        return Err(format!(
+            "`git {}` failed in {}: {}",
+            args.join(" "),
+            repo.display(),
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+}
+
+fn git_stdout_optional(repo: &Path, args: &[&str]) -> Result<Option<String>, String> {
+    let output = run_git(repo, args)?;
+    if !output.status.success() {
+        return Ok(None);
+    }
+    let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    if text.is_empty() {
+        Ok(None)
+    } else {
+        Ok(Some(text))
+    }
+}
+
+fn run_git(repo: &Path, args: &[&str]) -> Result<std::process::Output, String> {
+    Command::new("git")
+        .arg("-C")
+        .arg(repo)
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .args(args)
+        .output()
+        .map_err(|error| format!("failed to run `git {}`: {error}", args.join(" ")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::git_compat::init_repo;
+    use std::process::Command;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    struct TempRepo {
+        path: PathBuf,
+    }
+
+    impl TempRepo {
+        fn new(label: &str) -> Self {
+            static COUNTER: AtomicU64 = AtomicU64::new(0);
+            let count = COUNTER.fetch_add(1, Ordering::Relaxed);
+            let nanos = SystemTime::now().duration_since(UNIX_EPOCH).expect("clock").as_nanos();
+            let path = std::env::temp_dir().join(format!("rebased_core_write_ops_{label}_{}_{count}_{nanos}", std::process::id()));
+            fs::create_dir_all(&path).expect("mkdir");
+            init_repo(&path, None, None).expect("init");
+            raw_git(&path, &["config", "user.name", "M3 Fixture"]);
+            raw_git(&path, &["config", "user.email", "fixture@example.invalid"]);
+            Self { path }
+        }
+
+        fn path(&self) -> &Path {
+            &self.path
+        }
+    }
+
+    impl Drop for TempRepo {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.path);
+        }
+    }
+
+    fn raw_git(repo: &Path, args: &[&str]) {
+        let output = Command::new("git").arg("-C").arg(repo).args(args).output().expect("git");
+        assert!(
+            output.status.success(),
+            "git {} failed: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    #[test]
+    fn create_commit_branch_and_remote() {
+        let repo = TempRepo::new("commit_branch");
+        fs::write(repo.path().join("a.txt"), "one\n").unwrap();
+        stage_path(repo.path(), "a.txt", false).unwrap();
+        let first = create_commit(repo.path(), "first").unwrap();
+        assert_eq!(first.oid.len(), 40);
+
+        create_branch(repo.path(), "feature", None).unwrap();
+        switch_branch(repo.path(), "feature").unwrap();
+        fs::write(repo.path().join("a.txt"), "two\n").unwrap();
+        stage_path(repo.path(), "a.txt", false).unwrap();
+        let second = create_commit(repo.path(), "second").unwrap();
+        assert_ne!(first.oid, second.oid);
+
+        let branches = list_branches(repo.path()).unwrap();
+        assert!(branches.iter().any(|b| b.name == "feature" && b.current));
+        assert!(branches.iter().any(|b| b.name == "master" || b.name == "main"));
+
+        remote_add(repo.path(), "origin", "git@example.invalid:demo.git").unwrap();
+        let remotes = remote_list(repo.path()).unwrap();
+        assert!(remotes
+            .iter()
+            .any(|(n, u, k)| n == "origin" && u.contains("demo.git") && k == "fetch"));
+    }
+
+    #[test]
+    fn stage_patch_applies_one_hunk_to_index() {
+        let repo = TempRepo::new("stage_patch");
+        fs::write(repo.path().join("b.txt"), "line1\nline2\nline3\n").unwrap();
+        stage_path(repo.path(), "b.txt", false).unwrap();
+        create_commit(repo.path(), "base").unwrap();
+
+        fs::write(repo.path().join("b.txt"), "line1\nline2-changed\nline3\n").unwrap();
+        // Patch only the middle line into the index.
+        let patch = concat!(
+            "diff --git a/b.txt b/b.txt\n",
+            "--- a/b.txt\n",
+            "+++ b/b.txt\n",
+            "@@ -1,3 +1,3 @@\n",
+            " line1\n",
+            "-line2\n",
+            "+line2-changed\n",
+            " line3\n",
+        );
+        stage_patch(repo.path(), patch).unwrap();
+        let indexed = git_stdout(repo.path(), &["show", ":b.txt"]).unwrap();
+        assert_eq!(indexed, "line1\nline2-changed\nline3");
+        let work = fs::read_to_string(repo.path().join("b.txt")).unwrap();
+        assert_eq!(work, "line1\nline2-changed\nline3\n");
+    }
+
+    #[test]
+    fn detect_credential_ssh_is_local_only() {
+        let repo = TempRepo::new("cred_ssh");
+        raw_git(repo.path(), &["config", "credential.helper", "cache"]);
+        let facts = detect_credential_ssh(repo.path()).unwrap();
+        assert!(facts.credential_helpers.iter().any(|h| h == "cache"));
+        // Detection must not require a network; presence of keys is optional on the host.
+        let _ = facts.ssh_agent_sock_present;
+        let _ = facts.public_key_names;
+    }
+}

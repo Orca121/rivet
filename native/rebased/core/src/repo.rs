@@ -290,6 +290,51 @@ impl RepositorySession {
         list_remotes(&self.path).map_err(|message| adapter_error("remote -v", message))
     }
 
+    /// Create a commit from the index through the M3 write adapter.
+    pub fn create_commit(&self, message: &str) -> Result<crate::write_ops::CommitResult, RepoError> {
+        crate::write_ops::create_commit(&self.path, message).map_err(|message| adapter_error("commit", message))
+    }
+
+    /// List local branches.
+    pub fn branches(&self) -> Result<Vec<crate::write_ops::BranchInfo>, RepoError> {
+        crate::write_ops::list_branches(&self.path).map_err(|message| adapter_error("branch list", message))
+    }
+
+    /// Create a local branch.
+    pub fn create_branch(&self, name: &str, start_point: Option<&str>) -> Result<(), RepoError> {
+        crate::write_ops::create_branch(&self.path, name, start_point).map_err(|message| adapter_error("branch", message))
+    }
+
+    /// Switch to a local branch.
+    pub fn switch_branch(&self, name: &str) -> Result<(), RepoError> {
+        crate::write_ops::switch_branch(&self.path, name).map_err(|message| adapter_error("switch", message))
+    }
+
+    /// Stage a path into the index.
+    pub fn stage_path(&self, path: &str, update_only: bool) -> Result<(), RepoError> {
+        crate::write_ops::stage_path(&self.path, path, update_only).map_err(|message| adapter_error("add", message))
+    }
+
+    /// Apply a unified diff to the index (line / hunk staging).
+    pub fn stage_patch(&self, patch: &str) -> Result<(), RepoError> {
+        crate::write_ops::stage_patch(&self.path, patch).map_err(|message| adapter_error("apply --cached", message))
+    }
+
+    /// Unstage a path from the index.
+    pub fn unstage_path(&self, path: &str) -> Result<(), RepoError> {
+        crate::write_ops::unstage_path(&self.path, path).map_err(|message| adapter_error("restore --staged", message))
+    }
+
+    /// Add a remote.
+    pub fn remote_add(&self, name: &str, url: &str) -> Result<(), RepoError> {
+        crate::write_ops::remote_add(&self.path, name, url).map_err(|message| adapter_error("remote add", message))
+    }
+
+    /// Detect credential helper and SSH configuration without network calls.
+    pub fn credential_ssh_facts(&self) -> Result<crate::write_ops::CredentialSshFacts, RepoError> {
+        crate::write_ops::detect_credential_ssh(&self.path).map_err(|message| adapter_error("credential/ssh detect", message))
+    }
+
     /// Read `git status --porcelain=v1 -z`.
     ///
     /// A rename or a copy is one entry. The NUL form stores the new path
