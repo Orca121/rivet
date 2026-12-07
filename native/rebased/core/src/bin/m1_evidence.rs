@@ -1,11 +1,14 @@
 //! Evidence fixture generator and read-session runner for M1 acceptance.
 //!
 //! Modes:
-//!   m1_evidence generate --dir PATH [--commits 1000] [--files-per-commit 10]
+//!   m1_evidence generate --dir PATH [--commits 1000] [--files-per-commit 10] [--churn-limit N]
 //!   m1_evidence session --repo PATH [--runs 5] [--hold-ms 5000] [--out FILE]
 //!   m1_evidence pages --repo PATH [--page 2000] [--out FILE]
 //!   m1_evidence index --repo PATH --out FILE [--paths] [--author S] [--subject S] [--path S] [--page 20]
 //!   m1_evidence diffpage --repo PATH --old REV --new REV [--path S] [--first 0] [--hunks 5]
+//!   m1_evidence difffull --repo PATH --old REV --new REV [--path S]
+//!   m1_evidence diffrows --repo PATH --old REV --new REV [--path S] [--first 0] [--rows 2000]
+//!   m1_evidence topology --repo PATH
 //!
 //! `generate` builds a repository with `git fast-import`, then checks out the
 //! files. The default size is 1,000 commits and about 10,000 files, the S1
@@ -41,6 +44,9 @@ fn run(args: &[String], start: Instant) -> Result<(), String> {
         Some("pages") => run_pages(&args[1..]),
         Some("index") => run_index(&args[1..]),
         Some("diffpage") => run_diffpage(&args[1..]),
+        Some("difffull") => run_difffull(&args[1..]),
+        Some("topology") => run_topology(&args[1..]),
+        Some("diffrows") => run_diffrows(&args[1..]),
         _ => Err(usage()),
     }
 }
@@ -50,7 +56,10 @@ fn usage() -> String {
      m1_evidence session --repo PATH [--runs N] [--hold-ms N] [--out FILE]\n\
      m1_evidence pages --repo PATH [--page N] [--out FILE]\n\
      m1_evidence index --repo PATH --out FILE [--paths] [--author S] [--subject S] [--path S] [--page N]\n\
-     m1_evidence diffpage --repo PATH --old REV --new REV [--path S] [--first N] [--hunks N]"
+     m1_evidence diffpage --repo PATH --old REV --new REV [--path S] [--first N] [--hunks N]\n\
+     m1_evidence difffull --repo PATH --old REV --new REV [--path S]\n\
+     m1_evidence diffrows --repo PATH --old REV --new REV [--path S] [--first N] [--rows N]\n\
+     m1_evidence topology --repo PATH"
         .to_string()
 }
 
@@ -97,6 +106,7 @@ fn run_generate(args: &[String]) -> Result<(), String> {
     let dir = PathBuf::from(options.required("dir")?);
     let commits = options.number("commits", 1000)?;
     let files_per_commit = options.number("files-per-commit", 10)?;
+    let churn_limit = options.number("churn-limit", 0)?;
     if commits == 0 || files_per_commit == 0 {
         return Err("--commits and --files-per-commit must be greater than zero".to_string());
     }
@@ -123,7 +133,7 @@ fn run_generate(args: &[String]) -> Result<(), String> {
             .map_err(|error| format!("cannot start git fast-import: {error}"))?;
         let stdin = child.stdin.take().ok_or_else(|| "git fast-import has no stdin".to_string())?;
         let mut out = BufWriter::new(stdin);
-        write_stream(&mut out, commits, files_per_commit)?;
+        write_stream(&mut out, commits, files_per_commit, churn_limit)?;
         out.flush()
             .map_err(|error| format!("cannot flush the fast-import stream: {error}"))?;
         drop(out);
@@ -137,7 +147,12 @@ fn run_generate(args: &[String]) -> Result<(), String> {
     run_git(&dir, &["reset", "--hard", "-q", "HEAD"])?;
     std::fs::write(dir.join("untracked.txt"), "untracked evidence file\n")
         .map_err(|error| format!("cannot write the untracked file: {error}"))?;
-    std::fs::write(dir.join("churn.txt"), churn_text(commits) + "dirty change\n")
+    let dirty_churn = if churn_limit > 0 {
+        churn_tail(commits, churn_limit)
+    } else {
+        churn_text(commits)
+    };
+    std::fs::write(dir.join("churn.txt"), dirty_churn + "dirty change\n")
         .map_err(|error| format!("cannot write the dirty churn file: {error}"))?;
 
     let listed = ls_files(&dir).map_err(|error| format!("cannot list the fixture files: {error}"))?;
@@ -155,11 +170,14 @@ fn run_generate(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-fn write_stream(out: &mut impl Write, commits: usize, files_per_commit: usize) -> Result<(), String> {
-    let mut churn = String::new();
+fn write_stream(out: &mut impl Write, commits: usize, files_per_commit: usize, churn_limit: usize) -> Result<(), String> {
+    let mut churn: std::collections::VecDeque<String> = std::collections::VecDeque::new();
     let mut medium = String::new();
     for index in 1..=commits {
-        churn.push_str(&format!("change {index}\n"));
+        churn.push_back(format!("change {index}\n"));
+        while churn_limit > 0 && churn.len() > churn_limit {
+            churn.pop_front();
+        }
         if index == 500 {
             medium = medium_text();
         }
@@ -181,7 +199,8 @@ fn write_stream(out: &mut impl Write, commits: usize, files_per_commit: usize) -
             let content = format!("commit {index} file {file}\n");
             write_blob(out, &path, &content)?;
         }
-        write_blob(out, "churn.txt", &churn)?;
+        let churn_text: String = churn.iter().map(String::as_str).collect();
+        write_blob(out, "churn.txt", &churn_text)?;
         if index == 500 || index == commits {
             write_blob(out, "medium.txt", &medium)?;
         }
@@ -203,6 +222,15 @@ fn io_error(error: std::io::Error) -> String {
 fn churn_text(commits: usize) -> String {
     let mut text = String::new();
     for index in 1..=commits {
+        text.push_str(&format!("change {index}\n"));
+    }
+    text
+}
+
+fn churn_tail(commits: usize, limit: usize) -> String {
+    let mut text = String::new();
+    let start = commits.saturating_sub(limit).saturating_add(1);
+    for index in start..=commits {
         text.push_str(&format!("change {index}\n"));
     }
     text
@@ -398,9 +426,10 @@ fn run_index(args: &[String]) -> Result<(), String> {
     let read = Instant::now();
     let result = index.query(&filter, 0, page, &token)?;
     let query_ms = read.elapsed().as_secs_f64() * 1000.0;
+    let peak_kb = own_high_water_kb().unwrap_or(0);
     println!(
         "{{\"records\":{},\"bytes\":{},\"path_records\":{},\"path_bytes\":{},\"build_ms\":{:.3},\
-\"matches\":{},\"page_rows\":{},\"query_ms\":{query_ms:.3},\"first_oid\":\"{}\"}}",
+\"matches\":{},\"page_rows\":{},\"query_ms\":{query_ms:.3},\"own_peak_kb\":{peak_kb},\"first_oid\":\"{}\"}}",
         build.records,
         build.bytes,
         build.path_records,
@@ -441,6 +470,93 @@ fn run_diffpage(args: &[String]) -> Result<(), String> {
         page.first_hunk,
         page.hunks.len(),
         page.line_count()
+    );
+    Ok(())
+}
+
+/// Parse the whole text diff and report the cost of one full materialisation.
+fn run_difffull(args: &[String]) -> Result<(), String> {
+    let options = Options::parse(args)?;
+    let repo = PathBuf::from(options.required("repo")?);
+    let old = options.required("old")?;
+    let new = options.required("new")?;
+    let path = options.values.get("path").map(String::as_str);
+
+    let session = RepositorySession::open(&repo).map_err(|error| format!("cannot open {}: {error}", repo.display()))?;
+    let text = session
+        .text_diff(old, new, path)
+        .map_err(|error| format!("text diff failed: {error}"))?;
+    let diff_bytes = text.len();
+    let started = Instant::now();
+    let parsed = RepoDiff::parse(&text).map_err(|error| format!("diff parse failed: {error}"))?;
+    let parse_ms = started.elapsed().as_secs_f64() * 1000.0;
+    let lines = parsed.lines.len();
+    let high_water_kb = own_high_water_kb().unwrap_or(0);
+    let diff_lines = parsed.diff_lines().len();
+    println!(
+        "{{\"diff_bytes\":{diff_bytes},\"parse_ms\":{parse_ms:.3},\"lines\":{lines},\
+\"model_lines\":{diff_lines},\"own_peak_kb\":{high_water_kb}}}"
+    );
+    Ok(())
+}
+
+/// Read one text diff and report the cost of one rendered row page.
+fn run_diffrows(args: &[String]) -> Result<(), String> {
+    let options = Options::parse(args)?;
+    let repo = PathBuf::from(options.required("repo")?);
+    let old = options.required("old")?;
+    let new = options.required("new")?;
+    let path = options.values.get("path").map(String::as_str);
+    let first = options.number("first", 0)?;
+    let rows = options.number("rows", 2000)?;
+
+    let session = RepositorySession::open(&repo).map_err(|error| format!("cannot open {}: {error}", repo.display()))?;
+    let read = Instant::now();
+    let text = session
+        .text_diff(old, new, path)
+        .map_err(|error| format!("text diff failed: {error}"))?;
+    let diff_ms = read.elapsed().as_secs_f64() * 1000.0;
+    let diff_bytes = text.len();
+    let started = Instant::now();
+    let page = rebased_core::paged_rows(&text, first, rows);
+    let page_ms = started.elapsed().as_secs_f64() * 1000.0;
+    let high_water_kb = own_high_water_kb().unwrap_or(0);
+    println!(
+        "{{\"diff_bytes\":{diff_bytes},\"diff_ms\":{diff_ms:.3},\"total_rows\":{},\"first_row\":{},\
+\"page_rows\":{},\"page_ms\":{page_ms:.3},\"own_peak_kb\":{high_water_kb}}}",
+        page.total_rows,
+        page.first_row,
+        page.len()
+    );
+    Ok(())
+}
+
+/// Print the disk topology of one repository as one JSON line.
+fn run_topology(args: &[String]) -> Result<(), String> {
+    let options = Options::parse(args)?;
+    let repo = PathBuf::from(options.required("repo")?);
+    let topology = rebased_core::disk_topology(&repo)?;
+    let packs: Vec<String> = topology
+        .packs
+        .iter()
+        .map(|pack| format!("{{\"name\":\"{}\",\"bytes\":{}}}", escape(&pack.name), pack.bytes))
+        .collect();
+    println!(
+        "{{\"git_dir\":\"{}\",\"common_dir\":\"{}\",\"objects_dir\":\"{}\",\"packs\":[{}],\
+\"loose_dirs\":{},\"commit_graph_bytes\":{},\"multi_pack_index_bytes\":{}}}",
+        escape(&topology.git_dir.display().to_string()),
+        escape(&topology.common_dir.display().to_string()),
+        escape(&topology.objects_dir.display().to_string()),
+        packs.join(","),
+        topology.loose_dirs,
+        topology
+            .commit_graph_bytes
+            .map(|value| value.to_string())
+            .unwrap_or_else(|| "null".to_string()),
+        topology
+            .multi_pack_index_bytes
+            .map(|value| value.to_string())
+            .unwrap_or_else(|| "null".to_string())
     );
     Ok(())
 }
