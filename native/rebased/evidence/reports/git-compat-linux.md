@@ -68,3 +68,39 @@ The write adapter `git-cli` now scaffolds the Git compatibility matrix fixtures 
 | GC-008 write bare repository | `init_bare_repo(dir, None, None)` |
 
 The write tests are self-differential only: each compares post-write detection from the adapter with raw `git rev-parse` on the same repository. They do not claim original-versus-Rust behavioural parity. Original-versus-Rust differentials remain open for M1/M3.
+
+## Extended detection helpers
+
+Date: 2026-12-07 (Asia/Shanghai).
+
+Oracle commit for the original sources: `578a2c695f5f8696fbc2da4754474493e6e918eb`.
+
+Additional `git-cli` detectors in `core/src/git_compat.rs`:
+
+- `is_bare_repository` with `git rev-parse --is-bare-repository`.
+- `is_shallow_repository` with `git rev-parse --is-shallow-repository`, falling back to `<git-dir>/shallow` on Git before 2.15.
+- `list_attributes` with `git check-attr -a -- <path>`, returning `(attribute, value)` pairs.
+- `sparse_checkout_list` with `git config --bool core.sparseCheckout` and `git sparse-checkout list`. It returns `None` when sparse checkout is disabled.
+- `ls_files` with `git ls-files` for tracked-path checks.
+- `RepoGitFacts` now carries `bare` and `shallow`, filled by `detect_repo`.
+
+Matrix status: detection and fixture scaffolding only. These entries make no original-versus-Rust behavioural claim; those differentials remain open for M1/M3.
+
+| Row | Detection |
+|---|---|
+| GC-008 bare repository | `is_bare_repository`, `RepoGitFacts::bare` |
+| GC-015 sparse checkout | `sparse_checkout_list` |
+| GC-026 attributes | `list_attributes` |
+| GC-027 filters | `list_attributes`; `CAT_FILE_SUPPORTS_FILTERS` gate and `git cat-file --filters` smoke call |
+| GC-029 textconv | `list_attributes`; `CAT_FILE_SUPPORTS_TEXTCONV` gate and `git cat-file --textconv` smoke call |
+| GC-036 unicode paths | `ls_files`; fixture commits `你好.txt` |
+| GC-039 symlinks | `git ls-files -s` fixture assertion of mode `120000` |
+| shallow clone (detection) | `is_shallow_repository`, `RepoGitFacts::shallow` |
+
+Tests are self-differential against raw Git CLI output only. Unsupported host features skip without failing: `--depth 1` clone, sparse checkout, symlinks, reftable, SHA-256, and refs migration.
+
+Commands and results:
+
+- `cargo fmt --check`: clean.
+- `cargo test -p rebased-core --lib git_compat`: 15 passed, 0 failed (the 9 existing tests plus 6 new tests).
+- `cargo test -p rebased-core`: 35 core tests and 9 probe tests, all passed.
