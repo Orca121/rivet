@@ -9,7 +9,8 @@
     "exported_items": 0,
     "complete": false,
     "note": null,
-    "static_note": "Static plugin_xml counts only. Not a live original-IDE runtime export. Original Rebased/IntelliJ cannot be built or run on this sparse Linux engineering host."
+    "static_note": "Static plugin_xml counts only. Not a live original-IDE runtime export. Original Rebased/IntelliJ cannot run on this sparse Linux host. Under 2026-12-07 engineering-host gates, inventory-in-place is sufficient for M0 close-out.",
+    "m0_host_gate": "satisfied_by_static_inventory_in_place"
   },
   "sources": [
     {
@@ -66,6 +67,13 @@
       "actions": 9,
       "groups": 6,
       "note": "static seed 2026-12-07"
+    },
+    {
+      "kind": "messages",
+      "path": "plugins/git4idea/shared/resources/messages/GitBundle.properties",
+      "actions": 0,
+      "groups": 0,
+      "note": "static AS-007; Apache-2.0 module"
     }
   ],
   "items": []

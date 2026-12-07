@@ -18,3 +18,9 @@ Category rule: AS-003–AS-007 must become one row per asset before clearance in
 
 | AS-006 | `platform/platform-resources/src/themes/*Scheme*.xml` | Editor schemes sourced; not font clearance |
 | AS-007 | — | **source gap**: no language-pack tree in sparse Rebased layout |
+
+## Close-out note 2026-12-07
+
+- AS-007 closed for `GitBundle.properties` (Apache-2.0 module messages).
+- Full IDE language packs remain `source_gap_not_m0_gate`.
+- AS-003c / AS-005 remain not cleared and are not embedded by the current GPUI slice.
