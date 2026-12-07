@@ -1,5 +1,7 @@
 # Log layout screenshots
 
+M1 Git surfaces: see `m1-screenshots.md`.
+
 Status: CAPTURED on Linux with Mesa lavapipe (CPU Vulkan). Windows and macOS remain uncaptured. 150% and 200% scaling wait for M6.
 
 The app has two Log layouts. `app/src/main.rs` renders both:
