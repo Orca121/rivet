@@ -166,4 +166,8 @@ Lavapipe shots of Diff (write) line and hunk selection staging are in
 Screenshots of the staged mode and the `u` unstage action may follow. The
 surface uses the same row, cursor, and selection model as staging.
 
+## Staged unstage screenshots
+
+Lavapipe shots of Diff (write) staged mode and hunk unstage are in
+[m3-unstage-screenshots.md](./m3-unstage-screenshots.md).
 
