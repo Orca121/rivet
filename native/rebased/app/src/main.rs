@@ -13,9 +13,10 @@
 //! creates a small temporary fixture with three commits.
 //!
 //! M3 write surfaces use the `RepositorySession` write adapters:
-//! `Diff (write)` shows the HEAD to work-tree diff of the selected status
-//! path. `Merge (git)` lists local branches, merges a branch into HEAD, and
-//! aborts a merge. The Status surface stages, unstages, and commits.
+//! `Diff (write)` shows the unstaged (index to work tree) diff of the selected
+//! status path, or the staged (HEAD to index) diff after `t`. `Merge (git)`
+//! lists local branches, merges a branch into HEAD, and aborts a merge. The
+//! Status surface stages, unstages, and commits.
 //!
 //! The data for every surface comes from `rebased-core`. The app crate holds
 //! only rendering and interaction.
@@ -205,6 +206,8 @@ struct GitPanel {
     write_diff: Vec<DiffLine>,
     write_diff_path: Option<String>,
     write_diff_raw: String,
+    /// False shows the index to work-tree diff. True shows the staged diff.
+    write_diff_staged: bool,
     /// For each flat `write_diff` row: `(hunk index, line index in that hunk)`.
     write_line_map: Vec<(usize, usize)>,
     write_diff_cursor: usize,
@@ -241,6 +244,7 @@ impl GitPanel {
                         write_diff: Vec::new(),
                         write_diff_path: None,
                         write_diff_raw: String::new(),
+                        write_diff_staged: false,
                         write_line_map: Vec::new(),
                         write_diff_cursor: 0,
                         write_selected_lines: HashSet::new(),
@@ -272,6 +276,7 @@ impl GitPanel {
             write_diff: Vec::new(),
             write_diff_path: None,
             write_diff_raw: String::new(),
+            write_diff_staged: false,
             write_line_map: Vec::new(),
             write_diff_cursor: 0,
             write_selected_lines: HashSet::new(),
@@ -452,10 +457,12 @@ impl GitPanel {
             .map(|entry| entry.path.clone())
     }
 
-    /// Read the HEAD to work-tree diff for `write_diff_path`.
+    /// Read the unified diff for `write_diff_path` in the current mode.
     ///
-    /// The raw text is kept so that the UI can map every flat display row to
-    /// its hunk and line index. Selection and cursor reset on a fresh diff.
+    /// Unstaged mode reads the index to work-tree diff. Staged mode reads the
+    /// HEAD to index diff. The raw text is kept so that the UI can map every
+    /// flat display row to its hunk and line index. Selection and cursor reset
+    /// on a fresh diff.
     fn load_write_diff(&mut self) {
         let Some(path) = self.write_diff_path.clone() else {
             self.clear_write_diff();
@@ -465,7 +472,12 @@ impl GitPanel {
             self.clear_write_diff();
             return;
         };
-        match session.worktree_unified_diff(&path) {
+        let result = if self.write_diff_staged {
+            session.cached_unified_diff(&path)
+        } else {
+            session.unstaged_unified_diff(&path)
+        };
+        match result {
             Ok(raw) => {
                 let page = paged_hunks(&raw, 0, usize::MAX);
                 self.write_diff.clear();
@@ -485,6 +497,14 @@ impl GitPanel {
                 self.last_write_note = Some(format!("diff {path}: {error}"));
             }
         }
+    }
+
+    /// Switch between the unstaged and the staged diff and reload the rows.
+    fn toggle_write_diff_mode(&mut self) {
+        self.write_diff_staged = !self.write_diff_staged;
+        self.write_selected_lines.clear();
+        self.write_diff_cursor = 0;
+        self.load_write_diff();
     }
 
     fn clear_write_diff(&mut self) {
@@ -542,8 +562,13 @@ impl GitPanel {
     ///
     /// A non-empty selection is grouped by hunk, and each group stages only
     /// its selected lines. An empty selection stages the whole hunk at the
-    /// cursor.
+    /// cursor. Staging needs the unstaged diff, so the method refuses in the
+    /// staged mode.
     fn stage_write_selection(&mut self) {
+        if self.write_diff_staged {
+            self.last_write_note = Some("stage: press t for the unstaged diff".to_string());
+            return;
+        }
         let Some(session) = self.session.clone() else {
             return;
         };
@@ -582,6 +607,62 @@ impl GitPanel {
             self.last_write_note = Some(match failure {
                 Some(error) => format!("stage {path}: {error}"),
                 None => format!("staged {staged} hunk group(s) of {path}"),
+            });
+        }
+        self.write_selected_lines.clear();
+        self.refresh();
+        self.load_write_diff();
+    }
+
+    /// Unstage the selection on the Diff (write) surface.
+    ///
+    /// A non-empty selection is grouped by hunk, and each group unstages only
+    /// its selected lines. An empty selection unstages the whole hunk at the
+    /// cursor. Unstaging needs the staged diff, so the method refuses in the
+    /// unstaged mode. It never calls the path level `unstage_path`.
+    fn unstage_write_selection(&mut self) {
+        if !self.write_diff_staged {
+            self.last_write_note = Some("unstage: press t for the staged diff".to_string());
+            return;
+        }
+        let Some(session) = self.session.clone() else {
+            return;
+        };
+        let Some(path) = self.write_diff_path.clone() else {
+            self.last_write_note = Some("unstage: no path selected".to_string());
+            return;
+        };
+        if self.write_selected_lines.is_empty() {
+            let Some(&(hunk_index, _)) = self.write_line_map.get(self.write_diff_cursor) else {
+                self.last_write_note = Some(format!("unstage {path}: no hunk at the cursor"));
+                return;
+            };
+            self.last_write_note = Some(match session.unstage_hunk_from_index(&path, hunk_index) {
+                Ok(()) => format!("unstaged hunk {} of {path}", hunk_index + 1),
+                Err(error) => format!("unstage {path}: {error}"),
+            });
+        } else {
+            let mut groups: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+            for &flat in &self.write_selected_lines {
+                if let Some(&(hunk_index, line_index)) = self.write_line_map.get(flat) {
+                    groups.entry(hunk_index).or_default().push(line_index);
+                }
+            }
+            let mut unstaged = 0usize;
+            let mut failure = None;
+            for (hunk_index, mut lines) in groups {
+                lines.sort_unstable();
+                match session.unstage_lines_from_index(&path, hunk_index, &lines) {
+                    Ok(()) => unstaged += 1,
+                    Err(error) => {
+                        failure = Some(error);
+                        break;
+                    }
+                }
+            }
+            self.last_write_note = Some(match failure {
+                Some(error) => format!("unstage {path}: {error}"),
+                None => format!("unstaged {unstaged} hunk group(s) of {path}"),
             });
         }
         self.write_selected_lines.clear();
@@ -825,11 +906,12 @@ impl RootView {
     /// last row. PageUp/PageDown page. Enter opens the selected commit in
     /// Commit diff and merges the selected branch in Merge (git). On Status,
     /// `s` stages the selected path, `u` unstages it, and `c` commits the
-    /// index with `write_message`. On Diff (write), Space toggles the line at
-    /// the cursor, `h` selects every changed line of the hunk, and `s` stages
-    /// the selection (an empty selection stages the hunk at the cursor). On
-    /// Merge (git), `a` aborts the merge. Escape returns to the parent
-    /// surface.
+    /// index with `write_message`. On Diff (write), `t` toggles the unstaged
+    /// and the staged diff, Space toggles the line at the cursor, `h` selects
+    /// every changed line of the hunk, `s` stages the selection (an empty
+    /// selection stages the hunk at the cursor), and `u` unstages the
+    /// selection in the staged diff. On Merge (git), `a` aborts the merge.
+    /// Escape returns to the parent surface.
     fn handle_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
         let modifiers = event.keystroke.modifiers;
         if modifiers.control || modifiers.alt || modifiers.platform {
@@ -909,6 +991,14 @@ impl RootView {
             }
             "s" if self.surface == Surface::WriteDiff => {
                 self.git.stage_write_selection();
+                cx.notify();
+            }
+            "u" if self.surface == Surface::WriteDiff => {
+                self.git.unstage_write_selection();
+                cx.notify();
+            }
+            "t" if self.surface == Surface::WriteDiff => {
+                self.git.toggle_write_diff_mode();
                 cx.notify();
             }
             "escape" => match self.surface {
@@ -1565,20 +1655,27 @@ impl RootView {
         let rows = self.git.write_diff.len();
         let cursor = self.git.write_diff_cursor.min(rows.saturating_sub(1));
         let selection = self.git.write_selected_lines.len();
+        let mode = if self.git.write_diff_staged { "staged" } else { "unstaged" };
         let header = match &path {
-            Some(path) if rows == 0 => format!("Diff (write) — HEAD to work tree — {path}"),
-            Some(path) => format!(
-                "Diff (write) — HEAD to work tree — {path} — row {}/{rows} — {selection} selected",
-                cursor + 1
-            ),
-            None => "Diff (write) — no path selected".to_string(),
+            Some(path) if rows == 0 => format!("Diff (write) — {mode} — {path}"),
+            Some(path) => format!("Diff (write) — {mode} — {path} — row {}/{rows} — {selection} selected", cursor + 1),
+            None => format!("Diff (write) — {mode} — no path selected"),
         };
         let hint = if path.is_none() {
             Some("Select a path in Status, then press 4.")
         } else if rows == 0 {
-            Some("No diff: the path is untracked or unchanged.")
+            Some(if self.git.write_diff_staged {
+                "No staged diff for this path."
+            } else {
+                "No unstaged diff: the path is untracked or unchanged."
+            })
         } else {
             None
+        };
+        let keys = if self.git.write_diff_staged {
+            "Up/Down move the cursor · Space selects a line · h selects the hunk · u unstages (empty selection: the hunk at the cursor) · t shows the unstaged diff · PageUp/PageDown · Esc returns to Status"
+        } else {
+            "Up/Down move the cursor · Space selects a line · h selects the hunk · s stages (empty selection: the hunk at the cursor) · t shows the staged diff · PageUp/PageDown · Esc returns to Status"
         };
         let mut panel = div()
             .flex()
@@ -1592,15 +1689,7 @@ impl RootView {
                     .text_color(rgb(0x8a8a8a))
                     .child(format!("{}  —  {rows} diff rows", self.git.repo_path.display())),
             )
-            .child(
-                div()
-                    .px_2()
-                    .text_xs()
-                    .text_color(rgb(0x8a8a8a))
-                    .child(
-                        "Up/Down move the cursor · Space selects a line · h selects the hunk · s stages (empty selection: the hunk at the cursor) · PageUp/PageDown · Esc returns to Status",
-                    ),
-            );
+            .child(div().px_2().text_xs().text_color(rgb(0x8a8a8a)).child(keys));
         if let Some(hint) = hint {
             panel = panel.child(div().px_2().text_xs().text_color(rgb(0xcca700)).child(hint));
         }

@@ -38,29 +38,36 @@ Stash and interactive rebase are not started. They do not block M3.
 | Surface | Key | Actions |
 |---|---|---|
 | `Status (git)` | `1` | `s` stages the selected path, `u` unstages it, `c` commits the index with the write message |
-| `Diff (write)` | `4` | Shows the selected status path as a HEAD to work-tree diff. Up/Down move a cursor. Space toggles one Added/Removed line. `h` selects the changed lines of the hunk. `s` stages the selection. An empty selection stages the hunk at the cursor. |
+| `Diff (write)` | `4` | `t` toggles the unstaged (default) and the staged diff. Up/Down move a cursor. Space toggles one Added/Removed line. `h` selects the changed lines of the hunk. `s` stages the selection in the unstaged diff. `u` unstages the selection in the staged diff. An empty selection acts on the hunk at the cursor. |
 | `Merge (git)` | `5` | Lists local branches, Enter merges the selected branch, `a` aborts the merge |
 
-The Diff (write) surface loads the raw unified diff with
-`RepositorySession::worktree_unified_diff`. It parses the hunks with
-`diff::paged_hunks` and keeps a flat row list plus a row-to-hunk map. A
-selected row has a blue background. The cursor row has a stronger blue
-background. The header shows the cursor row and the selected line count.
+The Diff (write) surface parses the current mode with `diff::paged_hunks`. It
+keeps a flat row list plus a row-to-hunk map. A selected row has a blue
+background. The cursor row has a stronger blue background. The header shows
+the mode (`unstaged` or `staged`), the path, the cursor row, and the selected
+line count. The key hint line shows `t` and the action for the current mode.
 
-The staging path uses the existing `stage_patch` adapter. New helpers in
-`core/src/write_ops.rs` build the patch:
+The staging path uses `stage_patch`. The unstaging path uses `unstage_patch`.
+New helpers in `core/src/write_ops.rs` build and apply the patches:
 
 | API | Role |
 |---|---|
-| `worktree_unified_diff(repo, path)` | Runs `git diff --no-ext-diff --no-color HEAD -- path` |
+| `unstaged_unified_diff(repo, path)` | Runs `git diff --no-ext-diff --no-color -- path` (index to work tree) |
+| `cached_unified_diff(repo, path)` | Runs `git diff --cached --no-ext-diff --no-color -- path` (HEAD to index) |
+| `worktree_unified_diff(repo, path)` | Runs `git diff --no-ext-diff --no-color HEAD -- path` and keeps staged and unstaged changes |
 | `unified_patch_for_hunk(path, hunk)` | Builds `diff --git` / `---` / `+++` / `@@` plus all hunk lines |
 | `unified_patch_for_selected_lines(path, hunk, selected)` | Keeps selected added lines, turns unselected removed lines into context, drops unselected added lines, and recalculates the `@@` counts |
+| `unified_unstage_patch_for_selected_lines(path, hunk, selected)` | Keeps selected lines, turns unselected added lines into context, drops unselected removed lines, and keeps the HEAD and index start rows |
+| `unstage_patch(repo, patch)` | Runs `git apply --cached --reverse -` and reports the same error shapes as `stage_patch` |
 
-`RepositorySession` adds `worktree_unified_diff`,
-`stage_hunk_from_worktree`, and `stage_lines_from_worktree`. The last two
-parse the work-tree diff, build the patch, and call `stage_patch`. An empty
-line selection returns an error, so the UI stages the whole hunk at the
-cursor instead.
+`RepositorySession` adds `unstaged_unified_diff`, `cached_unified_diff`,
+`stage_hunk_from_worktree`, `stage_lines_from_worktree`,
+`unstage_hunk_from_index`, and `unstage_lines_from_index`. The staging methods
+read the index to work-tree diff, so an earlier staged hunk does not shift the
+line numbers of the next patch. The unstaging methods read the HEAD to index
+diff and apply the patch in reverse. An empty line selection or an
+out-of-range index returns `RepoError::Format`, so the UI acts on the hunk at
+the cursor instead.
 
 
 Tab cycles `Status`, `Commit log`, `Commit diff`, `Diff (write)`,
@@ -100,19 +107,33 @@ The merge tests cover a created merge commit with `-m`, an
 ```
 cargo test -p rebased-core --lib
 ```
-140 tests passed; 0 failed. The line and hunk staging tests are:
+145 tests passed; 0 failed on 2026-12-08. The line and hunk staging and
+unstaging tests are:
 
 - `stage_hunk_from_worktree_stages_one_of_two_hunks`
 - `stage_lines_from_worktree_stages_one_change_of_a_hunk`
 - `stage_lines_from_worktree_rejects_an_empty_selection`
 - `session_stages_a_hunk_from_the_worktree`
+- `unstage_hunk_from_index_restores_one_of_two_hunks`
+- `unstage_lines_from_index_restores_one_change_of_a_hunk`
+- `unstage_lines_from_index_handles_one_selected_line`
+- `unstage_lines_from_index_rejects_an_empty_or_out_of_range_selection`
+- `session_stages_then_unstages_the_same_hunk`
 
-These tests change two hunks of a 24-line file: one hunk inserts a line and
+The stage tests change two hunks of a 24-line file: one hunk inserts a line and
 another hunk replaces a line. The test stages one hunk, then asserts that
 `git show :path` and `git diff --cached` hold only that hunk. It stages the
-second hunk after the first, so the index line numbers shift. One test stages
-one replacement in a hunk that has two replacements. One test rejects an
-empty selection and an out-of-range index.
+remaining hunk next, so the diff shrinks. One test stages one replacement in a
+hunk that has two replacements. One test rejects an empty selection and an
+out-of-range index.
+
+The unstage tests stage the whole file, unstage one hunk, and assert the
+remaining `git diff --cached` and index content. One test unstages one
+replacement in a hunk that has two replacements. One test unstages a single
+added line. One test rejects an empty selection, an out-of-range index, and a
+missing hunk. The round-trip test stages a hunk and then unstages the same
+hunk, so the cached diff for the path is empty and the work tree stays
+changed.
 
 ```
 cargo check -p rebased-app
@@ -139,4 +160,10 @@ are listed in [m3-write-ui-screenshots.md](./m3-write-ui-screenshots.md).
 
 Lavapipe shots of Diff (write) line and hunk selection staging are in
 [m3-hunk-stage-screenshots.md](./m3-hunk-stage-screenshots.md).
+
+## Line/hunk unstage screenshots
+
+Screenshots of the staged mode and the `u` unstage action may follow. The
+surface uses the same row, cursor, and selection model as staging.
+
 
