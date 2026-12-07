@@ -15,3 +15,6 @@ Oracle commit: `578a2c695f5f8696fbc2da4754474493e6e918eb`.
 | AS-006 / AS-007 | — | Still open |
 
 Category rule: AS-003–AS-007 must become one row per asset before clearance into a UI prototype.
+
+| AS-006 | `platform/platform-resources/src/themes/*Scheme*.xml` | Editor schemes sourced; not font clearance |
+| AS-007 | — | **source gap**: no language-pack tree in sparse Rebased layout |

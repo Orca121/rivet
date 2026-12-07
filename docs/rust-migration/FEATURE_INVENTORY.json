@@ -8,7 +8,8 @@
     "matrix_rows": 93,
     "exported_items": 0,
     "complete": false,
-    "note": null
+    "note": null,
+    "static_note": "Static plugin_xml counts only. Not a live original-IDE runtime export. Original Rebased/IntelliJ cannot be built or run on this sparse Linux engineering host."
   },
   "sources": [
     {
@@ -16,14 +17,14 @@
       "path": "plugins/git4idea/backend/resources/intellij.vcs.git.backend.xml",
       "actions": 125,
       "groups": 44,
-      "note": "static count"
+      "note": "static recount 2026-12-07"
     },
     {
       "kind": "plugin_xml",
       "path": "plugins/git4idea/frontend/resources/intellij.vcs.git.frontend.xml",
       "actions": 1,
       "groups": 2,
-      "note": "static count"
+      "note": "static recount 2026-12-07"
     },
     {
       "kind": "plugin_xml",
@@ -57,7 +58,14 @@
       "path": "plugins/git4idea/localHistory/resources/intellij.vcs.git.localHistory.xml",
       "actions": 0,
       "groups": 2,
-      "note": "static seed 2026-12-07; wires LocalHistory into Git UI; not a runtime export"
+      "note": "static seed 2026-12-07"
+    },
+    {
+      "kind": "plugin_xml",
+      "path": "plugins/git4idea/shared/resources/intellij.vcs.git.shared.xml",
+      "actions": 9,
+      "groups": 6,
+      "note": "static seed 2026-12-07"
     }
   ],
   "items": []
