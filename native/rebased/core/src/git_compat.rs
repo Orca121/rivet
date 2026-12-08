@@ -1831,10 +1831,12 @@ mod tests {
         init_repo(repo.path(), None, None).expect("git init in a fresh directory");
         std::fs::write(repo.path().join("a.txt"), "a\n").expect("write a.txt");
         commit_all(repo.path(), "racy source");
-        std::fs::write(repo.path().join("a.txt"), "a\nb\n").expect("write a second line");
 
         let mut racy = 0;
-        for _ in 0..5 {
+        for attempt in 0..5 {
+            // Rewrite the file each round. Its modification time then shares
+            // the second of the index write on a slow process start.
+            std::fs::write(repo.path().join("a.txt"), format!("a\nb\n{attempt}\n")).expect("write a change");
             raw_git(repo.path(), &["add", "a.txt"]);
             let index = detect_index(repo.path()).unwrap().expect("the index is present");
             racy = index.racy_entries;
