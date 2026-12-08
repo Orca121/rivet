@@ -17,6 +17,7 @@ pub mod merge;
 pub mod query_index;
 pub mod refresh;
 pub mod repo;
+pub mod settings;
 pub mod topology;
 pub mod write_ops;
 
@@ -40,6 +41,7 @@ pub use merge::{merge, MergeError, MergeHunk, MergeResult, Resolution};
 pub use query_index::{IndexRecord, IndexStats, QueryFilter, QueryIndex, QueryPage};
 pub use refresh::{refresh_plan, snapshot, RefTip, RefreshPlan, RepoSnapshot};
 pub use repo::{CommitDetail, CommitSummary, RepoDiff, RepoDiffLine, RepoError, RepositorySession, StatusEntry};
+pub use settings::{default_path, resolve_repository, Settings};
 pub use topology::{disk_topology, DiskTopology, PackInfo};
 pub use write_ops::{
     abort_merge, cached_unified_diff, conflicted_paths, create_branch, create_commit, detect_credential_ssh, list_branches, merge_branch,

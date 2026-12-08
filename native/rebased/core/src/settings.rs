@@ -1,0 +1,241 @@
+//! Plain-text settings and repository discovery for the Rebased app.
+//!
+//! The module uses the standard library only. A settings file holds one
+//! `key=value` pair per line. Unknown keys are ignored, so a newer file does
+//! not break an older build.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+/// Settings that the MVP exposes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Settings {
+    /// Show the commit log in the editor area. False puts it in a tool window.
+    pub log_in_editor: bool,
+    /// Store project settings in the project root. False uses the config dir.
+    pub store_project_settings: bool,
+    /// Index project files for search.
+    pub enable_indexing: bool,
+    /// Recently opened repositories, most recent first.
+    pub recent: Vec<PathBuf>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            log_in_editor: true,
+            store_project_settings: true,
+            enable_indexing: true,
+            recent: Vec::new(),
+        }
+    }
+}
+
+/// The path of the settings file.
+///
+/// `REBASED_CONFIG` wins. On Windows the file is under `%APPDATA%`, elsewhere
+/// under `$XDG_CONFIG_HOME` or `$HOME/.config`.
+pub fn default_path() -> PathBuf {
+    if let Some(path) = std::env::var_os("REBASED_CONFIG") {
+        return PathBuf::from(path);
+    }
+    if let Some(app_data) = std::env::var_os("APPDATA") {
+        return PathBuf::from(app_data).join("Rebased").join("settings.txt");
+    }
+    if let Some(config) = std::env::var_os("XDG_CONFIG_HOME") {
+        return PathBuf::from(config).join("rebased").join("settings.txt");
+    }
+    if let Some(home) = std::env::var_os("HOME") {
+        return PathBuf::from(home).join(".config").join("rebased").join("settings.txt");
+    }
+    std::env::temp_dir().join("rebased_settings.txt")
+}
+
+impl Settings {
+    /// Read a settings file. A missing file gives the defaults.
+    pub fn load(path: &Path) -> Self {
+        let text = match fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(_) => return Self::default(),
+        };
+        Self::parse(&text)
+    }
+
+    /// Read the default settings file.
+    pub fn load_default() -> Self {
+        Self::load(&default_path())
+    }
+
+    /// Parse the text form.
+    pub fn parse(text: &str) -> Self {
+        let mut settings = Self::default();
+        let mut recent: Vec<PathBuf> = Vec::new();
+        for line in text.lines() {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let Some((key, value)) = line.split_once('=') else {
+                continue;
+            };
+            match key.trim() {
+                "log_in_editor" => settings.log_in_editor = parse_bool(value),
+                "store_project_settings" => settings.store_project_settings = parse_bool(value),
+                "enable_indexing" => settings.enable_indexing = parse_bool(value),
+                "recent" => {
+                    let path = PathBuf::from(value.trim());
+                    if !path.as_os_str().is_empty() && !recent.contains(&path) {
+                        recent.push(path);
+                    }
+                }
+                _ => {}
+            }
+        }
+        settings.recent = recent.into_iter().take(10).collect();
+        settings
+    }
+
+    /// Render the text form.
+    pub fn render(&self) -> String {
+        let mut text = String::new();
+        text.push_str(&format!("log_in_editor={}\n", self.log_in_editor));
+        text.push_str(&format!("store_project_settings={}\n", self.store_project_settings));
+        text.push_str(&format!("enable_indexing={}\n", self.enable_indexing));
+        for path in &self.recent {
+            text.push_str(&format!("recent={}\n", path.display()));
+        }
+        text
+    }
+
+    /// Write the file and create its directory.
+    pub fn save(&self, path: &Path) -> Result<(), String> {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).map_err(|error| format!("create {}: {error}", parent.display()))?;
+        }
+        fs::write(path, self.render()).map_err(|error| format!("write {}: {error}", path.display()))
+    }
+
+    /// Add a path to the recent list. Keep the newest ten entries.
+    pub fn push_recent(&mut self, path: PathBuf) {
+        self.recent.retain(|existing| existing != &path);
+        self.recent.insert(0, path);
+        self.recent.truncate(10);
+    }
+}
+
+fn parse_bool(value: &str) -> bool {
+    !matches!(value.trim().to_ascii_lowercase().as_str(), "false" | "0" | "off" | "no")
+}
+
+/// Resolve the repository to open.
+///
+/// The order is: the command-line path, `REBASED_REPO`, then the current
+/// directory or one of its parents. A candidate must hold a `.git` entry.
+pub fn resolve_repository(cli: Option<&str>, env_repo: Option<&str>, cwd: Option<&Path>) -> Option<PathBuf> {
+    if let Some(path) = cli.filter(|value| !value.is_empty()) {
+        let path = PathBuf::from(path);
+        if is_repository(&path) {
+            return Some(path);
+        }
+    }
+    if let Some(path) = env_repo.filter(|value| !value.is_empty()) {
+        let path = PathBuf::from(path);
+        if is_repository(&path) {
+            return Some(path);
+        }
+    }
+    let mut current = cwd?;
+    loop {
+        if is_repository(current) {
+            return Some(current.to_path_buf());
+        }
+        current = current.parent()?;
+    }
+}
+
+/// True when `path` has a `.git` directory or file.
+pub fn is_repository(path: &Path) -> bool {
+    path.join(".git").exists()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn temp_dir(label: &str) -> PathBuf {
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        let count = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let path = std::env::temp_dir().join(format!("rebased_settings_{label}_{}_{count}_{nanos}", std::process::id()));
+        fs::create_dir_all(&path).unwrap();
+        path
+    }
+
+    #[test]
+    fn render_and_parse_round_trip() {
+        let mut settings = Settings::default();
+        settings.log_in_editor = false;
+        settings.store_project_settings = false;
+        settings.push_recent(PathBuf::from("/one"));
+        settings.push_recent(PathBuf::from("/two"));
+        let text = settings.render();
+        assert_eq!(Settings::parse(&text), settings);
+    }
+
+    #[test]
+    fn unknown_keys_and_blank_lines_are_ignored() {
+        let parsed = Settings::parse("\n# note\nfuture=1\nenable_indexing=false\n");
+        assert!(!parsed.enable_indexing);
+        assert!(parsed.log_in_editor);
+    }
+
+    #[test]
+    fn recent_list_deduplicates_and_keeps_ten() {
+        let mut settings = Settings::default();
+        for index in 0..12 {
+            settings.push_recent(PathBuf::from(format!("/repo{index}")));
+        }
+        settings.push_recent(PathBuf::from("/repo5"));
+        assert_eq!(settings.recent.len(), 10);
+        assert_eq!(settings.recent[0], PathBuf::from("/repo5"));
+        assert_eq!(settings.recent.iter().filter(|path| *path == Path::new("/repo5")).count(), 1);
+    }
+
+    #[test]
+    fn save_and_load_a_file() {
+        let dir = temp_dir("file");
+        let path = dir.join("settings.txt");
+        let mut settings = Settings::default();
+        settings.enable_indexing = false;
+        settings.push_recent(PathBuf::from("/repo"));
+        settings.save(&path).unwrap();
+        assert_eq!(Settings::load(&path), settings);
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn resolve_prefers_the_command_line_then_env_then_ancestor() {
+        let dir = temp_dir("resolve");
+        let repo = dir.join("repo");
+        fs::create_dir_all(repo.join(".git")).unwrap();
+        let nested = repo.join("a/b");
+        fs::create_dir_all(&nested).unwrap();
+        assert_eq!(
+            resolve_repository(Some(repo.to_str().unwrap()), None, Some(&nested)),
+            Some(repo.clone())
+        );
+        assert_eq!(
+            resolve_repository(None, Some(repo.to_str().unwrap()), Some(&nested)),
+            Some(repo.clone())
+        );
+        assert_eq!(resolve_repository(None, None, Some(&nested)), Some(repo.clone()));
+        assert_eq!(resolve_repository(None, None, Some(&dir)), None);
+        assert_eq!(
+            resolve_repository(Some(dir.join("missing").to_str().unwrap()), None, Some(&nested)),
+            Some(repo)
+        );
+        fs::remove_dir_all(&dir).ok();
+    }
+}

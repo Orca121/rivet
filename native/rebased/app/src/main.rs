@@ -1,4 +1,4 @@
-//! GPUI vertical slice with M0 and M1 surfaces.
+//! GPUI application for the Rebased MVP.
 //!
 //! M0 surfaces:
 //! 1. A one-million-line virtual log. It has two layouts: an editor area and a
@@ -8,15 +8,17 @@
 //! 4. A three-way merge with a conflict resolution entry.
 //!
 //! M1 surfaces read a real repository through `RepositorySession`:
-//! `Status (git)`, `Commit log`, and `Commit diff`. The repository is the
-//! directory in the `REBASED_REPO` environment variable. Without it, the app
-//! creates a small temporary fixture with three commits.
+//! `Status (git)`, `Commit log`, and `Commit diff`.
 //!
 //! M3 write surfaces use the `RepositorySession` write adapters:
 //! `Diff (write)` shows the unstaged (index to work tree) diff of the selected
 //! status path, or the staged (HEAD to index) diff after `t`. `Merge (git)`
 //! lists local branches, merges a branch into HEAD, and aborts a merge. The
 //! Status surface stages, unstages, and commits.
+//!
+//! M4 surfaces open a repository from the command line, `REBASED_REPO` or the
+//! current directory, keep a recent list, show branches, edit a commit
+//! message, show credential and SSH facts, and edit the MVP settings.
 //!
 //! The data for every surface comes from `rebased-core`. The app crate holds
 //! only rendering and interaction.
@@ -27,24 +29,37 @@ use std::process::Command;
 
 use gpui::{
     div, prelude::*, px, rgb, size, uniform_list, App, Application, Bounds, Context, FocusHandle, Focusable, KeyDownEvent, ScrollHandle,
-    ScrollStrategy, SharedString, UniformListScrollHandle, Window, WindowBounds, WindowKind, WindowOptions,
+    ScrollStrategy, SharedString, UniformListScrollHandle, Window, WindowBounds, WindowOptions,
 };
 use rebased_core::{
-    diff_lines, init_repo, merge, paged_hunks, paged_rows, BranchInfo, CommitDetail, CommitSummary, DiffLine, LargeFile, MergeHunk,
-    MergeResult, MergeStatus, RepositorySession, Resolution, SampleFile, StatusEntry, VirtualLog, WriteMergeResult, DEFAULT_LOG_LINES,
+    default_path, diff_lines, init_repo, merge, paged_hunks, paged_rows, resolve_repository, BranchInfo, CommitDetail, CommitSummary,
+    CredentialSshFacts, DiffLine, LargeFile, MergeHunk, MergeResult, MergeStatus, RepositorySession, Resolution, SampleFile, Settings,
+    StatusEntry, VirtualLog, WriteMergeResult, DEFAULT_LOG_LINES,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Surface {
+    Welcome,
     Status,
     CommitLog,
     CommitDiff,
+    Commit,
+    Branches,
+    Credentials,
+    Settings,
     WriteDiff,
     WriteMerge,
     Log,
     Editor,
     Diff,
     Merge,
+}
+
+/// The text field that owns the keyboard.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum InputKind {
+    BranchName,
+    CommitMessage,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -152,7 +167,7 @@ fn merge_note(branch: &str, result: &WriteMergeResult) -> String {
 
 fn main() {
     Application::new().run(|cx: &mut App| {
-        let bounds = Bounds::centered(None, size(px(1920.0), px(1080.0)), cx);
+        let bounds = Bounds::centered(None, size(px(1280.0), px(800.0)), cx);
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -179,6 +194,12 @@ struct RootView {
     diff: Vec<DiffLine>,
     merge: MergeResult,
     git: GitPanel,
+    settings: Settings,
+    settings_path: PathBuf,
+    settings_selected: usize,
+    welcome_selected: usize,
+    input: Option<InputKind>,
+    input_text: String,
     focus_handle: FocusHandle,
     status_scroll: ScrollHandle,
     commit_scroll: UniformListScrollHandle,
@@ -217,50 +238,14 @@ struct GitPanel {
     merge_result_note: Option<String>,
     conflicted: Vec<String>,
     last_write_note: Option<String>,
+    credential_facts: Option<CredentialSshFacts>,
 }
 
 impl GitPanel {
-    fn load() -> Self {
-        let (repo_path, repo_source) = match std::env::var_os("REBASED_REPO") {
-            Some(path) => (PathBuf::from(path), "REBASED_REPO"),
-            None => match create_fixture() {
-                Ok(path) => (path, "temporary fixture"),
-                Err(error) => {
-                    return Self {
-                        repo_path: PathBuf::from("<fixture failed>"),
-                        repo_source: "temporary fixture",
-                        session: None,
-                        error: Some(error),
-                        status: Vec::new(),
-                        status_selected: None,
-                        commits: Vec::new(),
-                        log_total: 0,
-                        log_start: 0,
-                        selected: None,
-                        detail: None,
-                        diff: Vec::new(),
-                        diff_page: None,
-                        write_message: "m3 write commit".to_string(),
-                        write_diff: Vec::new(),
-                        write_diff_path: None,
-                        write_diff_raw: String::new(),
-                        write_diff_staged: false,
-                        write_line_map: Vec::new(),
-                        write_diff_cursor: 0,
-                        write_selected_lines: HashSet::new(),
-                        branches: Vec::new(),
-                        merge_selected: None,
-                        merge_result_note: None,
-                        conflicted: Vec::new(),
-                        last_write_note: None,
-                    };
-                }
-            },
-        };
-
-        let mut panel = Self {
-            repo_path,
-            repo_source,
+    fn empty() -> Self {
+        Self {
+            repo_path: PathBuf::new(),
+            repo_source: "welcome",
             session: None,
             error: None,
             status: Vec::new(),
@@ -272,7 +257,7 @@ impl GitPanel {
             detail: None,
             diff: Vec::new(),
             diff_page: None,
-            write_message: "m3 write commit".to_string(),
+            write_message: String::new(),
             write_diff: Vec::new(),
             write_diff_path: None,
             write_diff_raw: String::new(),
@@ -285,8 +270,15 @@ impl GitPanel {
             merge_result_note: None,
             conflicted: Vec::new(),
             last_write_note: None,
-        };
-        match RepositorySession::open(&panel.repo_path) {
+            credential_facts: None,
+        }
+    }
+
+    fn open(path: &Path, source: &'static str) -> Self {
+        let mut panel = Self::empty();
+        panel.repo_path = path.to_path_buf();
+        panel.repo_source = source;
+        match RepositorySession::open(path) {
             Ok(session) => {
                 panel.session = Some(session);
                 panel.refresh();
@@ -294,6 +286,44 @@ impl GitPanel {
             Err(error) => panel.error = Some(error.to_string()),
         }
         panel
+    }
+
+    /// Load the local branches and the read-only credential facts.
+    fn load_credentials(&mut self) {
+        let Some(session) = self.session.clone() else {
+            return;
+        };
+        match session.credential_ssh_facts() {
+            Ok(facts) => self.credential_facts = Some(facts),
+            Err(error) => self.last_write_note = Some(format!("credentials: {error}")),
+        }
+    }
+
+    /// Switch to a branch by name and refresh every surface.
+    fn switch_to_branch(&mut self, name: &str) {
+        let Some(session) = self.session.clone() else {
+            return;
+        };
+        self.last_write_note = Some(match session.switch_branch(name) {
+            Ok(()) => format!("switched to {name}"),
+            Err(error) => format!("switch {name}: {error}"),
+        });
+        self.refresh();
+        self.load_branches();
+    }
+
+    /// Create a branch from HEAD and switch to it.
+    fn create_and_switch_branch(&mut self, name: &str) {
+        let Some(session) = self.session.clone() else {
+            return;
+        };
+        let note = match session.create_branch(name, None).and_then(|_| session.switch_branch(name)) {
+            Ok(()) => format!("created {name}"),
+            Err(error) => format!("create {name}: {error}"),
+        };
+        self.last_write_note = Some(note);
+        self.refresh();
+        self.load_branches();
     }
 
     fn refresh(&mut self) {
@@ -869,15 +899,45 @@ impl RootView {
             Ok((f, n)) => (Some(f), n),
             Err(_) => (None, 0),
         };
+
+        let settings_path = default_path();
+        let mut settings = Settings::load(&settings_path);
+        let cli = std::env::args().nth(1);
+        let env_repo = std::env::var("REBASED_REPO").ok();
+        let cwd = std::env::current_dir().ok();
+        let mut resolved = resolve_repository(cli.as_deref(), env_repo.as_deref(), cwd.as_deref());
+        if resolved.is_none() && std::env::var_os("REBASED_FIXTURE").is_some() {
+            resolved = create_fixture().ok();
+        }
+        let (git, surface) = match resolved {
+            Some(path) => {
+                settings.push_recent(path.clone());
+                settings.save(&settings_path).ok();
+                (GitPanel::open(&path, "repository"), Surface::Status)
+            }
+            None => (GitPanel::empty(), Surface::Welcome),
+        };
+        let log_layout = if settings.log_in_editor {
+            LogLayout::EditorArea
+        } else {
+            LogLayout::ToolWindow
+        };
+
         RootView {
-            surface: Surface::Status,
-            log_layout: LogLayout::EditorArea,
+            surface,
+            log_layout,
             log: VirtualLog::new(DEFAULT_LOG_LINES),
             editor,
             editor_bytes,
             diff: diff_lines(DIFF_OLD, DIFF_NEW),
             merge: merge(MERGE_BASE, MERGE_OURS, MERGE_THEIRS),
-            git: GitPanel::load(),
+            git,
+            settings,
+            settings_path,
+            settings_selected: 0,
+            welcome_selected: 0,
+            input: None,
+            input_text: String::new(),
             focus_handle: cx.focus_handle(),
             status_scroll: ScrollHandle::new(),
             commit_scroll: UniformListScrollHandle::new(),
@@ -889,32 +949,39 @@ impl RootView {
 
     fn set_surface(&mut self, surface: Surface, cx: &mut Context<Self>) {
         self.surface = surface;
+        if surface != Surface::Commit {
+            self.input = None;
+            self.input_text.clear();
+        }
         match surface {
             Surface::WriteDiff => self.git.sync_write_diff(),
             Surface::WriteMerge => self.git.enter_write_merge(),
+            Surface::Commit => {
+                self.input = Some(InputKind::CommitMessage);
+                self.input_text = self.git.write_message.clone();
+            }
+            Surface::Branches => self.git.load_branches(),
+            Surface::Credentials => self.git.load_credentials(),
             _ => {}
         }
         cx.notify();
     }
 
-    /// Handle one key press of the navigation and write model.
+    /// Handle one key press of the navigation, write and settings model.
     ///
     /// Bindings: `1` Status, `2` Commit log, `3` Commit diff, `4` Diff
-    /// (write), `5` Merge (git). Tab cycles Status, Commit log, Commit diff,
-    /// Diff (write), Merge (git), and back to Status. Up/Down or `k`/`j`
-    /// move the selection or the write cursor. Home/End jump to the first or
-    /// last row. PageUp/PageDown page. Enter opens the selected commit in
-    /// Commit diff and merges the selected branch in Merge (git). On Status,
-    /// `s` stages the selected path, `u` unstages it, and `c` commits the
-    /// index with `write_message`. On Diff (write), `t` toggles the unstaged
-    /// and the staged diff, Space toggles the line at the cursor, `h` selects
-    /// every changed line of the hunk, `s` stages the selection (an empty
-    /// selection stages the hunk at the cursor), and `u` unstages the
-    /// selection in the staged diff. On Merge (git), `a` aborts the merge.
+    /// (write), `5` Merge (git), `6` Commit, `7` Branches, `8` Credentials,
+    /// `9` Settings. Tab cycles the repository surfaces. Up/Down or `k`/`j`
+    /// move the selection. Enter opens the selected item. On Branches, `n`
+    /// starts a new branch name. On Settings, Space toggles the selected row.
     /// Escape returns to the parent surface.
     fn handle_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
         let modifiers = event.keystroke.modifiers;
         if modifiers.control || modifiers.alt || modifiers.platform {
+            return;
+        }
+        if self.input.is_some() {
+            self.handle_input_key(event, cx);
             return;
         }
         match event.keystroke.key.as_str() {
@@ -923,13 +990,24 @@ impl RootView {
             "3" => self.set_surface(Surface::CommitDiff, cx),
             "4" => self.set_surface(Surface::WriteDiff, cx),
             "5" => self.set_surface(Surface::WriteMerge, cx),
+            "6" => self.set_surface(Surface::Commit, cx),
+            "7" => self.set_surface(Surface::Branches, cx),
+            "8" => self.set_surface(Surface::Credentials, cx),
+            "9" => self.set_surface(Surface::Settings, cx),
+            "0" => self.set_surface(Surface::Log, cx),
+            "e" => self.set_surface(Surface::Editor, cx),
+            "d" => self.set_surface(Surface::Diff, cx),
+            "m" => self.set_surface(Surface::Merge, cx),
             "tab" => {
                 let next = match self.surface {
                     Surface::Status => Surface::CommitLog,
                     Surface::CommitLog => Surface::CommitDiff,
-                    Surface::CommitDiff => Surface::WriteDiff,
+                    Surface::CommitDiff => Surface::Commit,
+                    Surface::Commit => Surface::WriteDiff,
                     Surface::WriteDiff => Surface::WriteMerge,
-                    Surface::WriteMerge => Surface::Status,
+                    Surface::WriteMerge => Surface::Branches,
+                    Surface::Branches => Surface::Credentials,
+                    Surface::Credentials => Surface::Settings,
                     _ => Surface::Status,
                 };
                 self.set_surface(next, cx);
@@ -949,6 +1027,7 @@ impl RootView {
                 _ => self.move_selection(20, cx),
             },
             "enter" => match self.surface {
+                Surface::Welcome => self.open_selected_recent(cx),
                 Surface::CommitLog => {
                     if let Some(index) = self.git.selected {
                         self.git.load_commit(index);
@@ -963,8 +1042,16 @@ impl RootView {
                     self.git.merge_selected_branch();
                     cx.notify();
                 }
+                Surface::Branches => self.switch_selected_branch(cx),
+                Surface::Settings => self.toggle_setting(self.settings_selected, cx),
                 _ => {}
             },
+            "n" if self.surface == Surface::Branches => {
+                self.input = Some(InputKind::BranchName);
+                self.input_text.clear();
+                cx.notify();
+            }
+            "space" if self.surface == Surface::Settings => self.toggle_setting(self.settings_selected, cx),
             "s" if self.surface == Surface::Status => {
                 self.git.stage_selected();
                 cx.notify();
@@ -1003,11 +1090,106 @@ impl RootView {
             }
             "escape" => match self.surface {
                 Surface::CommitDiff => self.set_surface(Surface::CommitLog, cx),
-                Surface::WriteDiff | Surface::WriteMerge => self.set_surface(Surface::Status, cx),
+                Surface::Commit
+                | Surface::Branches
+                | Surface::Credentials
+                | Surface::Settings
+                | Surface::WriteDiff
+                | Surface::WriteMerge => self.set_surface(Surface::Status, cx),
                 _ => {}
             },
             _ => {}
         }
+    }
+
+    /// Handle keys while a text field owns the keyboard.
+    fn handle_input_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+        match event.keystroke.key.as_str() {
+            "escape" => {
+                self.input = None;
+                self.input_text.clear();
+            }
+            "enter" => {
+                let kind = self.input.take();
+                let text = self.input_text.trim().to_string();
+                self.input_text.clear();
+                match kind {
+                    Some(InputKind::BranchName) => {
+                        if !text.is_empty() {
+                            self.git.create_and_switch_branch(&text);
+                        }
+                        self.set_surface(Surface::Branches, cx);
+                    }
+                    Some(InputKind::CommitMessage) => {
+                        if !text.is_empty() {
+                            self.git.write_message = text;
+                            self.git.commit_index();
+                        }
+                        self.set_surface(Surface::Status, cx);
+                    }
+                    None => {}
+                }
+            }
+            "backspace" => {
+                self.input_text.pop();
+            }
+            "space" => self.input_text.push(' '),
+            _ => {
+                if let Some(text) = &event.keystroke.key_char {
+                    if !text.is_empty() && !text.chars().any(char::is_control) {
+                        self.input_text.push_str(text);
+                    }
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    /// Open the selected recent repository from the Welcome surface.
+    fn open_selected_recent(&mut self, cx: &mut Context<Self>) {
+        let Some(path) = self.settings.recent.get(self.welcome_selected).cloned() else {
+            return;
+        };
+        self.open_repository(path, cx);
+    }
+
+    /// Open a repository path and remember it in the recent list.
+    fn open_repository(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        self.git = GitPanel::open(&path, "recent");
+        self.settings.push_recent(path);
+        let _ = self.settings.save(&self.settings_path);
+        self.set_surface(Surface::Status, cx);
+    }
+
+    /// Switch to the selected branch and refresh the list.
+    fn switch_selected_branch(&mut self, cx: &mut Context<Self>) {
+        let Some(index) = self.git.merge_selected else {
+            return;
+        };
+        let Some(branch) = self.git.branches.get(index).cloned() else {
+            return;
+        };
+        self.git.switch_to_branch(&branch.name);
+        cx.notify();
+    }
+
+    /// Toggle one MVP setting and save the file.
+    fn toggle_setting(&mut self, index: usize, cx: &mut Context<Self>) {
+        match index {
+            0 => {
+                self.settings.log_in_editor = !self.settings.log_in_editor;
+                self.log_layout = if self.settings.log_in_editor {
+                    LogLayout::EditorArea
+                } else {
+                    LogLayout::ToolWindow
+                };
+            }
+            1 => self.settings.store_project_settings = !self.settings.store_project_settings,
+            2 => self.settings.enable_indexing = !self.settings.enable_indexing,
+            _ => {}
+        }
+        let _ = self.settings.save(&self.settings_path);
+        cx.notify();
     }
 
     fn move_selection(&mut self, delta: isize, cx: &mut Context<Self>) {
@@ -1046,6 +1228,28 @@ impl RootView {
                 self.merge_scroll.scroll_to_item(next);
                 cx.notify();
             }
+            Surface::Branches => {
+                if self.git.branches.is_empty() {
+                    return;
+                }
+                let current = self.git.merge_selected.unwrap_or(0) as isize;
+                let next = (current + delta).clamp(0, self.git.branches.len() as isize - 1) as usize;
+                self.git.merge_selected = Some(next);
+                cx.notify();
+            }
+            Surface::Welcome => {
+                if self.settings.recent.is_empty() {
+                    return;
+                }
+                let current = self.welcome_selected as isize;
+                self.welcome_selected = (current + delta).clamp(0, self.settings.recent.len() as isize - 1) as usize;
+                cx.notify();
+            }
+            Surface::Settings => {
+                let current = self.settings_selected as isize;
+                self.settings_selected = (current + delta).clamp(0, 2) as usize;
+                cx.notify();
+            }
             _ => {}
         }
     }
@@ -1078,6 +1282,24 @@ impl RootView {
                 let index = if to_end { self.git.branches.len() - 1 } else { 0 };
                 self.git.merge_selected = Some(index);
                 self.merge_scroll.scroll_to_item(index);
+                cx.notify();
+            }
+            Surface::Branches => {
+                if self.git.branches.is_empty() {
+                    return;
+                }
+                self.git.merge_selected = Some(if to_end { self.git.branches.len() - 1 } else { 0 });
+                cx.notify();
+            }
+            Surface::Welcome => {
+                if self.settings.recent.is_empty() {
+                    return;
+                }
+                self.welcome_selected = if to_end { self.settings.recent.len() - 1 } else { 0 };
+                cx.notify();
+            }
+            Surface::Settings => {
+                self.settings_selected = if to_end { 2 } else { 0 };
                 cx.notify();
             }
             _ => {}
@@ -1164,123 +1386,74 @@ impl RootView {
     fn toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .flex()
-            .items_center()
-            .gap_2()
+            .flex_col()
+            .w_full()
+            .gap_1()
             .px_2()
-            .h(px(40.0))
-            .flex_none()
+            .py_1()
             .bg(rgb(0x252526))
-            .child(Self::surface_button(
-                "Status (git)",
-                Surface::Status,
-                self.surface == Surface::Status,
-                cx,
-            ))
-            .child(Self::surface_button(
-                "Commit log",
-                Surface::CommitLog,
-                self.surface == Surface::CommitLog,
-                cx,
-            ))
-            .child(Self::surface_button(
-                "Commit diff",
-                Surface::CommitDiff,
-                self.surface == Surface::CommitDiff,
-                cx,
-            ))
-            .child(Self::surface_button(
-                "Diff (write)",
-                Surface::WriteDiff,
-                self.surface == Surface::WriteDiff,
-                cx,
-            ))
-            .child(Self::surface_button(
-                "Merge (git)",
-                Surface::WriteMerge,
-                self.surface == Surface::WriteMerge,
-                cx,
-            ))
-            .child(Self::surface_button(
-                "Log (synthetic)",
-                Surface::Log,
-                self.surface == Surface::Log,
-                cx,
-            ))
-            .child(Self::surface_button(
-                "10 MB editor",
-                Surface::Editor,
-                self.surface == Surface::Editor,
-                cx,
-            ))
-            .child(Self::surface_button(
-                "Diff (sample)",
-                Surface::Diff,
-                self.surface == Surface::Diff,
-                cx,
-            ))
-            .child(Self::surface_button("Merge", Surface::Merge, self.surface == Surface::Merge, cx))
             .child(
                 div()
-                    .id("layout-editor")
-                    .px_2()
-                    .cursor_pointer()
-                    .rounded_sm()
-                    .bg(if self.log_layout == LogLayout::EditorArea {
-                        rgb(0x0e639c)
-                    } else {
-                        rgb(0x333337)
-                    })
-                    .text_sm()
-                    .child("Log: editor area")
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.log_layout = LogLayout::EditorArea;
-                        this.surface = Surface::Log;
-                        cx.notify();
-                    })),
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .w_full()
+                    .child(Self::surface_button(
+                        "Status (git)",
+                        Surface::Status,
+                        self.surface == Surface::Status,
+                        cx,
+                    ))
+                    .child(Self::surface_button(
+                        "Commit log",
+                        Surface::CommitLog,
+                        self.surface == Surface::CommitLog,
+                        cx,
+                    ))
+                    .child(Self::surface_button(
+                        "Commit diff",
+                        Surface::CommitDiff,
+                        self.surface == Surface::CommitDiff,
+                        cx,
+                    ))
+                    .child(Self::surface_button("Commit", Surface::Commit, self.surface == Surface::Commit, cx)),
             )
             .child(
                 div()
-                    .id("layout-tool")
-                    .px_2()
-                    .cursor_pointer()
-                    .rounded_sm()
-                    .bg(if self.log_layout == LogLayout::ToolWindow {
-                        rgb(0x0e639c)
-                    } else {
-                        rgb(0x333337)
-                    })
-                    .text_sm()
-                    .child("Log: tool window")
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.log_layout = LogLayout::ToolWindow;
-                        this.surface = Surface::Log;
-                        cx.notify();
-                    })),
-            )
-            .child(
-                div()
-                    .id("open-tool-window")
-                    .px_2()
-                    .cursor_pointer()
-                    .rounded_sm()
-                    .bg(rgb(0x3a3d41))
-                    .text_sm()
-                    .child("Open Log OS tool window")
-                    .on_click(|_, _, cx: &mut App| {
-                        let bounds = Bounds::centered(None, size(px(900.0), px(420.0)), cx);
-                        let _ = cx.open_window(
-                            WindowOptions {
-                                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                                kind: WindowKind::PopUp,
-                                ..Default::default()
-                            },
-                            |_, cx| {
-                                cx.new(|_| LogToolWindow {
-                                    log: VirtualLog::new(DEFAULT_LOG_LINES),
-                                })
-                            },
-                        );
-                    }),
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .w_full()
+                    .child(Self::surface_button(
+                        "Diff (write)",
+                        Surface::WriteDiff,
+                        self.surface == Surface::WriteDiff,
+                        cx,
+                    ))
+                    .child(Self::surface_button(
+                        "Merge (git)",
+                        Surface::WriteMerge,
+                        self.surface == Surface::WriteMerge,
+                        cx,
+                    ))
+                    .child(Self::surface_button(
+                        "Branches",
+                        Surface::Branches,
+                        self.surface == Surface::Branches,
+                        cx,
+                    ))
+                    .child(Self::surface_button(
+                        "Credentials",
+                        Surface::Credentials,
+                        self.surface == Surface::Credentials,
+                        cx,
+                    ))
+                    .child(Self::surface_button(
+                        "Settings",
+                        Surface::Settings,
+                        self.surface == Surface::Settings,
+                        cx,
+                    )),
             )
     }
 
@@ -1302,14 +1475,37 @@ impl RootView {
     }
 
     fn content(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut container = div().flex().flex_col().flex_1().p_2().gap_2().bg(rgb(0x1e1e1e));
+        let mut container = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .overflow_hidden()
+            .p_2()
+            .gap_2()
+            .bg(rgb(0x1e1e1e));
         match self.surface {
             Surface::Status => {
                 container = container.child(self.status_panel(cx));
             }
-            Surface::CommitLog => {
-                container = container.child(self.commit_log_panel(cx));
-            }
+            Surface::CommitLog => match self.log_layout {
+                LogLayout::EditorArea => {
+                    container = container.child(self.commit_log_panel(cx));
+                }
+                LogLayout::ToolWindow => {
+                    container = container
+                        .child(div().text_sm().child("Commit diff in the editor area; the commit log is docked"))
+                        .child(div().h(px(200.0)).flex_none().overflow_hidden().child(self.commit_diff_panel(cx)))
+                        .child(
+                            div()
+                                .h(px(200.0))
+                                .flex_none()
+                                .border_1()
+                                .border_color(rgb(0x0e639c))
+                                .child(self.commit_log_panel(cx)),
+                        );
+                }
+            },
             Surface::CommitDiff => {
                 container = container.child(self.commit_diff_panel(cx));
             }
@@ -1348,6 +1544,21 @@ impl RootView {
                         );
                 }
             },
+            Surface::Welcome => {
+                container = container.child(self.welcome_panel(cx));
+            }
+            Surface::Commit => {
+                container = container.child(self.commit_panel());
+            }
+            Surface::Branches => {
+                container = container.child(self.branches_panel(cx));
+            }
+            Surface::Credentials => {
+                container = container.child(self.credentials_panel());
+            }
+            Surface::Settings => {
+                container = container.child(self.settings_panel(cx));
+            }
             Surface::Editor => {
                 container = container.child(self.editor_panel(cx));
             }
@@ -1359,6 +1570,215 @@ impl RootView {
             }
         }
         container
+    }
+
+    fn welcome_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut list = div().flex().flex_col().gap_1();
+        if self.settings.recent.is_empty() {
+            list = list.child(
+                div()
+                    .text_sm()
+                    .text_color(rgb(0x808080))
+                    .child("No recent repository. Pass a repository path on the command line."),
+            );
+        } else {
+            for (index, path) in self.settings.recent.iter().enumerate() {
+                let selected = index == self.welcome_selected;
+                list = list.child(
+                    div()
+                        .id(index)
+                        .px_2()
+                        .py_1()
+                        .rounded_sm()
+                        .bg(if selected { rgb(0x094771) } else { rgb(0x252526) })
+                        .text_sm()
+                        .child(path.display().to_string())
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.welcome_selected = index;
+                            this.open_selected_recent(cx);
+                        })),
+                );
+            }
+        }
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(div().text_lg().child("Rebased"))
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(rgb(0xcccccc))
+                    .child("Open a recent repository. Up/Down selects, Enter opens."),
+            )
+            .child(list)
+    }
+
+    fn commit_panel(&self) -> impl IntoElement {
+        let staged = self
+            .git
+            .status
+            .iter()
+            .filter(|entry| {
+                let code = entry.code();
+                code[0] != ' ' && code[0] != '?'
+            })
+            .count();
+        let message = if self.input_text.is_empty() {
+            "Type a commit message".to_string()
+        } else {
+            self.input_text.clone()
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(div().text_sm().child("Commit"))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(0x808080))
+                    .child("Type a message · Enter commits the index · Esc cancels"),
+            )
+            .child(div().px_2().py_2().border_1().border_color(rgb(0x3c3c3c)).text_sm().child(message))
+            .child(
+                div()
+                    .text_xs()
+                    .child(format!("staged paths: {staged} · repository: {}", self.git.repo_path.display())),
+            )
+            .child(div().text_xs().child(self.git.last_write_note.clone().unwrap_or_default()))
+    }
+
+    fn branches_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut list = div().flex().flex_col().gap_1();
+        if self.git.branches.is_empty() {
+            list = list.child(
+                div()
+                    .text_sm()
+                    .text_color(rgb(0x808080))
+                    .child("No local branch. Open a repository first."),
+            );
+        }
+        for (index, branch) in self.git.branches.iter().enumerate() {
+            let selected = self.git.merge_selected == Some(index);
+            let short = branch.oid.get(..7).unwrap_or(&branch.oid);
+            let marker = if branch.current { "*" } else { " " };
+            list = list.child(
+                div()
+                    .id(index)
+                    .px_2()
+                    .py_1()
+                    .rounded_sm()
+                    .bg(if selected { rgb(0x094771) } else { rgb(0x252526) })
+                    .text_sm()
+                    .child(format!("{marker} {:<24} {}", branch.name, short))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.git.merge_selected = Some(index);
+                        this.switch_selected_branch(cx);
+                    })),
+            );
+        }
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(div().text_sm().child("Branches"))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(0x808080))
+                    .child("Up/Down selects · Enter switches · n creates a branch · Esc returns"),
+            )
+            .child(list)
+            .child(div().text_xs().child(self.git.last_write_note.clone().unwrap_or_default()))
+    }
+
+    fn credentials_panel(&self) -> impl IntoElement {
+        let mut body = div().flex().flex_col().gap_1().text_sm();
+        match &self.git.credential_facts {
+            Some(facts) => {
+                body = body
+                    .child(format!(
+                        "credential.helper: {}",
+                        if facts.credential_helpers.is_empty() {
+                            "(none)".to_string()
+                        } else {
+                            facts.credential_helpers.join(", ")
+                        }
+                    ))
+                    .child(format!(
+                        "core.sshCommand: {}",
+                        facts.ssh_command.clone().unwrap_or_else(|| "(none)".to_string())
+                    ))
+                    .child(format!("SSH_AUTH_SOCK: {}", facts.ssh_agent_sock_present))
+                    .child(format!(
+                        "~/.ssh: {}",
+                        facts
+                            .ssh_dir
+                            .as_ref()
+                            .map(|path| path.display().to_string())
+                            .unwrap_or_else(|| "(none)".to_string())
+                    ))
+                    .child(format!(
+                        "ssh config: {} · known_hosts: {}",
+                        facts.ssh_config_present, facts.known_hosts_present
+                    ))
+                    .child(format!(
+                        "public keys: {}",
+                        if facts.public_key_names.is_empty() {
+                            "(none)".to_string()
+                        } else {
+                            facts.public_key_names.join(", ")
+                        }
+                    ));
+            }
+            None => body = body.child("Open a repository to read the credential and SSH facts."),
+        }
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(div().text_sm().child("Credentials and SSH"))
+            .child(body)
+    }
+
+    fn settings_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let rows = [
+            ("Show the log in the editor window", self.settings.log_in_editor),
+            ("Store project settings in the project root", self.settings.store_project_settings),
+            ("Enable indexing files for search", self.settings.enable_indexing),
+        ];
+        let mut list = div().flex().flex_col().gap_1();
+        for (index, (label, value)) in rows.iter().enumerate() {
+            let selected = index == self.settings_selected;
+            list = list.child(
+                div()
+                    .id(index)
+                    .px_2()
+                    .py_1()
+                    .rounded_sm()
+                    .bg(if selected { rgb(0x094771) } else { rgb(0x252526) })
+                    .text_sm()
+                    .child(format!("[{}] {label}", if *value { "x" } else { " " }))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.settings_selected = index;
+                        this.toggle_setting(index, cx);
+                    })),
+            );
+        }
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(div().text_sm().child("Settings"))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(0x808080))
+                    .child("Up/Down selects · Space toggles · Esc returns"),
+            )
+            .child(list)
+            .child(div().text_xs().child(format!("file: {}", self.settings_path.display())))
     }
 
     fn status_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -2074,6 +2494,7 @@ impl Render for RootView {
             .flex()
             .flex_col()
             .size_full()
+            .overflow_hidden()
             .bg(rgb(0x1e1e1e))
             .text_color(rgb(0xd4d4d4))
             .track_focus(&self.focus_handle)
@@ -2085,39 +2506,6 @@ impl Render for RootView {
 }
 
 /// A separate OS window that shows the Log in the tool-window layout.
-struct LogToolWindow {
-    log: VirtualLog,
-}
-
-impl Render for LogToolWindow {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .flex()
-            .flex_col()
-            .size_full()
-            .bg(rgb(0x252526))
-            .text_color(rgb(0xcccccc))
-            .child(div().px_2().text_sm().child("Log — OS tool window (WindowKind::PopUp)"))
-            .child(
-                div().flex_1().child(
-                    uniform_list(
-                        "tool-window-log",
-                        self.log.len(),
-                        cx.processor(|this, range: std::ops::Range<usize>, _, _| {
-                            let start = range.start;
-                            this.log
-                                .window(start, range.len())
-                                .into_iter()
-                                .enumerate()
-                                .map(|(k, line)| div().id(start + k).px_2().text_xs().child(line))
-                                .collect::<Vec<_>>()
-                        }),
-                    )
-                    .h_full(),
-                ),
-            )
-    }
-}
 
 #[cfg(test)]
 mod tests {
