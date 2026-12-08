@@ -814,7 +814,7 @@ fn run_git_with_env(repo: &Path, args: &[&str], envs: &[(&str, &str)]) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::git_compat::init_repo;
+    use crate::git_compat::{detect_index, init_repo};
     use std::process::Command;
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -884,7 +884,7 @@ mod tests {
         fn new(remote: &Path, label: &str) -> Self {
             let path = temp_path(label);
             let output = Command::new("git")
-                .args(["clone", "--quiet"])
+                .args(["-c", "core.autocrlf=false", "-c", "core.eol=lf", "clone", "--quiet"])
                 .arg(remote)
                 .arg(&path)
                 .output()
@@ -896,6 +896,8 @@ mod tests {
             );
             raw_git(&path, &["config", "user.name", "M3 Fixture"]);
             raw_git(&path, &["config", "user.email", "fixture@example.invalid"]);
+            raw_git(&path, &["config", "core.autocrlf", "false"]);
+            raw_git(&path, &["config", "core.eol", "lf"]);
             Self { path }
         }
 
@@ -1426,5 +1428,58 @@ mod tests {
         // Detection must not require a network; presence of keys is optional on the host.
         let _ = facts.ssh_agent_sock_present;
         let _ = facts.public_key_names;
+    }
+
+    #[test]
+    fn local_remote_push_fetch_and_pull_round_trip() {
+        let origin = TempBare::new("remote_round_trip");
+        let first = TempClone::new(origin.path(), "remote_first");
+        let branch = git_stdout(first.path(), &["symbolic-ref", "--short", "HEAD"]).unwrap();
+        fs::write(first.path().join("note.txt"), "one\n").unwrap();
+        stage_path(first.path(), "note.txt", false).unwrap();
+        create_commit(first.path(), "one").unwrap();
+        let pushed = push_branch(first.path(), "origin", &branch).unwrap();
+        assert_eq!(pushed.branch, branch);
+        assert_eq!(pushed.remote, "origin");
+        raw_git(origin.path(), &["symbolic-ref", "HEAD", &format!("refs/heads/{branch}")]);
+
+        let second = TempClone::new(origin.path(), "remote_second");
+        fs::write(first.path().join("note.txt"), "one\ntwo\n").unwrap();
+        stage_path(first.path(), "note.txt", true).unwrap();
+        create_commit(first.path(), "two").unwrap();
+        push_branch(first.path(), "origin", &branch).unwrap();
+
+        let tracking = format!("refs/remotes/origin/{branch}");
+        let fetched = fetch_remote(second.path(), "origin").unwrap();
+        assert_eq!(fetched.remote, "origin");
+        assert!(
+            fetched.updates.iter().any(|update| update.refname == tracking),
+            "fetch did not report {tracking}: {:?}",
+            fetched.updates
+        );
+
+        let pulled = pull_branch(second.path(), "origin", &branch).unwrap();
+        assert_eq!(pulled.status, MergeStatus::FastForward);
+        assert_eq!(fs::read_to_string(second.path().join("note.txt")).unwrap(), "one\ntwo\n");
+    }
+
+    #[test]
+    fn credential_fill_reports_the_user_and_presence_without_the_secret() {
+        let repo = TempRepo::new("cred_fill");
+        // An empty helper value clears the host helper chain.
+        raw_git(repo.path(), &["config", "--add", "credential.helper", ""]);
+        raw_git(
+            repo.path(),
+            &["config", "--add", "credential.helper", "!f() { echo username=bench; echo password=topsecret; }; f"],
+        );
+
+        let fill = credential_fill(repo.path(), "https", "example.invalid").unwrap();
+        assert_eq!(fill.username.as_deref(), Some("bench"));
+        assert!(fill.password_present);
+        assert!(!format!("{fill:?}").contains("topsecret"), "the result holds the secret: {fill:?}");
+
+        assert!(credential_fill(repo.path(), "", "example.invalid").is_err());
+        assert!(credential_fill(repo.path(), "https", "").is_err());
+        assert!(credential_fill(repo.path(), "https\nx", "example.invalid").is_err());
     }
 }

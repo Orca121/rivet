@@ -1832,19 +1832,24 @@ mod tests {
         std::fs::write(repo.path().join("a.txt"), "a\n").expect("write a.txt");
         commit_all(repo.path(), "racy source");
 
-        let mut racy = 0;
-        for attempt in 0..5 {
-            // Rewrite the file each round. Its modification time then shares
-            // the second of the index write on a slow process start.
-            std::fs::write(repo.path().join("a.txt"), format!("a\nb\n{attempt}\n")).expect("write a change");
-            raw_git(repo.path(), &["add", "a.txt"]);
-            let index = detect_index(repo.path()).unwrap().expect("the index is present");
-            racy = index.racy_entries;
-            if racy > 0 {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        }
+        raw_git(repo.path(), &["add", "a.txt"]);
+        // Git stores the file time in the entry and its own time in the index
+        // header. A slow process start can cross a second. Set the index time
+        // to the file time, so the racy condition is deterministic.
+        let file_time = std::fs::metadata(repo.path().join("a.txt"))
+            .expect("stat a.txt")
+            .modified()
+            .expect("file time");
+        let raw_index = raw_git(repo.path(), &["rev-parse", "--git-path", "index"]);
+        let index_path = if Path::new(&raw_index).is_absolute() {
+            PathBuf::from(&raw_index)
+        } else {
+            repo.path().join(&raw_index)
+        };
+        let index_file = std::fs::File::options().write(true).open(&index_path).expect("open the index");
+        index_file.set_modified(file_time).expect("set the index time");
+
+        let racy = detect_index(repo.path()).unwrap().expect("the index is present").racy_entries;
         assert!(racy > 0, "the fixture must have an entry in the same second as the index");
 
         let status = raw_git(repo.path(), &["status", "--porcelain=v1"]);
