@@ -960,6 +960,8 @@ mod tests {
     fn filtered_blob_matches_git_cat_file_filters() {
         let dir = TempDir::new("filters");
         init_repo(dir.path(), None, None).expect("git init in a fresh directory");
+        raw_git(dir.path(), &["config", "core.autocrlf", "false"]);
+        raw_git(dir.path(), &["config", "core.eol", "lf"]);
         std::fs::write(dir.path().join(".gitattributes"), "*.txt filter=upper\n").expect("write .gitattributes");
         raw_git(dir.path(), &["config", "filter.upper.clean", "tr a-z A-Z"]);
         raw_git(dir.path(), &["config", "filter.upper.smudge", "tr A-Z a-z"]);
@@ -1205,11 +1207,10 @@ mod tests {
         let session = RepositorySession::open(&main).expect("open the main work tree");
         let trees = session.worktrees().expect("list work trees");
         assert_eq!(trees.len(), 2);
-        assert_eq!(trees[0].path, main.canonicalize().expect("canonical main").display().to_string());
-        assert_eq!(
-            trees[1].path,
-            linked.canonicalize().expect("canonical linked work tree").display().to_string()
-        );
+        let main_root = raw_git(&main, &["rev-parse", "--show-toplevel"]);
+        let linked_root = raw_git(&linked, &["rev-parse", "--show-toplevel"]);
+        assert_eq!(trees[0].path, main_root);
+        assert_eq!(trees[1].path, linked_root);
         assert_eq!(trees[1].branch.as_deref(), Some("linked-branch"));
         assert!(!trees[1].bare);
 
@@ -1551,12 +1552,16 @@ mod tests {
         };
         let dir = TempDir::new("gc037_long_path");
         init_repo(dir.path(), None, None).expect("git init in a fresh directory");
+        raw_git(dir.path(), &["config", "core.autocrlf", "false"]);
+        raw_git(dir.path(), &["config", "core.eol", "lf"]);
+        #[cfg(windows)]
+        raw_git(dir.path(), &["config", "core.longpaths", "true"]);
         let mut relative = PathBuf::new();
         for index in 0..22 {
             relative.push(format!("segment-{index:02}-padding"));
         }
         let file = relative.join("long.txt");
-        let path = file.to_string_lossy().into_owned();
+        let path = file.to_string_lossy().replace('\\', "/");
         assert!(
             path.len() > 260,
             "the fixture path must pass the Windows MAX_PATH limit: {}",

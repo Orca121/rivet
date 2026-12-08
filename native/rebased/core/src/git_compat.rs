@@ -617,9 +617,12 @@ pub fn list_remotes(repo: &Path) -> Result<Vec<RemoteUrl>, String> {
 }
 
 /// List tracked paths with `git ls-files`.
+///
+/// The call disables `core.quotepath` and uses NUL separators. A path with a
+/// non-ASCII byte stays literal on every host.
 pub fn ls_files(repo: &Path) -> Result<Vec<String>, String> {
-    let output = git_repo_output(repo, &["ls-files"])?;
-    Ok(output.lines().filter(|line| !line.is_empty()).map(str::to_string).collect())
+    let output = git_repo_output(repo, &["-c", "core.quotepath=false", "ls-files", "-z"])?;
+    Ok(output.split('\0').filter(|path| !path.is_empty()).map(str::to_string).collect())
 }
 
 /// Read the index file of `repo`.
@@ -1454,6 +1457,8 @@ mod tests {
 
         let repo = TempRepo::new("gc026_027_029_attributes");
         init_repo(repo.path(), None, None).expect("git init in a fresh directory");
+        raw_git(repo.path(), &["config", "core.autocrlf", "false"]);
+        raw_git(repo.path(), &["config", "core.eol", "lf"]);
         std::fs::write(
             repo.path().join(".gitattributes"),
             "*.txt text\nsecret.bin filter=identity\n*.md diff=foo\n",
@@ -1538,7 +1543,10 @@ mod tests {
 
         let files = ls_files(repo.path()).unwrap();
         assert!(files.iter().any(|path| path == name), "ls_files lost {name}: {files:?}");
-        assert_eq!(files.join("\n"), raw_git(repo.path(), &["ls-files"]));
+        assert_eq!(
+            files.join("\n"),
+            raw_git(repo.path(), &["-c", "core.quotepath=false", "ls-files"])
+        );
     }
 
     #[test]
@@ -1551,15 +1559,14 @@ mod tests {
         init_repo(repo.path(), None, None).expect("git init in a fresh directory");
         std::fs::write(repo.path().join("target.txt"), "target\n").expect("write the symlink target");
 
+        if !cfg!(unix) {
+            return;
+        }
         #[cfg(unix)]
         {
             if std::os::unix::fs::symlink("target.txt", repo.path().join("link.txt")).is_err() {
                 return;
             }
-        }
-        #[cfg(not(unix))]
-        {
-            return;
         }
 
         commit_all(repo.path(), "symlink");
@@ -1900,11 +1907,20 @@ mod tests {
 
         let repo = TempRepo::new("gc038_case");
         init_repo(repo.path(), None, None).expect("git init in a fresh directory");
-        std::fs::write(repo.path().join("README.md"), "upper\n").expect("write the upper path");
-        std::fs::write(repo.path().join("readme.md"), "lower\n").expect("write the lower path");
+        std::fs::write(repo.path().join("normal.txt"), "x\n").expect("write the normal path");
         commit_all(repo.path(), "case collision");
 
-        assert_eq!(raw_git(repo.path(), &["ls-files"]), "README.md\nreadme.md");
+        // A case-insensitive file system cannot hold both names in the work
+        // tree. Add them to the index only, so the test runs on every host.
+        let oid = raw_git(repo.path(), &["hash-object", "-w", "normal.txt"]);
+        for name in ["README.md", "readme.md"] {
+            raw_git(
+                repo.path(),
+                &["-c", "core.protectNTFS=false", "update-index", "--add", "--cacheinfo", &format!("100644,{oid},{name}")],
+            );
+        }
+
+        assert_eq!(raw_git(repo.path(), &["ls-files"]), "README.md\nnormal.txt\nreadme.md");
         let collisions = case_collisions(repo.path()).unwrap();
         assert_eq!(collisions.len(), 1);
         assert_eq!(collisions[0].key, "readme.md");
@@ -1920,10 +1936,18 @@ mod tests {
 
         let repo = TempRepo::new("gc040_reserved");
         init_repo(repo.path(), None, None).expect("git init in a fresh directory");
-        for name in ["CON", "aux.txt", "normal.txt", "trailing."] {
-            std::fs::write(repo.path().join(name), "x\n").expect("write the fixture path");
-        }
+        std::fs::write(repo.path().join("normal.txt"), "x\n").expect("write the normal path");
         commit_all(repo.path(), "reserved names");
+
+        // Git refuses these paths on a Windows work tree. Add them to the
+        // index only, so the classification test runs on every host.
+        let oid = raw_git(repo.path(), &["hash-object", "-w", "normal.txt"]);
+        for name in ["CON", "aux.txt", "trailing."] {
+            raw_git(
+                repo.path(),
+                &["-c", "core.protectNTFS=false", "update-index", "--add", "--cacheinfo", &format!("100644,{oid},{name}")],
+            );
+        }
 
         assert!(is_windows_reserved_path("CON"));
         assert!(is_windows_reserved_path("aux.txt"));
@@ -1935,16 +1959,26 @@ mod tests {
             windows_reserved_paths(repo.path()).unwrap(),
             vec!["CON".to_string(), "aux.txt".to_string(), "trailing.".to_string()]
         );
+
+        // Windows must reject these paths when it writes the work tree.
+        #[cfg(windows)]
+        {
+            let status = Command::new("git")
+                .arg("-C")
+                .arg(repo.path())
+                .args(["checkout-index", "-a"])
+                .status()
+                .expect("run git checkout-index");
+            assert!(!status.success(), "Windows must reject the reserved paths at checkout");
+        }
     }
 
+    #[cfg(unix)]
     #[test]
     fn gc_044_permission_bit_change_matches_git_status() {
         let Ok(_host) = host_git_version() else {
             return;
         };
-        if !cfg!(unix) {
-            return;
-        }
 
         let repo = TempRepo::new("gc044_permission");
         init_repo(repo.path(), None, None).expect("git init in a fresh directory");
