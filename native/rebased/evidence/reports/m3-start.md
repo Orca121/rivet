@@ -2,6 +2,10 @@
 
 Date: 2026-12-08 (Asia/Shanghai).
 
+Status 2026-12-09: the write scope is complete. See
+[m3-closeout-2026-12-09.md](./m3-closeout-2026-12-09.md). P7 and P8 stay
+blocked on the original baseline.
+
 Host: Linux engineering box. Git `2.47.3`. No live remote network calls in
 these tests.
 
