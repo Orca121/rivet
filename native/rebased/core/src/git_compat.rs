@@ -1543,10 +1543,7 @@ mod tests {
 
         let files = ls_files(repo.path()).unwrap();
         assert!(files.iter().any(|path| path == name), "ls_files lost {name}: {files:?}");
-        assert_eq!(
-            files.join("\n"),
-            raw_git(repo.path(), &["-c", "core.quotepath=false", "ls-files"])
-        );
+        assert_eq!(files.join("\n"), raw_git(repo.path(), &["-c", "core.quotepath=false", "ls-files"]));
     }
 
     #[test]
@@ -1923,7 +1920,14 @@ mod tests {
         for name in ["README.md", "readme.md"] {
             raw_git(
                 repo.path(),
-                &["-c", "core.protectNTFS=false", "update-index", "--add", "--cacheinfo", &format!("100644,{oid},{name}")],
+                &[
+                    "-c",
+                    "core.protectNTFS=false",
+                    "update-index",
+                    "--add",
+                    "--cacheinfo",
+                    &format!("100644,{oid},{name}"),
+                ],
             );
         }
 
@@ -1952,7 +1956,14 @@ mod tests {
         for name in ["CON", "aux.txt", "trailing."] {
             raw_git(
                 repo.path(),
-                &["-c", "core.protectNTFS=false", "update-index", "--add", "--cacheinfo", &format!("100644,{oid},{name}")],
+                &[
+                    "-c",
+                    "core.protectNTFS=false",
+                    "update-index",
+                    "--add",
+                    "--cacheinfo",
+                    &format!("100644,{oid},{name}"),
+                ],
             );
         }
 

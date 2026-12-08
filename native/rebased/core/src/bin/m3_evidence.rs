@@ -123,7 +123,11 @@ fn p8(runs: usize) -> Vec<(String, Vec<f64>)> {
     let work = temp_path("p8_work");
     let clone = temp_path("p8_clone");
     let _ = fs::remove_dir_all(&origin);
-    Command::new("git").args(["init", "--bare", "--quiet"]).arg(&origin).status().expect("init bare");
+    Command::new("git")
+        .args(["init", "--bare", "--quiet"])
+        .arg(&origin)
+        .status()
+        .expect("init bare");
     Command::new("git")
         .args(["-c", "core.autocrlf=false", "-c", "core.eol=lf", "clone", "--quiet"])
         .arg(&origin)
@@ -172,7 +176,11 @@ fn p8(runs: usize) -> Vec<(String, Vec<f64>)> {
     let _ = fs::remove_dir_all(&work);
     let _ = fs::remove_dir_all(&clone);
 
-    vec![("push".to_string(), push_samples), ("fetch".to_string(), fetch_samples), ("pull".to_string(), pull_samples)]
+    vec![
+        ("push".to_string(), push_samples),
+        ("fetch".to_string(), fetch_samples),
+        ("pull".to_string(), pull_samples),
+    ]
 }
 
 fn main() {

@@ -533,10 +533,7 @@ pub fn fetch_remote(repo: &Path, remote: &str) -> Result<FetchResult, String> {
     let after = remote_ref_snapshot(repo, remote)?;
     let mut updates = Vec::new();
     for (refname, new_oid) in &after {
-        let old_oid = before
-            .iter()
-            .find(|(name, _)| name == refname)
-            .map(|(_, oid)| oid.clone());
+        let old_oid = before.iter().find(|(name, _)| name == refname).map(|(_, oid)| oid.clone());
         if old_oid.as_deref() != Some(new_oid.as_str()) {
             updates.push(RemoteRefUpdate {
                 refname: refname.clone(),
@@ -916,10 +913,7 @@ mod tests {
         static COUNTER: AtomicU64 = AtomicU64::new(0);
         let count = COUNTER.fetch_add(1, Ordering::Relaxed);
         let nanos = SystemTime::now().duration_since(UNIX_EPOCH).expect("clock").as_nanos();
-        std::env::temp_dir().join(format!(
-            "rebased_core_write_ops_{label}_{}_{count}_{nanos}",
-            std::process::id()
-        ))
+        std::env::temp_dir().join(format!("rebased_core_write_ops_{label}_{}_{count}_{nanos}", std::process::id()))
     }
 
     fn raw_git(repo: &Path, args: &[&str]) {
@@ -1359,7 +1353,10 @@ mod tests {
         assert!(status_porcelain(repo.path()).contains("M  c.txt") || status_porcelain(repo.path()).contains("MM c.txt"));
         unstage_path(repo.path(), "c.txt").unwrap();
         let status = status_porcelain(repo.path());
-        assert!(status.contains(" M c.txt") || status.contains("?? c.txt") || status.ends_with("c.txt"), "status={status}");
+        assert!(
+            status.contains(" M c.txt") || status.contains("?? c.txt") || status.ends_with("c.txt"),
+            "status={status}"
+        );
         assert!(!status.starts_with("M  c.txt"));
     }
 
@@ -1373,7 +1370,10 @@ mod tests {
         fs::write(repo.path().join("new.txt"), "n\n").unwrap();
         stage_path(repo.path(), "tracked.txt", true).unwrap();
         let status = status_porcelain(repo.path());
-        assert!(status.contains("M  tracked.txt") || status.contains("MM tracked.txt"), "status={status}");
+        assert!(
+            status.contains("M  tracked.txt") || status.contains("MM tracked.txt"),
+            "status={status}"
+        );
         assert!(status.contains("?? new.txt"), "status={status}");
     }
 
@@ -1470,7 +1470,12 @@ mod tests {
         raw_git(repo.path(), &["config", "--add", "credential.helper", ""]);
         raw_git(
             repo.path(),
-            &["config", "--add", "credential.helper", "!f() { echo username=bench; echo password=topsecret; }; f"],
+            &[
+                "config",
+                "--add",
+                "credential.helper",
+                "!f() { echo username=bench; echo password=topsecret; }; f",
+            ],
         );
 
         let fill = credential_fill(repo.path(), "https", "example.invalid").unwrap();
