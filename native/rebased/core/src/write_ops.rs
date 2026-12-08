@@ -34,6 +34,59 @@ pub struct CommitResult {
     pub short_oid: String,
 }
 
+/// One remote-tracking ref that moved during `git fetch`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteRefUpdate {
+    /// Full ref name, for example `refs/remotes/origin/main`.
+    pub refname: String,
+    /// Object ID before the fetch. `None` for a new ref.
+    pub old_oid: Option<String>,
+    /// Object ID after the fetch.
+    pub new_oid: String,
+}
+
+/// Result of `git fetch`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FetchResult {
+    /// Remote name.
+    pub remote: String,
+    /// Remote-tracking refs that moved.
+    pub updates: Vec<RemoteRefUpdate>,
+}
+
+/// Result of `git pull`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PullResult {
+    /// Classification of the fetched history against HEAD.
+    pub status: MergeStatus,
+    /// Object ID of HEAD after a successful pull. `None` on a conflict.
+    pub oid: Option<String>,
+    /// Paths with unmerged index entries. Empty unless `status` is `Conflicts`.
+    pub conflicted_paths: Vec<String>,
+}
+
+/// Result of `git push`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PushResult {
+    /// Remote name.
+    pub remote: String,
+    /// Pushed local branch short name.
+    pub branch: String,
+    /// Local branch tip that the remote accepted.
+    pub oid: String,
+}
+
+/// Username and password presence from `git credential fill`.
+///
+/// The helper chain runs inside Git. This type never holds a password value.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CredentialFill {
+    /// `username` value returned by the helper chain.
+    pub username: Option<String>,
+    /// True when the helper chain returned a password. The value is dropped.
+    pub password_present: bool,
+}
+
 /// Detection of credential helper and SSH configuration. No secret values.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CredentialSshFacts {
@@ -423,17 +476,7 @@ pub fn merge_branch(repo: &Path, branch: &str, message: Option<&str>) -> Result<
         ));
     }
     let after = git_stdout_optional(repo, &["rev-parse", "--verify", "HEAD"])?;
-    let status = match &after {
-        Some(after) if before.as_deref() != Some(after.as_str()) => {
-            let parents = git_stdout(repo, &["rev-list", "--parents", "-n", "1", "HEAD"])?;
-            if parents.split_whitespace().count() > 2 {
-                MergeStatus::CreatedCommit
-            } else {
-                MergeStatus::FastForward
-            }
-        }
-        _ => MergeStatus::AlreadyUpToDate,
-    };
+    let status = classify_head_move(repo, before.as_deref(), after.as_deref())?;
     Ok(MergeResult {
         status,
         oid: after,
@@ -454,11 +497,9 @@ pub fn conflicted_paths(repo: &Path) -> Result<Vec<String>, String> {
 
 /// Add a remote with `git remote add`.
 pub fn remote_add(repo: &Path, name: &str, url: &str) -> Result<(), String> {
-    if name.is_empty() || name.contains(char::is_whitespace) {
-        return Err("remote name must be a non-empty token".to_string());
-    }
-    if url.is_empty() {
-        return Err("remote URL must not be empty".to_string());
+    validate_remote_token(name, "remote name")?;
+    if url.is_empty() || url.starts_with('-') {
+        return Err("remote URL must be a non-empty URL".to_string());
     }
     git_ok(repo, &["remote", "add", name, url])
 }
@@ -479,6 +520,186 @@ pub fn remote_list(repo: &Path) -> Result<Vec<(String, String, String)>, String>
         rows.push((name.to_string(), url.to_string(), kind));
     }
     Ok(rows)
+}
+
+/// Fetch one remote and report the remote-tracking refs that moved.
+///
+/// The command is `git fetch <remote>`. It keeps the repository fetch refspec,
+/// the tag policy, the credential helper chain and the SSH configuration.
+pub fn fetch_remote(repo: &Path, remote: &str) -> Result<FetchResult, String> {
+    validate_remote_token(remote, "remote name")?;
+    let before = remote_ref_snapshot(repo, remote)?;
+    git_ok(repo, &["fetch", remote])?;
+    let after = remote_ref_snapshot(repo, remote)?;
+    let mut updates = Vec::new();
+    for (refname, new_oid) in &after {
+        let old_oid = before
+            .iter()
+            .find(|(name, _)| name == refname)
+            .map(|(_, oid)| oid.clone());
+        if old_oid.as_deref() != Some(new_oid.as_str()) {
+            updates.push(RemoteRefUpdate {
+                refname: refname.clone(),
+                old_oid,
+                new_oid: new_oid.clone(),
+            });
+        }
+    }
+    Ok(FetchResult {
+        remote: remote.to_string(),
+        updates,
+    })
+}
+
+/// Pull one branch from one remote with `git pull`.
+///
+/// Git keeps the configured merge or rebase behaviour, the fetch refspec and
+/// the credential helper chain. `GIT_EDITOR=true` stops an editor from
+/// blocking a merge commit. A conflict returns `MergeStatus::Conflicts` and
+/// leaves the unmerged index in place. Any other failure returns an error.
+pub fn pull_branch(repo: &Path, remote: &str, branch: &str) -> Result<PullResult, String> {
+    validate_remote_token(remote, "remote name")?;
+    validate_branch_name(branch)?;
+    let before = git_stdout_optional(repo, &["rev-parse", "--verify", "HEAD"])?;
+    let output = run_git_with_env(
+        repo,
+        &["pull", remote, branch],
+        &[("GIT_EDITOR", "true"), ("GIT_TERMINAL_PROMPT", "0")],
+    )?;
+    if !output.status.success() {
+        let conflicted = conflicted_paths(repo)?;
+        if !conflicted.is_empty() {
+            return Ok(PullResult {
+                status: MergeStatus::Conflicts,
+                oid: None,
+                conflicted_paths: conflicted,
+            });
+        }
+        return Err(format!(
+            "`git pull {remote} {branch}` failed in {}: {}",
+            repo.display(),
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    let after = git_stdout_optional(repo, &["rev-parse", "--verify", "HEAD"])?;
+    let status = classify_head_move(repo, before.as_deref(), after.as_deref())?;
+    Ok(PullResult {
+        status,
+        oid: after,
+        conflicted_paths: Vec::new(),
+    })
+}
+
+/// Push one local branch to one remote with `git push`.
+///
+/// The refspec is `<branch>:refs/heads/<branch>`, so a same-name tag cannot
+/// take the update. Git keeps the remote hooks, the credential helper chain
+/// and the SSH configuration. A rejected push returns the Git error.
+pub fn push_branch(repo: &Path, remote: &str, branch: &str) -> Result<PushResult, String> {
+    validate_remote_token(remote, "remote name")?;
+    validate_branch_name(branch)?;
+    let oid = git_stdout(repo, &["rev-parse", "--verify", &format!("refs/heads/{branch}")])?;
+    let refspec = format!("{branch}:refs/heads/{branch}");
+    let output = run_git_with_env(repo, &["push", remote, &refspec], &[("GIT_TERMINAL_PROMPT", "0")])?;
+    if !output.status.success() {
+        return Err(format!(
+            "`git push {remote} {refspec}` failed in {}: {}",
+            repo.display(),
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    Ok(PushResult {
+        remote: remote.to_string(),
+        branch: branch.to_string(),
+        oid,
+    })
+}
+
+/// Run `git credential fill` for one protocol and host.
+///
+/// The Git helper chain reads and writes the credential. This function keeps
+/// only the username and a password presence flag. It never stores, logs or
+/// returns the password value.
+pub fn credential_fill(repo: &Path, protocol: &str, host: &str) -> Result<CredentialFill, String> {
+    if protocol.is_empty() || host.is_empty() || protocol.contains('\n') || host.contains('\n') {
+        return Err("credential protocol and host must be non-empty single lines".to_string());
+    }
+    let mut child = Command::new("git")
+        .arg("-C")
+        .arg(repo)
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .args(["credential", "fill"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| format!("failed to spawn `git credential fill`: {error}"))?;
+    {
+        use std::io::Write;
+        let stdin = child
+            .stdin
+            .as_mut()
+            .ok_or_else(|| "git credential stdin was not captured".to_string())?;
+        stdin
+            .write_all(format!("protocol={protocol}\nhost={host}\n\n").as_bytes())
+            .map_err(|error| format!("failed to write to `git credential fill`: {error}"))?;
+    }
+    let output = child
+        .wait_with_output()
+        .map_err(|error| format!("failed to wait for `git credential fill`: {error}"))?;
+    if !output.status.success() {
+        // Do not copy the output into an error: it can hold helper data.
+        return Err(format!(
+            "`git credential fill` failed for {protocol}://{host}: exit status {}",
+            output.status
+        ));
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    let mut username = None;
+    let mut password_present = false;
+    for line in text.lines() {
+        if let Some(value) = line.strip_prefix("username=") {
+            username = Some(value.to_string());
+        } else if line.starts_with("password=") {
+            password_present = true;
+        }
+    }
+    Ok(CredentialFill {
+        username,
+        password_present,
+    })
+}
+
+fn remote_ref_snapshot(repo: &Path, remote: &str) -> Result<Vec<(String, String)>, String> {
+    let pattern = format!("refs/remotes/{remote}");
+    let text = git_stdout(repo, &["for-each-ref", "--format=%(objectname)%00%(refname)", &pattern])?;
+    let mut refs = Vec::new();
+    for line in text.split('\n') {
+        if line.is_empty() {
+            continue;
+        }
+        let mut parts = line.split('\0');
+        let (Some(oid), Some(refname)) = (parts.next(), parts.next()) else {
+            return Err(format!("unexpected for-each-ref line: {line}"));
+        };
+        refs.push((refname.to_string(), oid.to_string()));
+    }
+    Ok(refs)
+}
+
+fn classify_head_move(repo: &Path, before: Option<&str>, after: Option<&str>) -> Result<MergeStatus, String> {
+    match after {
+        Some(after) if before != Some(after) => {
+            let parents = git_stdout(repo, &["rev-list", "--parents", "-n", "1", "HEAD"])?;
+            if parents.split_whitespace().count() > 2 {
+                Ok(MergeStatus::CreatedCommit)
+            } else {
+                Ok(MergeStatus::FastForward)
+            }
+        }
+        _ => Ok(MergeStatus::AlreadyUpToDate),
+    }
 }
 
 /// Detect credential helper and SSH configuration without network calls.
@@ -529,6 +750,13 @@ fn validate_branch_name(name: &str) -> Result<(), String> {
     Ok(())
 }
 
+fn validate_remote_token(value: &str, label: &str) -> Result<(), String> {
+    if value.is_empty() || value.starts_with('-') || value.contains(char::is_whitespace) {
+        return Err(format!("{label} must be a non-empty token: {value}"));
+    }
+    Ok(())
+}
+
 fn git_ok(repo: &Path, args: &[&str]) -> Result<(), String> {
     let output = run_git(repo, args)?;
     if !output.status.success() {
@@ -569,11 +797,16 @@ fn git_stdout_optional(repo: &Path, args: &[&str]) -> Result<Option<String>, Str
 }
 
 fn run_git(repo: &Path, args: &[&str]) -> Result<std::process::Output, String> {
-    Command::new("git")
-        .arg("-C")
-        .arg(repo)
-        .env("GIT_OPTIONAL_LOCKS", "0")
-        .args(args)
+    run_git_with_env(repo, args, &[])
+}
+
+fn run_git_with_env(repo: &Path, args: &[&str], envs: &[(&str, &str)]) -> Result<std::process::Output, String> {
+    let mut command = Command::new("git");
+    command.arg("-C").arg(repo).env("GIT_OPTIONAL_LOCKS", "0").args(args);
+    for (key, value) in envs {
+        command.env(key, value);
+    }
+    command
         .output()
         .map_err(|error| format!("failed to run `git {}`: {error}", args.join(" ")))
 }
@@ -592,10 +825,7 @@ mod tests {
 
     impl TempRepo {
         fn new(label: &str) -> Self {
-            static COUNTER: AtomicU64 = AtomicU64::new(0);
-            let count = COUNTER.fetch_add(1, Ordering::Relaxed);
-            let nanos = SystemTime::now().duration_since(UNIX_EPOCH).expect("clock").as_nanos();
-            let path = std::env::temp_dir().join(format!("rebased_core_write_ops_{label}_{}_{count}_{nanos}", std::process::id()));
+            let path = temp_path(label);
             fs::create_dir_all(&path).expect("mkdir");
             init_repo(&path, None, None).expect("init");
             raw_git(&path, &["config", "user.name", "M3 Fixture"]);
@@ -612,6 +842,82 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.path);
         }
+    }
+
+    struct TempBare {
+        path: PathBuf,
+    }
+
+    impl TempBare {
+        fn new(label: &str) -> Self {
+            let path = temp_path(label);
+            fs::create_dir_all(&path).expect("mkdir bare");
+            let output = Command::new("git")
+                .args(["init", "--bare", "--quiet"])
+                .arg(&path)
+                .output()
+                .expect("git init --bare");
+            assert!(
+                output.status.success(),
+                "git init --bare failed: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            Self { path }
+        }
+
+        fn path(&self) -> &Path {
+            &self.path
+        }
+    }
+
+    impl Drop for TempBare {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.path);
+        }
+    }
+
+    struct TempClone {
+        path: PathBuf,
+    }
+
+    impl TempClone {
+        fn new(remote: &Path, label: &str) -> Self {
+            let path = temp_path(label);
+            let output = Command::new("git")
+                .args(["clone", "--quiet"])
+                .arg(remote)
+                .arg(&path)
+                .output()
+                .expect("git clone");
+            assert!(
+                output.status.success(),
+                "git clone failed: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            raw_git(&path, &["config", "user.name", "M3 Fixture"]);
+            raw_git(&path, &["config", "user.email", "fixture@example.invalid"]);
+            Self { path }
+        }
+
+        fn path(&self) -> &Path {
+            &self.path
+        }
+    }
+
+    impl Drop for TempClone {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.path);
+        }
+    }
+
+    fn temp_path(label: &str) -> PathBuf {
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        let count = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).expect("clock").as_nanos();
+        std::env::temp_dir().join(format!(
+            "rebased_core_write_ops_{label}_{}_{count}_{nanos}",
+            std::process::id()
+        ))
     }
 
     fn raw_git(repo: &Path, args: &[&str]) {
