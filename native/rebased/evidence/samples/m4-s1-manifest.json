@@ -1,0 +1,22 @@
+{
+  "commits": 1000,
+  "files": 10000,
+  "refs": 0,
+  "head": "0d4b2e75122817af04b9b528b11da34851ce3e24",
+  "tree": "54979bc9676b1e472b238d09be1ee7bbdae1d0f3",
+  "count_objects": {
+    "count": "0",
+    "size": "0",
+    "in-pack": "1002",
+    "packs": "1",
+    "size-pack": "198",
+    "prune-packable": "0",
+    "garbage": "0",
+    "size-garbage": "0"
+  },
+  "git_dir_bytes": 1030908,
+  "commit_graph": false,
+  "gc_log": false,
+  "work_tree_sha256": "8e5fc32698dcd81e1a76e4ffe74efcde32b090c836f95cea9c9f79c7e2fe0ba9",
+  "git_version": "git version 2.56.1.windows.1"
+}
