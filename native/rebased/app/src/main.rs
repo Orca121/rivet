@@ -77,6 +77,7 @@ enum InputKind {
     LogFilter,
     ShelfName,
     SearchQuery,
+    OpenPath,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1656,7 +1657,15 @@ impl RootView {
             "9" => self.set_surface(Surface::Settings, cx),
             "0" => self.set_surface(Surface::Log, cx),
             "e" => self.set_surface(Surface::Editor, cx),
-            "o" => self.set_surface(Surface::Diff, cx),
+            "o" => {
+                if self.surface == Surface::Welcome {
+                    self.input = Some(InputKind::OpenPath);
+                    self.input_text.clear();
+                    cx.notify();
+                } else {
+                    self.set_surface(Surface::Diff, cx);
+                }
+            }
             "m" => self.set_surface(Surface::Merge, cx),
             "z" => self.set_surface(Surface::Stash, cx),
             "v" => self.set_surface(Surface::Blame, cx),
@@ -1935,6 +1944,11 @@ impl RootView {
                     Some(InputKind::SearchQuery) => {
                         self.git.run_search(&text);
                         self.set_surface(Surface::Search, cx);
+                    }
+                    Some(InputKind::OpenPath) => {
+                        if !text.is_empty() {
+                            self.open_repository(PathBuf::from(text), cx);
+                        }
                     }
                     None => {}
                 }
@@ -2759,7 +2773,7 @@ impl RootView {
                 );
             }
         }
-        div()
+        let mut panel = div()
             .flex()
             .flex_col()
             .gap_3()
@@ -2768,9 +2782,18 @@ impl RootView {
                 div()
                     .text_sm()
                     .text_color(rgb(0xcccccc))
-                    .child("Open a recent repository. Up/Down selects, Enter opens."),
+                    .child("Open a recent repository. Up/Down selects, Enter opens. Key o opens a path."),
             )
-            .child(list)
+            .child(list);
+        if matches!(self.input, Some(InputKind::OpenPath)) {
+            let message = if self.input_text.is_empty() {
+                "Type a repository path, then press Enter".to_string()
+            } else {
+                self.input_text.clone()
+            };
+            panel = panel.child(div().px_2().py_2().border_1().border_color(rgb(0x0e639c)).text_sm().child(message));
+        }
+        panel
     }
 
     fn commit_panel(&self) -> impl IntoElement {
