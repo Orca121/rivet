@@ -495,6 +495,94 @@ pub fn conflicted_paths(repo: &Path) -> Result<Vec<String>, String> {
     Ok(text.lines().filter(|line| !line.is_empty()).map(str::to_string).collect())
 }
 
+/// One action in an interactive rebase plan.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RebaseAction {
+    Pick,
+    Reword,
+    Squash,
+    Fixup,
+    Drop,
+}
+
+/// One commit in an interactive rebase plan.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RebaseStep {
+    /// Action for this commit.
+    pub action: RebaseAction,
+    /// Full commit object ID.
+    pub oid: String,
+}
+
+/// Result of an interactive rebase.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RebaseOutcome {
+    /// New HEAD object ID.
+    pub head: String,
+    /// Number of steps that were not dropped.
+    pub applied: usize,
+}
+
+impl RebaseAction {
+    fn command(self) -> &'static str {
+        match self {
+            RebaseAction::Pick => "pick",
+            RebaseAction::Reword => "reword",
+            RebaseAction::Squash => "squash",
+            RebaseAction::Fixup => "fixup",
+            RebaseAction::Drop => "drop",
+        }
+    }
+}
+
+/// Run `git rebase -i` with a fixed plan.
+///
+/// The plan is written oldest first. The sequence editor copies that plan into
+/// the Git todo file. Reword and squash use `GIT_EDITOR=true`, so Git keeps its
+/// default message. A failure leaves the rebase state in place for recovery.
+pub fn interactive_rebase(repo: &Path, base: &str, steps: &[RebaseStep]) -> Result<RebaseOutcome, String> {
+    if steps.is_empty() {
+        return Err("rebase: the plan is empty".to_string());
+    }
+    let mut todo = String::new();
+    for step in steps {
+        if step.oid.len() < 7 || !step.oid.chars().all(|character| character.is_ascii_hexdigit()) {
+            return Err(format!("rebase: invalid object ID {}", step.oid));
+        }
+        todo.push_str(&format!("{} {}\n", step.action.command(), step.oid));
+    }
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    let path = std::env::temp_dir().join(format!("rebased_rebase_{}_{nanos}.todo", std::process::id()));
+    fs::write(&path, &todo).map_err(|error| format!("write {}: {error}", path.display()))?;
+    let editor = format!("cp \"{}\"", path.to_string_lossy().replace('\\', "/"));
+    let output = run_git_with_env(
+        repo,
+        &["rebase", "-i", base],
+        &[
+            ("GIT_SEQUENCE_EDITOR", editor.as_str()),
+            ("GIT_EDITOR", "true"),
+            ("GIT_TERMINAL_PROMPT", "0"),
+        ],
+    );
+    let _ = fs::remove_file(&path);
+    let output = output?;
+    if !output.status.success() {
+        return Err(format!(
+            "`git rebase -i {base}` failed in {}: {}",
+            repo.display(),
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    let head = git_stdout(repo, &["rev-parse", "HEAD"])?;
+    Ok(RebaseOutcome {
+        head,
+        applied: steps.iter().filter(|step| step.action != RebaseAction::Drop).count(),
+    })
+}
+
 /// One entry of `git stash list`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StashEntry {
@@ -1691,6 +1779,42 @@ mod tests {
         assert_eq!(lines[0].oid, first);
         assert_eq!(lines[1].line, "TWO");
         assert_eq!(lines[1].oid, second);
+    }
+
+    #[test]
+    fn interactive_rebase_drops_and_reorders_commits() {
+        let repo = TempRepo::new("rebase");
+        fs::write(repo.path().join("base.txt"), "base\n").unwrap();
+        stage_path(repo.path(), "base.txt", false).unwrap();
+        create_commit(repo.path(), "base").unwrap();
+        let base = git_stdout(repo.path(), &["rev-parse", "HEAD"]).unwrap();
+
+        fs::write(repo.path().join("b.txt"), "b\n").unwrap();
+        stage_path(repo.path(), "b.txt", false).unwrap();
+        create_commit(repo.path(), "b").unwrap();
+        let b = git_stdout(repo.path(), &["rev-parse", "HEAD"]).unwrap();
+
+        fs::write(repo.path().join("c.txt"), "c\n").unwrap();
+        stage_path(repo.path(), "c.txt", false).unwrap();
+        create_commit(repo.path(), "c").unwrap();
+        let c = git_stdout(repo.path(), &["rev-parse", "HEAD"]).unwrap();
+
+        let plan = vec![
+            RebaseStep {
+                action: RebaseAction::Pick,
+                oid: c,
+            },
+            RebaseStep {
+                action: RebaseAction::Drop,
+                oid: b,
+            },
+        ];
+        let outcome = interactive_rebase(repo.path(), &base, &plan).unwrap();
+        assert_eq!(outcome.applied, 1);
+        let log = git_stdout(repo.path(), &["log", "--format=%s"]).unwrap();
+        assert_eq!(log.lines().collect::<Vec<_>>(), vec!["c", "base"]);
+        assert!(repo.path().join("c.txt").is_file());
+        assert!(!repo.path().join("b.txt").exists());
     }
 
     #[test]

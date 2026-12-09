@@ -33,10 +33,11 @@ use gpui::{
     ScrollStrategy, SharedString, UniformListScrollHandle, Window, WindowBounds, WindowOptions,
 };
 use rebased_core::{
-    blame_file, default_path, diff_lines, init_repo, merge, paged_hunks, paged_rows, reset_hard, resolve_repository, search_files,
-    search_text, shelf_apply, shelf_delete, shelf_list, shelf_save, stash_drop, stash_list, stash_pop, stash_push, BlameLine, BranchInfo,
-    CommitDetail, CommitSummary, CredentialSshFacts, DiffLine, LargeFile, MergeHunk, MergeResult, MergeStatus, RepositorySession,
-    Resolution, SampleFile, SearchHit, Settings, ShelfEntry, StashEntry, StatusEntry, VirtualLog, WriteMergeResult, DEFAULT_LOG_LINES,
+    blame_file, default_path, diff_lines, init_repo, interactive_rebase, ls_files, merge, paged_hunks, paged_rows, reset_hard,
+    resolve_repository, search_files, search_text, shelf_apply, shelf_delete, shelf_list, shelf_save, stash_drop, stash_list, stash_pop,
+    stash_push, BlameLine, BranchInfo, CommitDetail, CommitSummary, CredentialSshFacts, DiffLine, LargeFile, MergeHunk, MergeResult,
+    MergeStatus, RebaseAction, RebaseStep, RepositorySession, Resolution, SampleFile, SearchHit, Settings, ShelfEntry, StashEntry,
+    StatusEntry, VirtualLog, WriteMergeResult, DEFAULT_LOG_LINES,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -52,6 +53,8 @@ enum Surface {
     History,
     Shelf,
     Search,
+    Rebase,
+    Project,
     Credentials,
     Settings,
     WriteDiff,
@@ -269,6 +272,14 @@ struct GitPanel {
     search_files_hits: Vec<String>,
     search_text_hits: Vec<SearchHit>,
     search_selected: Option<usize>,
+    rebase_commits: Vec<CommitSummary>,
+    rebase_actions: Vec<RebaseAction>,
+    rebase_base: Option<String>,
+    rebase_selected: Option<usize>,
+    rebase_note: Option<String>,
+    project_files: Vec<String>,
+    project_selected: Option<usize>,
+    project_preview: String,
 }
 
 impl GitPanel {
@@ -315,6 +326,14 @@ impl GitPanel {
             search_files_hits: Vec::new(),
             search_text_hits: Vec::new(),
             search_selected: None,
+            rebase_commits: Vec::new(),
+            rebase_actions: Vec::new(),
+            rebase_base: None,
+            rebase_selected: None,
+            rebase_note: None,
+            project_files: Vec::new(),
+            project_selected: None,
+            project_preview: String::new(),
         }
     }
 
@@ -563,6 +582,133 @@ impl GitPanel {
         self.search_text_hits = search_text(&self.repo_path, query, 200).unwrap_or_default();
         let total = self.search_files_hits.len() + self.search_text_hits.len();
         self.search_selected = if total == 0 { None } else { Some(0) };
+    }
+
+    fn load_rebase(&mut self) {
+        let Some(session) = self.session.clone() else {
+            return;
+        };
+        match session.log(0, 20) {
+            Ok(mut commits) => {
+                commits.reverse();
+                self.rebase_base = commits
+                    .first()
+                    .and_then(|commit| session.commit_detail(&commit.oid).ok())
+                    .and_then(|detail| detail.parents.first().cloned());
+                self.rebase_actions = vec![RebaseAction::Pick; commits.len()];
+                self.rebase_selected = if commits.is_empty() { None } else { Some(commits.len() - 1) };
+                self.rebase_commits = commits;
+                self.rebase_note = None;
+            }
+            Err(error) => self.rebase_note = Some(format!("rebase: {error}")),
+        }
+    }
+
+    fn toggle_rebase_drop(&mut self) {
+        let Some(index) = self.rebase_selected else {
+            return;
+        };
+        if let Some(action) = self.rebase_actions.get_mut(index) {
+            *action = if *action == RebaseAction::Drop {
+                RebaseAction::Pick
+            } else {
+                RebaseAction::Drop
+            };
+        }
+    }
+
+    fn set_rebase_action(&mut self, action: RebaseAction) {
+        let Some(index) = self.rebase_selected else {
+            return;
+        };
+        if action != RebaseAction::Pick && index == 0 {
+            self.rebase_note = Some("rebase: the first commit cannot squash or fixup".to_string());
+            return;
+        }
+        if let Some(slot) = self.rebase_actions.get_mut(index) {
+            *slot = action;
+        }
+    }
+
+    fn move_rebase(&mut self, delta: isize) {
+        let Some(index) = self.rebase_selected else {
+            return;
+        };
+        let target = index as isize + delta;
+        if target < 0 || target >= self.rebase_commits.len() as isize {
+            return;
+        }
+        let target = target as usize;
+        self.rebase_commits.swap(index, target);
+        self.rebase_actions.swap(index, target);
+        self.rebase_selected = Some(target);
+    }
+
+    fn run_rebase(&mut self) {
+        let Some(base) = self.rebase_base.clone() else {
+            self.rebase_note = Some("rebase: no parent commit".to_string());
+            return;
+        };
+        if self.rebase_commits.is_empty() {
+            return;
+        }
+        let steps: Vec<RebaseStep> = self
+            .rebase_commits
+            .iter()
+            .zip(self.rebase_actions.iter())
+            .map(|(commit, action)| RebaseStep {
+                action: *action,
+                oid: commit.oid.clone(),
+            })
+            .collect();
+        self.rebase_note = Some(match interactive_rebase(&self.repo_path, &base, &steps) {
+            Ok(outcome) => {
+                self.refresh();
+                format!(
+                    "rebase: {} commit(s) applied, HEAD {}",
+                    outcome.applied,
+                    &outcome.head[..outcome.head.len().min(12)]
+                )
+            }
+            Err(error) => format!("rebase: {error}"),
+        });
+        self.load_rebase();
+    }
+
+    fn load_project(&mut self) {
+        match ls_files(&self.repo_path) {
+            Ok(files) => {
+                self.project_selected = self
+                    .project_selected
+                    .filter(|index| *index < files.len())
+                    .or_else(|| (!files.is_empty()).then_some(0));
+                self.project_files = files;
+                self.load_project_preview();
+            }
+            Err(error) => {
+                self.project_files.clear();
+                self.project_selected = None;
+                self.project_preview = format!("project: {error}");
+            }
+        }
+    }
+
+    fn load_project_preview(&mut self) {
+        let Some(index) = self.project_selected else {
+            self.project_preview.clear();
+            return;
+        };
+        let Some(path) = self.project_files.get(index).cloned() else {
+            return;
+        };
+        match std::fs::read(self.repo_path.join(&path)) {
+            Ok(bytes) => {
+                let end = bytes.len().min(16 * 1024);
+                let text = String::from_utf8_lossy(&bytes[..end]);
+                self.project_preview = text.lines().take(200).collect::<Vec<_>>().join("\n");
+            }
+            Err(error) => self.project_preview = format!("read {path}: {error}"),
+        }
     }
 
     fn refresh(&mut self) {
@@ -1219,6 +1365,8 @@ impl RootView {
                 self.input = Some(InputKind::SearchQuery);
                 self.input_text = self.git.search_query.clone();
             }
+            Surface::Rebase => self.git.load_rebase(),
+            Surface::Project => self.git.load_project(),
             Surface::Credentials => self.git.load_credentials(),
             _ => {}
         }
@@ -1254,13 +1402,15 @@ impl RootView {
             "9" => self.set_surface(Surface::Settings, cx),
             "0" => self.set_surface(Surface::Log, cx),
             "e" => self.set_surface(Surface::Editor, cx),
-            "f" => self.set_surface(Surface::Diff, cx),
+            "o" => self.set_surface(Surface::Diff, cx),
             "m" => self.set_surface(Surface::Merge, cx),
             "z" => self.set_surface(Surface::Stash, cx),
             "v" => self.set_surface(Surface::Blame, cx),
             "y" => self.set_surface(Surface::History, cx),
             "x" => self.set_surface(Surface::Shelf, cx),
             "g" => self.set_surface(Surface::Search, cx),
+            "r" => self.set_surface(Surface::Rebase, cx),
+            "b" => self.set_surface(Surface::Project, cx),
             "tab" => {
                 let next = match self.surface {
                     Surface::Status => Surface::CommitLog,
@@ -1274,7 +1424,9 @@ impl RootView {
                     Surface::Blame => Surface::History,
                     Surface::History => Surface::Shelf,
                     Surface::Shelf => Surface::Search,
-                    Surface::Search => Surface::Credentials,
+                    Surface::Search => Surface::Rebase,
+                    Surface::Rebase => Surface::Project,
+                    Surface::Project => Surface::Credentials,
                     Surface::Credentials => Surface::Settings,
                     _ => Surface::Status,
                 };
@@ -1352,6 +1504,34 @@ impl RootView {
                 self.git.delete_selected_shelf();
                 cx.notify();
             }
+            "d" if self.surface == Surface::Rebase => {
+                self.git.toggle_rebase_drop();
+                cx.notify();
+            }
+            "f" if self.surface == Surface::Rebase => {
+                self.git.set_rebase_action(RebaseAction::Fixup);
+                cx.notify();
+            }
+            "s" if self.surface == Surface::Rebase => {
+                self.git.set_rebase_action(RebaseAction::Squash);
+                cx.notify();
+            }
+            "p" if self.surface == Surface::Rebase => {
+                self.git.set_rebase_action(RebaseAction::Pick);
+                cx.notify();
+            }
+            "[" if self.surface == Surface::Rebase => {
+                self.git.move_rebase(-1);
+                cx.notify();
+            }
+            "]" if self.surface == Surface::Rebase => {
+                self.git.move_rebase(1);
+                cx.notify();
+            }
+            "a" if self.surface == Surface::Rebase => {
+                self.git.run_rebase();
+                cx.notify();
+            }
             "space" if self.surface == Surface::Settings => self.toggle_setting(self.settings_selected, cx),
             "/" if self.surface == Surface::CommitLog => {
                 self.input = Some(InputKind::LogFilter);
@@ -1409,6 +1589,8 @@ impl RootView {
                 | Surface::History
                 | Surface::Shelf
                 | Surface::Search
+                | Surface::Rebase
+                | Surface::Project
                 | Surface::Credentials
                 | Surface::Settings
                 | Surface::WriteDiff
@@ -1631,6 +1813,23 @@ impl RootView {
                 self.git.search_selected = Some((current + delta).clamp(0, total as isize - 1) as usize);
                 cx.notify();
             }
+            Surface::Rebase => {
+                if self.git.rebase_commits.is_empty() {
+                    return;
+                }
+                let current = self.git.rebase_selected.unwrap_or(0) as isize;
+                self.git.rebase_selected = Some((current + delta).clamp(0, self.git.rebase_commits.len() as isize - 1) as usize);
+                cx.notify();
+            }
+            Surface::Project => {
+                if self.git.project_files.is_empty() {
+                    return;
+                }
+                let current = self.git.project_selected.unwrap_or(0) as isize;
+                self.git.project_selected = Some((current + delta).clamp(0, self.git.project_files.len() as isize - 1) as usize);
+                self.git.load_project_preview();
+                cx.notify();
+            }
             _ => {}
         }
     }
@@ -1703,6 +1902,21 @@ impl RootView {
                     return;
                 }
                 self.git.search_selected = Some(if to_end { total - 1 } else { 0 });
+                cx.notify();
+            }
+            Surface::Rebase => {
+                if self.git.rebase_commits.is_empty() {
+                    return;
+                }
+                self.git.rebase_selected = Some(if to_end { self.git.rebase_commits.len() - 1 } else { 0 });
+                cx.notify();
+            }
+            Surface::Project => {
+                if self.git.project_files.is_empty() {
+                    return;
+                }
+                self.git.project_selected = Some(if to_end { self.git.project_files.len() - 1 } else { 0 });
+                self.git.load_project_preview();
                 cx.notify();
             }
             _ => {}
@@ -1873,7 +2087,14 @@ impl RootView {
                         cx,
                     ))
                     .child(Self::surface_button("Shelf", Surface::Shelf, self.surface == Surface::Shelf, cx))
-                    .child(Self::surface_button("Search", Surface::Search, self.surface == Surface::Search, cx)),
+                    .child(Self::surface_button("Search", Surface::Search, self.surface == Surface::Search, cx))
+                    .child(Self::surface_button("Rebase", Surface::Rebase, self.surface == Surface::Rebase, cx))
+                    .child(Self::surface_button(
+                        "Project",
+                        Surface::Project,
+                        self.surface == Surface::Project,
+                        cx,
+                    )),
             )
     }
 
@@ -1994,6 +2215,12 @@ impl RootView {
             }
             Surface::Search => {
                 container = container.child(self.search_panel(cx));
+            }
+            Surface::Rebase => {
+                container = container.child(self.rebase_panel(cx));
+            }
+            Surface::Project => {
+                container = container.child(self.project_panel(cx));
             }
             Surface::Editor => {
                 container = container.child(self.editor_panel(cx));
@@ -2413,6 +2640,127 @@ impl RootView {
                     .child("g opens the query field · Enter runs it · Up/Down selects · Esc back"),
             )
             .child(div().id("search-results").flex_1().min_h_0().overflow_y_scroll().child(rows))
+    }
+
+    fn rebase_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut list = div().flex().flex_col().gap_1();
+        if self.git.rebase_commits.is_empty() {
+            list = list.child(div().text_sm().text_color(rgb(0x808080)).child("No commit to rebase."));
+        }
+        for (index, commit) in self.git.rebase_commits.iter().enumerate() {
+            let action = self.git.rebase_actions.get(index).copied().unwrap_or(RebaseAction::Pick);
+            let label = match action {
+                RebaseAction::Pick => "pick",
+                RebaseAction::Reword => "reword",
+                RebaseAction::Squash => "squash",
+                RebaseAction::Fixup => "fixup",
+                RebaseAction::Drop => "drop",
+            };
+            let selected = self.git.rebase_selected == Some(index);
+            list = list.child(
+                div()
+                    .id(index)
+                    .px_2()
+                    .py_1()
+                    .rounded_sm()
+                    .bg(if selected { rgb(0x094771) } else { rgb(0x252526) })
+                    .text_sm()
+                    .child(format!("{label:<7} {}  {}", commit.short_oid, commit.subject))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.git.rebase_selected = Some(index);
+                        cx.notify();
+                    })),
+            );
+        }
+        let base = self.git.rebase_base.clone().unwrap_or_else(|| "(root)".to_string());
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(div().text_sm().child(format!(
+                "Interactive rebase — base {base} — {} commit(s), oldest first",
+                self.git.rebase_commits.len()
+            )))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(0x808080))
+                    .child("Up/Down selects · d drop/pick · f fixup · s squash · p pick · [ ] move · a runs (rewrites history) · Esc back"),
+            )
+            .child(list)
+            .child(div().text_xs().child(self.git.rebase_note.clone().unwrap_or_default()))
+    }
+
+    fn project_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let files = uniform_list(
+            "project-files",
+            self.git.project_files.len(),
+            cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
+                range
+                    .map(|index| {
+                        let path = this.git.project_files[index].clone();
+                        let selected = this.git.project_selected == Some(index);
+                        div()
+                            .id(index)
+                            .px_2()
+                            .text_xs()
+                            .bg(if selected { rgb(0x094771) } else { rgb(0x1e1e1e) })
+                            .child(path)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.git.project_selected = Some(index);
+                                this.git.load_project_preview();
+                                cx.notify();
+                            }))
+                    })
+                    .collect::<Vec<_>>()
+            }),
+        )
+        .h_full();
+        let mut preview = div().flex().flex_col();
+        for line in self.git.project_preview.lines() {
+            preview = preview.child(div().px_2().text_xs().child(line.to_string()));
+        }
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(
+                div()
+                    .text_sm()
+                    .child(format!("Project — {} tracked files", self.git.project_files.len())),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(0x808080))
+                    .child("Up/Down selects · the preview shows up to 200 lines · Esc back"),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .flex_1()
+                    .min_h_0()
+                    .gap_2()
+                    .child(
+                        div()
+                            .id("project-list")
+                            .w(px(420.0))
+                            .flex_none()
+                            .border_1()
+                            .border_color(rgb(0x3c3c3c))
+                            .child(files),
+                    )
+                    .child(
+                        div()
+                            .id("project-preview")
+                            .flex_1()
+                            .overflow_y_scroll()
+                            .border_1()
+                            .border_color(rgb(0x3c3c3c))
+                            .child(preview),
+                    ),
+            )
     }
 
     fn status_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
