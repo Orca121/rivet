@@ -33,10 +33,10 @@ use gpui::{
     ScrollStrategy, SharedString, UniformListScrollHandle, Window, WindowBounds, WindowOptions,
 };
 use rebased_core::{
-    blame_file, default_path, diff_lines, init_repo, merge, paged_hunks, paged_rows, resolve_repository, stash_drop, stash_list, stash_pop,
-    stash_push, BlameLine, BranchInfo, CommitDetail, CommitSummary, CredentialSshFacts, DiffLine, LargeFile, MergeHunk, MergeResult,
-    MergeStatus, RepositorySession, Resolution, SampleFile, Settings, StashEntry, StatusEntry, VirtualLog, WriteMergeResult,
-    DEFAULT_LOG_LINES,
+    blame_file, default_path, diff_lines, init_repo, merge, paged_hunks, paged_rows, reset_hard, resolve_repository, search_files,
+    search_text, shelf_apply, shelf_delete, shelf_list, shelf_save, stash_drop, stash_list, stash_pop, stash_push, BlameLine, BranchInfo,
+    CommitDetail, CommitSummary, CredentialSshFacts, DiffLine, LargeFile, MergeHunk, MergeResult, MergeStatus, RepositorySession,
+    Resolution, SampleFile, SearchHit, Settings, ShelfEntry, StashEntry, StatusEntry, VirtualLog, WriteMergeResult, DEFAULT_LOG_LINES,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -50,6 +50,8 @@ enum Surface {
     Stash,
     Blame,
     History,
+    Shelf,
+    Search,
     Credentials,
     Settings,
     WriteDiff,
@@ -66,6 +68,8 @@ enum InputKind {
     BranchName,
     CommitMessage,
     LogFilter,
+    ShelfName,
+    SearchQuery,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -258,6 +262,13 @@ struct GitPanel {
     file_history: Vec<CommitSummary>,
     history_path: Option<String>,
     log_filter: Option<String>,
+    shelf_dir: PathBuf,
+    shelf: Vec<ShelfEntry>,
+    shelf_selected: Option<usize>,
+    search_query: String,
+    search_files_hits: Vec<String>,
+    search_text_hits: Vec<SearchHit>,
+    search_selected: Option<usize>,
 }
 
 impl GitPanel {
@@ -297,6 +308,13 @@ impl GitPanel {
             file_history: Vec::new(),
             history_path: None,
             log_filter: None,
+            shelf_dir: default_path().parent().unwrap_or(Path::new(".")).join("shelf"),
+            shelf: Vec::new(),
+            shelf_selected: None,
+            search_query: String::new(),
+            search_files_hits: Vec::new(),
+            search_text_hits: Vec::new(),
+            search_selected: None,
         }
     }
 
@@ -480,6 +498,71 @@ impl GitPanel {
     fn clear_log_filter(&mut self) {
         self.log_filter = None;
         self.refresh();
+    }
+
+    fn load_shelf(&mut self) {
+        match shelf_list(&self.shelf_dir) {
+            Ok(entries) => {
+                self.shelf_selected = self
+                    .shelf_selected
+                    .filter(|index| *index < entries.len())
+                    .or_else(|| (!entries.is_empty()).then_some(0));
+                self.shelf = entries;
+            }
+            Err(error) => {
+                self.shelf.clear();
+                self.shelf_selected = None;
+                self.last_write_note = Some(format!("shelf: {error}"));
+            }
+        }
+    }
+
+    fn save_shelf(&mut self, name: &str) {
+        self.last_write_note = Some(match shelf_save(&self.repo_path, &self.shelf_dir, name) {
+            Ok(entry) => {
+                let _ = reset_hard(&self.repo_path);
+                self.refresh();
+                format!("shelf saved {} ({} bytes)", entry.name, entry.bytes)
+            }
+            Err(error) => format!("shelf save: {error}"),
+        });
+        self.load_shelf();
+    }
+
+    fn apply_selected_shelf(&mut self) {
+        let Some(index) = self.shelf_selected else {
+            return;
+        };
+        let Some(entry) = self.shelf.get(index).cloned() else {
+            return;
+        };
+        self.last_write_note = Some(match shelf_apply(&self.repo_path, &entry.path) {
+            Ok(()) => format!("shelf applied {}", entry.name),
+            Err(error) => format!("shelf apply: {error}"),
+        });
+        self.refresh();
+    }
+
+    fn delete_selected_shelf(&mut self) {
+        let Some(index) = self.shelf_selected else {
+            return;
+        };
+        let Some(entry) = self.shelf.get(index).cloned() else {
+            return;
+        };
+        self.last_write_note = Some(match shelf_delete(&entry.path) {
+            Ok(()) => format!("shelf deleted {}", entry.name),
+            Err(error) => format!("shelf delete: {error}"),
+        });
+        self.load_shelf();
+    }
+
+    fn run_search(&mut self, query: &str) {
+        self.search_query = query.to_string();
+        self.search_files_hits = search_files(&self.repo_path, query, 200).unwrap_or_default();
+        self.search_text_hits = search_text(&self.repo_path, query, 200).unwrap_or_default();
+        let total = self.search_files_hits.len() + self.search_text_hits.len();
+        self.search_selected = if total == 0 { None } else { Some(0) };
     }
 
     fn refresh(&mut self) {
@@ -1131,6 +1214,11 @@ impl RootView {
             Surface::Stash => self.git.load_stashes(),
             Surface::Blame => self.git.load_blame(),
             Surface::History => self.git.load_file_history(),
+            Surface::Shelf => self.git.load_shelf(),
+            Surface::Search => {
+                self.input = Some(InputKind::SearchQuery);
+                self.input_text = self.git.search_query.clone();
+            }
             Surface::Credentials => self.git.load_credentials(),
             _ => {}
         }
@@ -1171,6 +1259,8 @@ impl RootView {
             "z" => self.set_surface(Surface::Stash, cx),
             "v" => self.set_surface(Surface::Blame, cx),
             "y" => self.set_surface(Surface::History, cx),
+            "x" => self.set_surface(Surface::Shelf, cx),
+            "g" => self.set_surface(Surface::Search, cx),
             "tab" => {
                 let next = match self.surface {
                     Surface::Status => Surface::CommitLog,
@@ -1182,7 +1272,9 @@ impl RootView {
                     Surface::Branches => Surface::Stash,
                     Surface::Stash => Surface::Blame,
                     Surface::Blame => Surface::History,
-                    Surface::History => Surface::Credentials,
+                    Surface::History => Surface::Shelf,
+                    Surface::Shelf => Surface::Search,
+                    Surface::Search => Surface::Credentials,
                     Surface::Credentials => Surface::Settings,
                     _ => Surface::Status,
                 };
@@ -1224,6 +1316,10 @@ impl RootView {
                     self.git.pop_selected_stash();
                     cx.notify();
                 }
+                Surface::Shelf => {
+                    self.git.apply_selected_shelf();
+                    cx.notify();
+                }
                 _ => {}
             },
             "n" if self.surface == Surface::Branches => {
@@ -1241,6 +1337,19 @@ impl RootView {
             }
             "d" if self.surface == Surface::Stash => {
                 self.git.drop_selected_stash();
+                cx.notify();
+            }
+            "p" if self.surface == Surface::Shelf => {
+                self.input = Some(InputKind::ShelfName);
+                self.input_text.clear();
+                cx.notify();
+            }
+            "a" if self.surface == Surface::Shelf => {
+                self.git.apply_selected_shelf();
+                cx.notify();
+            }
+            "d" if self.surface == Surface::Shelf => {
+                self.git.delete_selected_shelf();
                 cx.notify();
             }
             "space" if self.surface == Surface::Settings => self.toggle_setting(self.settings_selected, cx),
@@ -1298,6 +1407,8 @@ impl RootView {
                 | Surface::Stash
                 | Surface::Blame
                 | Surface::History
+                | Surface::Shelf
+                | Surface::Search
                 | Surface::Credentials
                 | Surface::Settings
                 | Surface::WriteDiff
@@ -1336,6 +1447,16 @@ impl RootView {
                     Some(InputKind::LogFilter) => {
                         self.git.apply_log_filter(&text);
                         self.set_surface(Surface::CommitLog, cx);
+                    }
+                    Some(InputKind::ShelfName) => {
+                        if !text.is_empty() {
+                            self.git.save_shelf(&text);
+                        }
+                        self.set_surface(Surface::Shelf, cx);
+                    }
+                    Some(InputKind::SearchQuery) => {
+                        self.git.run_search(&text);
+                        self.set_surface(Surface::Search, cx);
                     }
                     None => {}
                 }
@@ -1493,6 +1614,23 @@ impl RootView {
                 self.git.stash_selected = Some((current + delta).clamp(0, self.git.stashes.len() as isize - 1) as usize);
                 cx.notify();
             }
+            Surface::Shelf => {
+                if self.git.shelf.is_empty() {
+                    return;
+                }
+                let current = self.git.shelf_selected.unwrap_or(0) as isize;
+                self.git.shelf_selected = Some((current + delta).clamp(0, self.git.shelf.len() as isize - 1) as usize);
+                cx.notify();
+            }
+            Surface::Search => {
+                let total = self.git.search_files_hits.len() + self.git.search_text_hits.len();
+                if total == 0 {
+                    return;
+                }
+                let current = self.git.search_selected.unwrap_or(0) as isize;
+                self.git.search_selected = Some((current + delta).clamp(0, total as isize - 1) as usize);
+                cx.notify();
+            }
             _ => {}
         }
     }
@@ -1550,6 +1688,21 @@ impl RootView {
                     return;
                 }
                 self.git.stash_selected = Some(if to_end { self.git.stashes.len() - 1 } else { 0 });
+                cx.notify();
+            }
+            Surface::Shelf => {
+                if self.git.shelf.is_empty() {
+                    return;
+                }
+                self.git.shelf_selected = Some(if to_end { self.git.shelf.len() - 1 } else { 0 });
+                cx.notify();
+            }
+            Surface::Search => {
+                let total = self.git.search_files_hits.len() + self.git.search_text_hits.len();
+                if total == 0 {
+                    return;
+                }
+                self.git.search_selected = Some(if to_end { total - 1 } else { 0 });
                 cx.notify();
             }
             _ => {}
@@ -1718,7 +1871,9 @@ impl RootView {
                         Surface::History,
                         self.surface == Surface::History,
                         cx,
-                    )),
+                    ))
+                    .child(Self::surface_button("Shelf", Surface::Shelf, self.surface == Surface::Shelf, cx))
+                    .child(Self::surface_button("Search", Surface::Search, self.surface == Surface::Search, cx)),
             )
     }
 
@@ -1833,6 +1988,12 @@ impl RootView {
             }
             Surface::History => {
                 container = container.child(self.history_panel());
+            }
+            Surface::Shelf => {
+                container = container.child(self.shelf_panel(cx));
+            }
+            Surface::Search => {
+                container = container.child(self.search_panel(cx));
             }
             Surface::Editor => {
                 container = container.child(self.editor_panel(cx));
@@ -2151,6 +2312,107 @@ impl RootView {
                 self.git.history_path.clone().unwrap_or_else(|| "(no path)".to_string())
             )))
             .child(rows)
+    }
+
+    fn shelf_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut list = div().flex().flex_col().gap_1();
+        if self.git.shelf.is_empty() {
+            list = list.child(
+                div()
+                    .text_sm()
+                    .text_color(rgb(0x808080))
+                    .child("No shelf patch. Press p to save the current work tree and index diff."),
+            );
+        }
+        for (index, entry) in self.git.shelf.iter().enumerate() {
+            let selected = self.git.shelf_selected == Some(index);
+            list = list.child(
+                div()
+                    .id(index)
+                    .px_2()
+                    .py_1()
+                    .rounded_sm()
+                    .bg(if selected { rgb(0x094771) } else { rgb(0x252526) })
+                    .text_sm()
+                    .child(format!("{}  ({} bytes)", entry.name, entry.bytes))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.git.shelf_selected = Some(index);
+                        cx.notify();
+                    })),
+            );
+        }
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(div().text_sm().child(format!("Shelf — {}", self.git.shelf_dir.display())))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(0x808080))
+                    .child("Up/Down selects · p saves the current changes · a or Enter applies · d deletes · Esc back"),
+            )
+            .child(list)
+            .child(div().text_xs().child(self.git.last_write_note.clone().unwrap_or_default()))
+    }
+
+    fn search_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let total = self.git.search_files_hits.len() + self.git.search_text_hits.len();
+        let mut rows = div().flex().flex_col().gap_1();
+        if self.git.search_query.is_empty() {
+            rows = rows.child(div().text_sm().text_color(rgb(0x808080)).child("Press g and type a search string."));
+        } else if total == 0 {
+            rows = rows.child(div().text_sm().text_color(rgb(0x808080)).child("No match."));
+        }
+        for (index, path) in self.git.search_files_hits.iter().enumerate() {
+            let selected = self.git.search_selected == Some(index);
+            rows = rows.child(
+                div()
+                    .id(index)
+                    .px_2()
+                    .text_xs()
+                    .bg(if selected { rgb(0x094771) } else { rgb(0x1e1e1e) })
+                    .text_color(rgb(0x4ec9b0))
+                    .child(format!("file: {path}"))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.git.search_selected = Some(index);
+                        cx.notify();
+                    })),
+            );
+        }
+        let offset = self.git.search_files_hits.len();
+        for (index, hit) in self.git.search_text_hits.iter().enumerate() {
+            let selected = self.git.search_selected == Some(offset + index);
+            rows = rows.child(
+                div()
+                    .id(offset + index)
+                    .px_2()
+                    .text_xs()
+                    .bg(if selected { rgb(0x094771) } else { rgb(0x1e1e1e) })
+                    .child(format!("{}:{}  {}", hit.path, hit.line, hit.text))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.git.search_selected = Some(offset + index);
+                        cx.notify();
+                    })),
+            );
+        }
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(div().text_sm().child(format!(
+                "Search — {} file name hit(s), {} text hit(s) — query: {}",
+                self.git.search_files_hits.len(),
+                self.git.search_text_hits.len(),
+                self.git.search_query
+            )))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(0x808080))
+                    .child("g opens the query field · Enter runs it · Up/Down selects · Esc back"),
+            )
+            .child(div().id("search-results").flex_1().min_h_0().overflow_y_scroll().child(rows))
     }
 
     fn status_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {

@@ -602,6 +602,139 @@ pub fn blame_file(repo: &Path, path: &str, rev: Option<&str>) -> Result<Vec<Blam
     Ok(lines)
 }
 
+/// One saved patch in the shelf directory.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShelfEntry {
+    /// File name without the `.patch` suffix.
+    pub name: String,
+    /// Full path of the patch file.
+    pub path: PathBuf,
+    /// Size of the patch file in bytes.
+    pub bytes: u64,
+}
+
+/// Save the complete work tree and index diff as a shelf patch.
+pub fn shelf_save(repo: &Path, dir: &Path, name: &str) -> Result<ShelfEntry, String> {
+    let name = name.trim();
+    if name.is_empty() || name.contains(['/', '\\']) || name == "." || name == ".." {
+        return Err("shelf name must be one file name".to_string());
+    }
+    let output = run_git_with_env(repo, &["diff", "HEAD", "--binary", "--no-color"], &[("GIT_TERMINAL_PROMPT", "0")])?;
+    if !output.status.success() {
+        return Err(format!(
+            "`git diff HEAD` failed in {}: {}",
+            repo.display(),
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    if output.stdout.is_empty() {
+        return Err("shelf: no changes to save".to_string());
+    }
+    fs::create_dir_all(dir).map_err(|error| format!("create {}: {error}", dir.display()))?;
+    let path = dir.join(format!("{name}.patch"));
+    fs::write(&path, &output.stdout).map_err(|error| format!("write {}: {error}", path.display()))?;
+    Ok(ShelfEntry {
+        name: name.to_string(),
+        path,
+        bytes: output.stdout.len() as u64,
+    })
+}
+
+/// List the shelf patches in `dir`, sorted by name.
+pub fn shelf_list(dir: &Path) -> Result<Vec<ShelfEntry>, String> {
+    let mut entries = Vec::new();
+    let read = match fs::read_dir(dir) {
+        Ok(read) => read,
+        Err(_) => return Ok(entries),
+    };
+    for item in read {
+        let item = item.map_err(|error| format!("read {}: {error}", dir.display()))?;
+        let path = item.path();
+        if path.extension().and_then(|extension| extension.to_str()) != Some("patch") {
+            continue;
+        }
+        let name = path.file_stem().and_then(|stem| stem.to_str()).unwrap_or_default().to_string();
+        let bytes = item.metadata().map(|metadata| metadata.len()).unwrap_or(0);
+        entries.push(ShelfEntry { name, path, bytes });
+    }
+    entries.sort_by(|left, right| left.name.cmp(&right.name));
+    Ok(entries)
+}
+
+/// Apply one shelf patch to the index and the work tree.
+pub fn shelf_apply(repo: &Path, patch: &Path) -> Result<(), String> {
+    let path = patch.to_string_lossy().into_owned();
+    git_ok(repo, &["apply", "--index", "--binary", &path])
+}
+
+/// Delete one shelf patch.
+pub fn shelf_delete(patch: &Path) -> Result<(), String> {
+    fs::remove_file(patch).map_err(|error| format!("delete {}: {error}", patch.display()))
+}
+
+/// One text match from `git grep`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SearchHit {
+    /// Path relative to the work tree root.
+    pub path: String,
+    /// One-based line number.
+    pub line: usize,
+    /// Matching line content.
+    pub text: String,
+}
+
+/// List tracked paths that contain `needle`.
+pub fn search_files(repo: &Path, needle: &str, limit: usize) -> Result<Vec<String>, String> {
+    if needle.is_empty() || limit == 0 {
+        return Ok(Vec::new());
+    }
+    let files = crate::git_compat::ls_files(repo)?;
+    Ok(files.into_iter().filter(|path| path.contains(needle)).take(limit).collect())
+}
+
+/// Search the tracked files with `git grep`.
+pub fn search_text(repo: &Path, needle: &str, limit: usize) -> Result<Vec<SearchHit>, String> {
+    if needle.is_empty() || limit == 0 {
+        return Ok(Vec::new());
+    }
+    let output = run_git_with_env(repo, &["grep", "-n", "-I", "-F", "-e", needle], &[("GIT_TERMINAL_PROMPT", "0")])?;
+    if !output.status.success() {
+        if output.status.code() == Some(1) {
+            return Ok(Vec::new());
+        }
+        return Err(format!(
+            "`git grep` failed in {}: {}",
+            repo.display(),
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    let mut hits = Vec::new();
+    for line in text.lines() {
+        let mut parts = line.splitn(3, ':');
+        let (Some(path), Some(number), Some(content)) = (parts.next(), parts.next(), parts.next()) else {
+            continue;
+        };
+        let Ok(number) = number.parse::<usize>() else {
+            continue;
+        };
+        hits.push(SearchHit {
+            path: path.to_string(),
+            line: number,
+            text: content.to_string(),
+        });
+        if hits.len() >= limit {
+            break;
+        }
+    }
+    Ok(hits)
+}
+
+/// Reset the index and work tree to HEAD.
+pub fn reset_hard(repo: &Path) -> Result<(), String> {
+    git_ok(repo, &["reset", "--hard", "HEAD"])
+}
+
 /// Add a remote with `git remote add`.
 pub fn remote_add(repo: &Path, name: &str, url: &str) -> Result<(), String> {
     validate_remote_token(name, "remote name")?;
@@ -1558,6 +1691,47 @@ mod tests {
         assert_eq!(lines[0].oid, first);
         assert_eq!(lines[1].line, "TWO");
         assert_eq!(lines[1].oid, second);
+    }
+
+    #[test]
+    fn shelf_save_apply_and_delete_round_trip() {
+        let repo = TempRepo::new("shelf");
+        fs::write(repo.path().join("s.txt"), "one\n").unwrap();
+        stage_path(repo.path(), "s.txt", false).unwrap();
+        create_commit(repo.path(), "base").unwrap();
+        fs::write(repo.path().join("s.txt"), "two\n").unwrap();
+
+        let dir = temp_path("shelf_store");
+        let entry = shelf_save(repo.path(), &dir, "wip").unwrap();
+        assert!(entry.path.is_file());
+        raw_git(repo.path(), &["reset", "--hard", "HEAD"]);
+        assert_eq!(fs::read_to_string(repo.path().join("s.txt")).unwrap(), "one\n");
+
+        shelf_apply(repo.path(), &entry.path).unwrap();
+        assert_eq!(fs::read_to_string(repo.path().join("s.txt")).unwrap(), "two\n");
+        assert_eq!(shelf_list(&dir).unwrap().len(), 1);
+        shelf_delete(&entry.path).unwrap();
+        assert!(shelf_list(&dir).unwrap().is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn search_finds_files_and_text() {
+        let repo = TempRepo::new("search");
+        fs::write(repo.path().join("alpha.txt"), "one\nbeta\n").unwrap();
+        fs::write(repo.path().join("beta.txt"), "none\n").unwrap();
+        stage_path(repo.path(), "alpha.txt", false).unwrap();
+        stage_path(repo.path(), "beta.txt", false).unwrap();
+        create_commit(repo.path(), "files").unwrap();
+
+        let files = search_files(repo.path(), "alpha", 10).unwrap();
+        assert_eq!(files, vec!["alpha.txt"]);
+        let hits = search_text(repo.path(), "beta", 10).unwrap();
+        assert!(
+            hits.iter()
+                .any(|hit| hit.path == "alpha.txt" && hit.line == 2 && hit.text == "beta"),
+            "unexpected hits: {hits:?}"
+        );
     }
 
     #[test]
