@@ -12,6 +12,7 @@ pub mod diff;
 pub mod file;
 pub mod git_compat;
 pub mod index;
+pub mod local_history;
 pub mod log;
 pub mod merge;
 pub mod query_index;
@@ -36,6 +37,7 @@ pub use git_compat::{
     SubmoduleStatus, UntrackedCacheFacts, WorktreeEntry,
 };
 pub use index::{IndexEntry, IndexExtension, IndexFile};
+pub use local_history::{FileRevision, HistorySnapshot, LocalHistory};
 pub use log::{VirtualLog, DEFAULT_LOG_LINES};
 pub use merge::{merge, MergeError, MergeHunk, MergeResult, Resolution};
 pub use query_index::{IndexRecord, IndexStats, QueryFilter, QueryIndex, QueryPage};

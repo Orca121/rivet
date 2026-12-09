@@ -1139,7 +1139,7 @@ fn run_git_with_env(repo: &Path, args: &[&str], envs: &[(&str, &str)]) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::git_compat::{detect_index, init_repo};
+    use crate::git_compat::init_repo;
     use std::process::Command;
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::{SystemTime, UNIX_EPOCH};

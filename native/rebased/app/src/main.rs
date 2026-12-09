@@ -35,9 +35,9 @@ use gpui::{
 use rebased_core::{
     blame_file, default_path, diff_lines, init_repo, interactive_rebase, ls_files, merge, paged_hunks, paged_rows, reset_hard,
     resolve_repository, search_files, search_text, shelf_apply, shelf_delete, shelf_list, shelf_save, stash_drop, stash_list, stash_pop,
-    stash_push, BlameLine, BranchInfo, CommitDetail, CommitSummary, CredentialSshFacts, DiffLine, LargeFile, MergeHunk, MergeResult,
-    MergeStatus, RebaseAction, RebaseStep, RepositorySession, Resolution, SampleFile, SearchHit, Settings, ShelfEntry, StashEntry,
-    StatusEntry, VirtualLog, WriteMergeResult, DEFAULT_LOG_LINES,
+    stash_push, BlameLine, BranchInfo, CommitDetail, CommitSummary, CredentialSshFacts, DiffLine, FileRevision, LargeFile, LocalHistory,
+    MergeHunk, MergeResult, MergeStatus, RebaseAction, RebaseStep, RepositorySession, Resolution, SampleFile, SearchHit, Settings,
+    ShelfEntry, StashEntry, StatusEntry, VirtualLog, WriteMergeResult, DEFAULT_LOG_LINES,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -55,6 +55,7 @@ enum Surface {
     Search,
     Rebase,
     Project,
+    LocalHistory,
     Credentials,
     Settings,
     WriteDiff,
@@ -178,6 +179,48 @@ fn merge_note(branch: &str, result: &WriteMergeResult) -> String {
     }
 }
 
+/// Per-repository directory for the tier 1 local history store.
+fn repo_history_dir(repo: &Path) -> PathBuf {
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    for byte in repo.to_string_lossy().bytes() {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    default_path()
+        .parent()
+        .unwrap_or(Path::new("."))
+        .join("local-history")
+        .join(format!("{hash:016x}"))
+}
+
+/// Format milliseconds since the Unix epoch as UTC `YYYY-MM-DD HH:MM`.
+fn format_time(timestamp_ms: u64) -> String {
+    let seconds = timestamp_ms / 1000;
+    let days = (seconds / 86_400) as i64;
+    let remainder = seconds % 86_400;
+    let (year, month, day) = civil_from_days(days);
+    format!(
+        "{year:04}-{month:02}-{day:02} {:02}:{:02}",
+        remainder / 3600,
+        (remainder % 3600) / 60
+    )
+}
+
+/// Convert days since the Unix epoch to a calendar date.
+fn civil_from_days(days: i64) -> (i64, u32, u32) {
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let day_of_era = z - era * 146_097;
+    let year_of_era = (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let mut year = year_of_era + era * 400;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let month_index = (5 * day_of_year + 2) / 153;
+    let day = (day_of_year - (153 * month_index + 2) / 5 + 1) as u32;
+    let month = if month_index < 10 { month_index + 3 } else { month_index - 9 } as u32;
+    year += i64::from(month <= 2);
+    (year, month, day)
+}
+
 fn main() {
     Application::new().run(|cx: &mut App| {
         let bounds = Bounds::centered(None, size(px(1280.0), px(800.0)), cx);
@@ -280,6 +323,10 @@ struct GitPanel {
     project_files: Vec<String>,
     project_selected: Option<usize>,
     project_preview: String,
+    local_history: Option<LocalHistory>,
+    local_revisions: Vec<FileRevision>,
+    local_selected: Option<usize>,
+    local_note: Option<String>,
 }
 
 impl GitPanel {
@@ -334,6 +381,10 @@ impl GitPanel {
             project_files: Vec::new(),
             project_selected: None,
             project_preview: String::new(),
+            local_history: None,
+            local_revisions: Vec::new(),
+            local_selected: None,
+            local_note: None,
         }
     }
 
@@ -345,6 +396,8 @@ impl GitPanel {
             Ok(session) => {
                 panel.session = Some(session);
                 panel.refresh();
+                panel.local_history = LocalHistory::open(&repo_history_dir(path)).ok();
+                panel.snapshot_local("open");
             }
             Err(error) => panel.error = Some(error.to_string()),
         }
@@ -709,6 +762,61 @@ impl GitPanel {
             }
             Err(error) => self.project_preview = format!("read {path}: {error}"),
         }
+    }
+
+    fn snapshot_local(&mut self, label: &str) {
+        let paths: Vec<String> = self.status.iter().map(|entry| entry.path.clone()).collect();
+        let repo = self.repo_path.clone();
+        let Some(history) = self.local_history.as_mut() else {
+            return;
+        };
+        match history.snapshot_paths(&repo, &paths, label) {
+            Ok(snapshot) => {
+                self.local_note = Some(format!("local history: snapshot {} with {} path(s)", snapshot.id, snapshot.files));
+            }
+            Err(error) => self.local_note = Some(format!("local history: {error}")),
+        }
+    }
+
+    fn load_local(&mut self) {
+        let Some(path) = self.selected_status_path_name() else {
+            self.local_revisions.clear();
+            self.local_selected = None;
+            return;
+        };
+        let revisions = self
+            .local_history
+            .as_ref()
+            .map(|history| history.file_revisions(&path))
+            .unwrap_or_default();
+        self.local_revisions = revisions;
+        self.local_selected = if self.local_revisions.is_empty() { None } else { Some(0) };
+    }
+
+    fn revert_local(&mut self) {
+        let Some(index) = self.local_selected else {
+            return;
+        };
+        let Some(revision) = self.local_revisions.get(index).cloned() else {
+            return;
+        };
+        let Some(blob) = revision.blob else {
+            self.local_note = Some("local history: the path was absent in this snapshot".to_string());
+            return;
+        };
+        let repo = self.repo_path.clone();
+        let result = self
+            .local_history
+            .as_ref()
+            .map(|history| history.revert_file(&repo, &revision.path, &blob))
+            .unwrap_or_else(|| Err("local history is not open".to_string()));
+        self.local_note = Some(match result {
+            Ok(()) => format!("reverted {} to snapshot {}", revision.path, revision.snapshot),
+            Err(error) => format!("revert: {error}"),
+        });
+        self.refresh();
+        self.snapshot_local("revert");
+        self.load_local();
     }
 
     fn refresh(&mut self) {
@@ -1119,6 +1227,7 @@ impl GitPanel {
         let Some(session) = self.session.clone() else {
             return;
         };
+        self.snapshot_local("pre-commit");
         self.last_write_note = Some(match session.create_commit(&self.write_message) {
             Ok(result) => format!("commit {}", result.short_oid),
             Err(error) => format!("commit: {error}"),
@@ -1367,6 +1476,7 @@ impl RootView {
             }
             Surface::Rebase => self.git.load_rebase(),
             Surface::Project => self.git.load_project(),
+            Surface::LocalHistory => self.git.load_local(),
             Surface::Credentials => self.git.load_credentials(),
             _ => {}
         }
@@ -1411,6 +1521,7 @@ impl RootView {
             "g" => self.set_surface(Surface::Search, cx),
             "r" => self.set_surface(Surface::Rebase, cx),
             "b" => self.set_surface(Surface::Project, cx),
+            "l" => self.set_surface(Surface::LocalHistory, cx),
             "tab" => {
                 let next = match self.surface {
                     Surface::Status => Surface::CommitLog,
@@ -1426,7 +1537,8 @@ impl RootView {
                     Surface::Shelf => Surface::Search,
                     Surface::Search => Surface::Rebase,
                     Surface::Rebase => Surface::Project,
-                    Surface::Project => Surface::Credentials,
+                    Surface::Project => Surface::LocalHistory,
+                    Surface::LocalHistory => Surface::Credentials,
                     Surface::Credentials => Surface::Settings,
                     _ => Surface::Status,
                 };
@@ -1470,6 +1582,10 @@ impl RootView {
                 }
                 Surface::Shelf => {
                     self.git.apply_selected_shelf();
+                    cx.notify();
+                }
+                Surface::LocalHistory => {
+                    self.git.revert_local();
                     cx.notify();
                 }
                 _ => {}
@@ -1532,6 +1648,11 @@ impl RootView {
                 self.git.run_rebase();
                 cx.notify();
             }
+            "s" if self.surface == Surface::LocalHistory => {
+                self.git.snapshot_local("manual");
+                self.git.load_local();
+                cx.notify();
+            }
             "space" if self.surface == Surface::Settings => self.toggle_setting(self.settings_selected, cx),
             "/" if self.surface == Surface::CommitLog => {
                 self.input = Some(InputKind::LogFilter);
@@ -1591,6 +1712,7 @@ impl RootView {
                 | Surface::Search
                 | Surface::Rebase
                 | Surface::Project
+                | Surface::LocalHistory
                 | Surface::Credentials
                 | Surface::Settings
                 | Surface::WriteDiff
@@ -1830,6 +1952,14 @@ impl RootView {
                 self.git.load_project_preview();
                 cx.notify();
             }
+            Surface::LocalHistory => {
+                if self.git.local_revisions.is_empty() {
+                    return;
+                }
+                let current = self.git.local_selected.unwrap_or(0) as isize;
+                self.git.local_selected = Some((current + delta).clamp(0, self.git.local_revisions.len() as isize - 1) as usize);
+                cx.notify();
+            }
             _ => {}
         }
     }
@@ -1917,6 +2047,13 @@ impl RootView {
                 }
                 self.git.project_selected = Some(if to_end { self.git.project_files.len() - 1 } else { 0 });
                 self.git.load_project_preview();
+                cx.notify();
+            }
+            Surface::LocalHistory => {
+                if self.git.local_revisions.is_empty() {
+                    return;
+                }
+                self.git.local_selected = Some(if to_end { self.git.local_revisions.len() - 1 } else { 0 });
                 cx.notify();
             }
             _ => {}
@@ -2094,6 +2231,12 @@ impl RootView {
                         Surface::Project,
                         self.surface == Surface::Project,
                         cx,
+                    ))
+                    .child(Self::surface_button(
+                        "Local",
+                        Surface::LocalHistory,
+                        self.surface == Surface::LocalHistory,
+                        cx,
                     )),
             )
     }
@@ -2221,6 +2364,9 @@ impl RootView {
             }
             Surface::Project => {
                 container = container.child(self.project_panel(cx));
+            }
+            Surface::LocalHistory => {
+                container = container.child(self.local_history_panel(cx));
             }
             Surface::Editor => {
                 container = container.child(self.editor_panel(cx));
@@ -2723,6 +2869,8 @@ impl RootView {
         div()
             .flex()
             .flex_col()
+            .flex_1()
+            .min_h_0()
             .gap_2()
             .child(
                 div()
@@ -2760,6 +2908,70 @@ impl RootView {
                             .border_color(rgb(0x3c3c3c))
                             .child(preview),
                     ),
+            )
+    }
+
+    fn local_history_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let path = self.git.selected_status_path_name().unwrap_or_default();
+        let revisions = &self.git.local_revisions;
+        let list = uniform_list(
+            "local-history-revisions",
+            revisions.len(),
+            cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
+                range
+                    .map(|index| {
+                        let revision = &this.git.local_revisions[index];
+                        let selected = this.git.local_selected == Some(index);
+                        let kind = if revision.blob.is_some() { "file" } else { "absent" };
+                        div()
+                            .id(index)
+                            .px_2()
+                            .text_xs()
+                            .bg(if selected { rgb(0x094771) } else { rgb(0x1e1e1e) })
+                            .child(format!(
+                                "#{}  {}  {}  {} B  {}",
+                                revision.snapshot,
+                                format_time(revision.timestamp_ms),
+                                revision.label,
+                                revision.size,
+                                kind
+                            ))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.git.local_selected = Some(index);
+                                cx.notify();
+                            }))
+                    })
+                    .collect::<Vec<_>>()
+            }),
+        )
+        .h_full();
+        let note = self.git.local_note.clone().unwrap_or_default();
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .gap_2()
+            .child(
+                div()
+                    .text_sm()
+                    .child(format!("Local history — {path} — {} revision(s)", revisions.len())),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(0x808080))
+                    .child("Up/Down selects · Enter reverts · s snapshots current changes · Esc back"),
+            )
+            .child(div().text_xs().text_color(rgb(0x808080)).child(note))
+            .child(
+                div()
+                    .id("local-history-list")
+                    .flex_1()
+                    .min_h_0()
+                    .border_1()
+                    .border_color(rgb(0x3c3c3c))
+                    .child(list),
             )
     }
 
