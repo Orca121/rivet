@@ -26,6 +26,7 @@
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Instant;
 
 use gpui::{
     div, prelude::*, px, rgb, size, uniform_list, App, Application, Bounds, Context, FocusHandle, Focusable, KeyDownEvent, ScrollHandle,
@@ -64,6 +65,7 @@ enum Surface {
 enum InputKind {
     BranchName,
     CommitMessage,
+    LogFilter,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -204,6 +206,12 @@ struct RootView {
     welcome_selected: usize,
     input: Option<InputKind>,
     input_text: String,
+    frame_log: Option<PathBuf>,
+    frame_started: bool,
+    frame_samples: Vec<f64>,
+    last_frame: Option<Instant>,
+    log_scroll: UniformListScrollHandle,
+    log_offset: usize,
     focus_handle: FocusHandle,
     status_scroll: UniformListScrollHandle,
     commit_scroll: UniformListScrollHandle,
@@ -249,6 +257,7 @@ struct GitPanel {
     blame_path: Option<String>,
     file_history: Vec<CommitSummary>,
     history_path: Option<String>,
+    log_filter: Option<String>,
 }
 
 impl GitPanel {
@@ -287,6 +296,7 @@ impl GitPanel {
             blame_path: None,
             file_history: Vec::new(),
             history_path: None,
+            log_filter: None,
         }
     }
 
@@ -437,6 +447,39 @@ impl GitPanel {
                 self.last_write_note = Some(format!("history: {error}"));
             }
         }
+    }
+
+    /// Load one filtered commit page. An empty pattern clears the filter.
+    fn apply_log_filter(&mut self, pattern: &str) {
+        let pattern = pattern.trim();
+        if pattern.is_empty() {
+            self.clear_log_filter();
+            return;
+        }
+        let Some(session) = self.session.clone() else {
+            return;
+        };
+        match session.log_filtered(0, COMMIT_LOG_PAGE, pattern) {
+            Ok(commits) => {
+                self.log_filter = Some(pattern.to_string());
+                self.log_total = commits.len();
+                self.log_start = 0;
+                self.selected = if commits.is_empty() { None } else { Some(0) };
+                self.commits = commits;
+                self.detail = None;
+                self.diff.clear();
+                self.diff_page = None;
+                if !self.commits.is_empty() {
+                    self.load_commit(0);
+                }
+            }
+            Err(error) => self.error = Some(format!("filter: {error}")),
+        }
+    }
+
+    fn clear_log_filter(&mut self) {
+        self.log_filter = None;
+        self.refresh();
     }
 
     fn refresh(&mut self) {
@@ -1035,6 +1078,11 @@ impl RootView {
         } else {
             LogLayout::ToolWindow
         };
+        let surface = if std::env::var_os("REBASED_FRAME_LOG").is_some() {
+            Surface::Log
+        } else {
+            surface
+        };
 
         RootView {
             surface,
@@ -1051,6 +1099,12 @@ impl RootView {
             welcome_selected: 0,
             input: None,
             input_text: String::new(),
+            frame_log: std::env::var_os("REBASED_FRAME_LOG").map(PathBuf::from),
+            frame_started: false,
+            frame_samples: Vec::new(),
+            last_frame: None,
+            log_scroll: UniformListScrollHandle::new(),
+            log_offset: 0,
             focus_handle: cx.focus_handle(),
             status_scroll: UniformListScrollHandle::new(),
             commit_scroll: UniformListScrollHandle::new(),
@@ -1190,6 +1244,11 @@ impl RootView {
                 cx.notify();
             }
             "space" if self.surface == Surface::Settings => self.toggle_setting(self.settings_selected, cx),
+            "/" if self.surface == Surface::CommitLog => {
+                self.input = Some(InputKind::LogFilter);
+                self.input_text = self.git.log_filter.clone().unwrap_or_default();
+                cx.notify();
+            }
             "s" if self.surface == Surface::Status => {
                 self.git.stage_selected();
                 cx.notify();
@@ -1228,6 +1287,12 @@ impl RootView {
             }
             "escape" => match self.surface {
                 Surface::CommitDiff => self.set_surface(Surface::CommitLog, cx),
+                Surface::CommitLog => {
+                    if self.git.log_filter.is_some() {
+                        self.git.clear_log_filter();
+                        cx.notify();
+                    }
+                }
                 Surface::Commit
                 | Surface::Branches
                 | Surface::Stash
@@ -1267,6 +1332,10 @@ impl RootView {
                             self.git.commit_index();
                         }
                         self.set_surface(Surface::Status, cx);
+                    }
+                    Some(InputKind::LogFilter) => {
+                        self.git.apply_log_filter(&text);
+                        self.set_surface(Surface::CommitLog, cx);
                     }
                     None => {}
                 }
@@ -1330,6 +1399,31 @@ impl RootView {
             _ => {}
         }
         let _ = self.settings.save(&self.settings_path);
+        cx.notify();
+    }
+
+    fn schedule_frame(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        cx.on_next_frame(window, |this, window, cx| this.record_frame(window, cx));
+    }
+
+    fn record_frame(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let now = Instant::now();
+        if let Some(last) = self.last_frame {
+            self.frame_samples.push((now - last).as_secs_f64() * 1000.0);
+        }
+        self.last_frame = Some(now);
+        if self.surface == Surface::Log {
+            self.log_offset = (self.log_offset + 40) % self.log.len();
+        }
+        if self.frame_samples.len() >= 600 {
+            if let Some(path) = self.frame_log.take() {
+                let text: String = self.frame_samples.iter().map(|value| format!("{value:.3}\n")).collect();
+                let _ = std::fs::write(path, text);
+            }
+            self.frame_samples.clear();
+            return;
+        }
+        self.schedule_frame(window, cx);
         cx.notify();
     }
 
@@ -1633,15 +1727,16 @@ impl RootView {
             "log-virtual-list",
             self.log.len(),
             cx.processor(|this, range: std::ops::Range<usize>, _, _| {
-                let start = range.start;
+                let start = (range.start + this.log_offset) % this.log.len().max(1);
                 this.log
                     .window(start, range.len())
                     .into_iter()
                     .enumerate()
-                    .map(|(k, line)| div().id(start + k).px_2().text_xs().text_color(rgb(0x9cdcfe)).child(line))
+                    .map(|(k, line)| div().id(range.start + k).px_2().text_xs().text_color(rgb(0x9cdcfe)).child(line))
                     .collect::<Vec<_>>()
             }),
         )
+        .track_scroll(self.log_scroll.clone())
         .h_full()
     }
 
@@ -2230,9 +2325,14 @@ impl RootView {
             "all commits loaded".to_string()
         };
         let header = format!(
-            "Commit log (git) — showing {first}–{last} of {} commits ({residency}) — {}",
+            "Commit log (git) — showing {first}–{last} of {} commits ({residency}) — {}{}",
             self.git.log_total,
-            self.git.repo_path.display()
+            self.git.repo_path.display(),
+            self.git
+                .log_filter
+                .as_deref()
+                .map(|filter| format!(" — filter: {filter}"))
+                .unwrap_or_default()
         );
 
         div()
@@ -2246,7 +2346,7 @@ impl RootView {
                     .px_2()
                     .text_xs()
                     .text_color(rgb(0x8a8a8a))
-                    .child("Up/Down or j/k select · edge loads the next page · Enter opens Commit diff · Home/End jump to history ends"),
+                    .child("Up/Down or j/k select · edge loads the next page · Enter opens Commit diff · Home/End jump to history ends · / filters the subject"),
             )
             .child(
                 div()
@@ -2761,7 +2861,11 @@ impl Focusable for RootView {
 }
 
 impl Render for RootView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.frame_log.is_some() && !self.frame_started {
+            self.frame_started = true;
+            self.schedule_frame(window, cx);
+        }
         div()
             .flex()
             .flex_col()

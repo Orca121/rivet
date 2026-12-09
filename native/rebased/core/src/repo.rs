@@ -458,6 +458,23 @@ impl RepositorySession {
         parse_log(&String::from_utf8_lossy(&output))
     }
 
+    /// List commits whose subject matches `pattern`, newest first.
+    pub fn log_filtered(&self, skip: usize, limit: usize, pattern: &str) -> Result<Vec<CommitSummary>, RepoError> {
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
+        let Some(start) = self.head_revision()? else {
+            return Ok(Vec::new());
+        };
+        let mut args = log_args(&start, skip, limit);
+        args.push("--fixed-strings".to_string());
+        args.push("-i".to_string());
+        args.push(format!("--grep={pattern}"));
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        let output = run_git(&self.path, &args)?;
+        parse_log(&String::from_utf8_lossy(&output))
+    }
+
     /// List commits that touched one path, newest first.
     pub fn file_history(&self, path: &str, limit: usize) -> Result<Vec<CommitSummary>, RepoError> {
         if limit == 0 {
@@ -1844,6 +1861,21 @@ mod tests {
             std::fs::set_permissions(&path, permissions).expect("make the object writable");
         }
         std::fs::write(&path, b"corrupt object\n").expect("overwrite the object file");
+    }
+
+    #[test]
+    fn log_filtered_matches_the_subject() {
+        let dir = TempDir::new("log_filter");
+        init_repo(dir.path(), None, None).unwrap();
+        for message in ["alpha", "beta", "gamma"] {
+            std::fs::write(dir.path().join(format!("{message}.txt")), message).unwrap();
+            commit_all(dir.path(), message);
+        }
+        let session = RepositorySession::open(dir.path()).unwrap();
+        let matches = session.log_filtered(0, 10, "ET").unwrap();
+        assert_eq!(matches.len(), 1);
+        assert_eq!(matches[0].subject, "beta");
+        assert!(session.log_filtered(0, 10, "missing").unwrap().is_empty());
     }
 
     #[test]
