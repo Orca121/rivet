@@ -143,13 +143,16 @@ pub fn build_text_index(repo: &Path, index_path: &Path, cancel: Option<&CancelTo
 }
 
 /// Search an existing index. The match is case-insensitive.
+///
+/// A query is split on whitespace. Every term must appear in the path, or in
+/// the same text line.
 pub fn search_text_index(index_path: &Path, needle: &str, limit: usize) -> Result<IndexSearch, String> {
     let mut search = IndexSearch::default();
-    if needle.is_empty() || limit == 0 {
+    let terms: Vec<String> = needle.split_whitespace().map(|term| term.to_lowercase()).collect();
+    if terms.is_empty() || limit == 0 {
         return Ok(search);
     }
     let file = File::open(index_path).map_err(|error| format!("open text index {}: {error}; press i to build it", index_path.display()))?;
-    let needle = needle.to_lowercase();
     for line in BufReader::new(file).lines() {
         let line = line.map_err(|error| format!("read text index: {error}"))?;
         if !line.starts_with("F\t") {
@@ -161,7 +164,8 @@ pub fn search_text_index(index_path: &Path, needle: &str, limit: usize) -> Resul
             continue;
         };
         let path = unescape(path);
-        if search.files.len() < limit && path.to_lowercase().contains(&needle) {
+        let path_lower = path.to_lowercase();
+        if search.files.len() < limit && terms.iter().all(|term| path_lower.contains(term)) {
             search.files.push(path.clone());
         }
         if search.text.len() >= limit {
@@ -172,7 +176,8 @@ pub fn search_text_index(index_path: &Path, needle: &str, limit: usize) -> Resul
             if search.text.len() >= limit {
                 break;
             }
-            if content.to_lowercase().contains(&needle) {
+            let content_lower = content.to_lowercase();
+            if terms.iter().all(|term| content_lower.contains(term)) {
                 search.text.push(TextHit {
                     path: path.clone(),
                     line: number + 1,
@@ -273,6 +278,20 @@ mod tests {
         assert_eq!(files.files, vec!["src/main.rs".to_string()]);
         let empty = search_text_index(&fixture.index(), "", 10).unwrap();
         assert!(empty.files.is_empty() && empty.text.is_empty());
+    }
+
+    #[test]
+    fn multi_term_search_requires_every_term() {
+        let fixture = Fixture::new("terms");
+        build_text_index(&fixture.repo, &fixture.index(), None).unwrap();
+        let near = search_text_index(&fixture.index(), "needle line", 10).unwrap();
+        assert_eq!(near.text.len(), 1);
+        assert_eq!(near.text[0].path, "notes.txt");
+        assert_eq!(near.text[0].line, 2);
+        let files = search_text_index(&fixture.index(), "src main", 10).unwrap();
+        assert_eq!(files.files, vec!["src/main.rs".to_string()]);
+        let missing = search_text_index(&fixture.index(), "needle absent", 10).unwrap();
+        assert!(missing.text.is_empty() && missing.files.is_empty());
     }
 
     #[test]

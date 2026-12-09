@@ -32,9 +32,10 @@ a file over 1,048,576 bytes. A skipped file stays in `git grep` mode.
 
 ## Search
 
-A query is a case-insensitive substring. A path match and a text line match
-are separate lists. A line hit holds the path, the one-based line number and
-the line text. The UI limits each list to 200 hits.
+A query is a case-insensitive substring. It is split on whitespace, and every
+term must appear in the path or in the same text line. A path match and a text
+line match are separate lists. A line hit holds the path, the one-based line
+number and the line text. The UI limits each list to 200 hits.
 
 Memory stays bounded: the build reads one path and one file at a time, and a
 search keeps the hits, not the index.
@@ -56,7 +57,7 @@ result. A failed build keeps the old index.
 
 ```
 cargo test -p rebased-core --lib
-test result: ok. 167 passed; 0 failed
+test result: ok. 174 passed; 0 failed
 
 cargo test -p rebased-app
 test result: ok. 4 passed; 0 failed
@@ -71,6 +72,7 @@ New tests:
 - `build_indexes_text_and_skips_binary`
 - `search_returns_file_name_and_text_hits`
 - `search_is_case_insensitive_and_limited`
+- `multi_term_search_requires_every_term`
 - `cancelled_build_keeps_the_old_index`
 
 | Screenshot | Action |
@@ -85,7 +87,7 @@ Both screenshots come from the same binary and a scratch repository with
 
 - P12 is not measured. No baseline exists for the original index.
 - No incremental update. A build reads the full tracked file set.
-- No regular expression, multiple terms, ranking, or symbol search. The
-  complete Search Everywhere behavior is still open.
+- No regular expression, ranking, or symbol search. The complete Search
+  Everywhere behavior is still open.
 - The index does not follow a file rename. A rebuild is required.
 - The 1 MiB cap and the binary skip leave some files to `git grep`.
