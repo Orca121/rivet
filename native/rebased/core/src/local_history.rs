@@ -12,6 +12,8 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::escaped::{escape, unescape};
+
 /// One captured point in time.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HistorySnapshot {
@@ -286,40 +288,6 @@ fn content_id(bytes: &[u8]) -> String {
         hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
     }
     format!("{hash:016x}-{:x}", bytes.len())
-}
-
-fn escape(text: &str) -> String {
-    let mut result = String::with_capacity(text.len());
-    for character in text.chars() {
-        match character {
-            '\\' => result.push_str("\\\\"),
-            '\t' => result.push_str("\\t"),
-            '\n' => result.push_str("\\n"),
-            '\r' => result.push_str("\\r"),
-            _ => result.push(character),
-        }
-    }
-    result
-}
-
-fn unescape(text: &str) -> String {
-    let mut result = String::with_capacity(text.len());
-    let mut chars = text.chars();
-    while let Some(character) = chars.next() {
-        if character != '\\' {
-            result.push(character);
-            continue;
-        }
-        match chars.next() {
-            Some('\\') => result.push('\\'),
-            Some('t') => result.push('\t'),
-            Some('n') => result.push('\n'),
-            Some('r') => result.push('\r'),
-            Some(other) => result.push(other),
-            None => result.push('\\'),
-        }
-    }
-    result
 }
 
 #[cfg(test)]

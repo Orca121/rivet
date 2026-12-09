@@ -33,11 +33,11 @@ use gpui::{
     ScrollStrategy, SharedString, UniformListScrollHandle, Window, WindowBounds, WindowOptions,
 };
 use rebased_core::{
-    blame_file, default_path, diff_lines, init_repo, interactive_rebase, ls_files, merge, paged_hunks, paged_rows, reset_hard,
-    resolve_repository, search_files, search_text, shelf_apply, shelf_delete, shelf_list, shelf_save, stash_drop, stash_list, stash_pop,
-    stash_push, BlameLine, BranchInfo, CommitDetail, CommitSummary, CredentialSshFacts, DiffLine, FileRevision, LargeFile, LocalHistory,
-    MergeHunk, MergeResult, MergeStatus, RebaseAction, RebaseStep, RepositorySession, Resolution, SampleFile, SearchHit, Settings,
-    ShelfEntry, StashEntry, StatusEntry, VirtualLog, WriteMergeResult, DEFAULT_LOG_LINES,
+    blame_file, build_text_index, default_path, diff_lines, init_repo, interactive_rebase, ls_files, merge, paged_hunks, paged_rows,
+    reset_hard, resolve_repository, search_files, search_text, search_text_index, shelf_apply, shelf_delete, shelf_list, shelf_save,
+    stash_drop, stash_list, stash_pop, stash_push, BlameLine, BranchInfo, CommitDetail, CommitSummary, CredentialSshFacts, DiffLine,
+    FileRevision, LargeFile, LocalHistory, MergeHunk, MergeResult, MergeStatus, RebaseAction, RebaseStep, RepositorySession, Resolution,
+    SampleFile, SearchHit, Settings, ShelfEntry, StashEntry, StatusEntry, VirtualLog, WriteMergeResult, DEFAULT_LOG_LINES,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -179,18 +179,32 @@ fn merge_note(branch: &str, result: &WriteMergeResult) -> String {
     }
 }
 
-/// Per-repository directory for the tier 1 local history store.
-fn repo_history_dir(repo: &Path) -> PathBuf {
+/// Stable 64-bit key for one repository path.
+fn path_key(repo: &Path) -> u64 {
     let mut hash = 0xcbf2_9ce4_8422_2325u64;
     for byte in repo.to_string_lossy().bytes() {
         hash ^= u64::from(byte);
         hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
     }
+    hash
+}
+
+/// Per-repository directory for the tier 1 local history store.
+fn repo_history_dir(repo: &Path) -> PathBuf {
     default_path()
         .parent()
         .unwrap_or(Path::new("."))
         .join("local-history")
-        .join(format!("{hash:016x}"))
+        .join(format!("{:016x}", path_key(repo)))
+}
+
+/// Per-repository file for the persistent text index.
+fn repo_index_path(repo: &Path) -> PathBuf {
+    default_path()
+        .parent()
+        .unwrap_or(Path::new("."))
+        .join("text-index")
+        .join(format!("{:016x}.txt", path_key(repo)))
 }
 
 /// Format milliseconds since the Unix epoch as UTC `YYYY-MM-DD HH:MM`.
@@ -327,6 +341,9 @@ struct GitPanel {
     local_revisions: Vec<FileRevision>,
     local_selected: Option<usize>,
     local_note: Option<String>,
+    text_index: Option<PathBuf>,
+    text_index_ready: bool,
+    text_index_note: Option<String>,
 }
 
 impl GitPanel {
@@ -385,6 +402,9 @@ impl GitPanel {
             local_revisions: Vec::new(),
             local_selected: None,
             local_note: None,
+            text_index: None,
+            text_index_ready: false,
+            text_index_note: None,
         }
     }
 
@@ -398,6 +418,8 @@ impl GitPanel {
                 panel.refresh();
                 panel.local_history = LocalHistory::open(&repo_history_dir(path)).ok();
                 panel.snapshot_local("open");
+                panel.text_index = Some(repo_index_path(path));
+                panel.text_index_ready = panel.text_index.as_ref().is_some_and(|index| index.exists());
             }
             Err(error) => panel.error = Some(error.to_string()),
         }
@@ -631,10 +653,51 @@ impl GitPanel {
 
     fn run_search(&mut self, query: &str) {
         self.search_query = query.to_string();
-        self.search_files_hits = search_files(&self.repo_path, query, 200).unwrap_or_default();
-        self.search_text_hits = search_text(&self.repo_path, query, 200).unwrap_or_default();
+        if self.text_index_ready {
+            let Some(index) = self.text_index.clone() else {
+                return;
+            };
+            match search_text_index(&index, query, 200) {
+                Ok(found) => {
+                    self.search_files_hits = found.files;
+                    self.search_text_hits = found
+                        .text
+                        .into_iter()
+                        .map(|hit| SearchHit {
+                            path: hit.path,
+                            line: hit.line,
+                            text: hit.text,
+                        })
+                        .collect();
+                }
+                Err(error) => self.text_index_note = Some(format!("text index: {error}")),
+            }
+        } else {
+            self.search_files_hits = search_files(&self.repo_path, query, 200).unwrap_or_default();
+            self.search_text_hits = search_text(&self.repo_path, query, 200).unwrap_or_default();
+        }
         let total = self.search_files_hits.len() + self.search_text_hits.len();
         self.search_selected = if total == 0 { None } else { Some(0) };
+    }
+
+    /// Build the persistent text index and rerun the current query.
+    fn build_text_index(&mut self) {
+        let Some(index) = self.text_index.clone() else {
+            return;
+        };
+        let repo = self.repo_path.clone();
+        match build_text_index(&repo, &index, None) {
+            Ok(stats) => {
+                self.text_index_ready = true;
+                let query = self.search_query.clone();
+                self.run_search(&query);
+                self.text_index_note = Some(format!(
+                    "built index: {} file(s), {} skipped, {} byte(s)",
+                    stats.files, stats.skipped, stats.bytes
+                ));
+            }
+            Err(error) => self.text_index_note = Some(format!("index: {error}")),
+        }
     }
 
     fn load_rebase(&mut self) {
@@ -1651,6 +1714,10 @@ impl RootView {
             "s" if self.surface == Surface::LocalHistory => {
                 self.git.snapshot_local("manual");
                 self.git.load_local();
+                cx.notify();
+            }
+            "i" if self.surface == Surface::Search => {
+                self.git.build_text_index();
                 cx.notify();
             }
             "space" if self.surface == Surface::Settings => self.toggle_setting(self.settings_selected, cx),
@@ -2774,16 +2841,23 @@ impl RootView {
             .flex_col()
             .gap_2()
             .child(div().text_sm().child(format!(
-                "Search — {} file name hit(s), {} text hit(s) — query: {}",
+                "Search — {} file name hit(s), {} text hit(s) — query: {} — index: {}",
                 self.git.search_files_hits.len(),
                 self.git.search_text_hits.len(),
-                self.git.search_query
+                self.git.search_query,
+                if self.git.text_index_ready { "on" } else { "off" }
             )))
             .child(
                 div()
                     .text_xs()
                     .text_color(rgb(0x808080))
-                    .child("g opens the query field · Enter runs it · Up/Down selects · Esc back"),
+                    .child("g opens the query field · Enter runs it · Esc leaves the field · i builds the text index · Up/Down selects"),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(0x808080))
+                    .child(self.git.text_index_note.clone().unwrap_or_default()),
             )
             .child(div().id("search-results").flex_1().min_h_0().overflow_y_scroll().child(rows))
     }

@@ -9,6 +9,7 @@ pub mod cache;
 pub mod cancel;
 pub mod commit_graph;
 pub mod diff;
+mod escaped;
 pub mod file;
 pub mod git_compat;
 pub mod index;
@@ -19,6 +20,7 @@ pub mod query_index;
 pub mod refresh;
 pub mod repo;
 pub mod settings;
+pub mod text_index;
 pub mod topology;
 pub mod write_ops;
 
@@ -44,6 +46,7 @@ pub use query_index::{IndexRecord, IndexStats, QueryFilter, QueryIndex, QueryPag
 pub use refresh::{refresh_plan, snapshot, RefTip, RefreshPlan, RepoSnapshot};
 pub use repo::{CommitDetail, CommitSummary, RepoDiff, RepoDiffLine, RepoError, RepositorySession, StatusEntry};
 pub use settings::{default_path, resolve_repository, Settings};
+pub use text_index::{build_text_index, search_text_index, IndexSearch, TextHit, TextIndexStats};
 pub use topology::{disk_topology, DiskTopology, PackInfo};
 pub use write_ops::{
     abort_merge, blame_file, cached_unified_diff, conflicted_paths, create_branch, create_commit, detect_credential_ssh,
