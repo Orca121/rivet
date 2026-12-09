@@ -458,6 +458,22 @@ impl RepositorySession {
         parse_log(&String::from_utf8_lossy(&output))
     }
 
+    /// List commits that touched one path, newest first.
+    pub fn file_history(&self, path: &str, limit: usize) -> Result<Vec<CommitSummary>, RepoError> {
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
+        let Some(start) = self.head_revision()? else {
+            return Ok(Vec::new());
+        };
+        let mut args = log_args(&start, 0, limit);
+        args.push("--".to_string());
+        args.push(path.to_string());
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        let output = run_git(&self.path, &args)?;
+        parse_log(&String::from_utf8_lossy(&output))
+    }
+
     /// Count the commits that the log addresses.
     ///
     /// An empty repository returns zero. The count is the number of revisions
@@ -1828,6 +1844,24 @@ mod tests {
             std::fs::set_permissions(&path, permissions).expect("make the object writable");
         }
         std::fs::write(&path, b"corrupt object\n").expect("overwrite the object file");
+    }
+
+    #[test]
+    fn file_history_lists_only_commits_that_touched_the_path() {
+        let dir = TempDir::new("file_history");
+        init_repo(dir.path(), None, None).unwrap();
+        std::fs::write(dir.path().join("a.txt"), "one\n").unwrap();
+        commit_all(dir.path(), "a one");
+        std::fs::write(dir.path().join("b.txt"), "b\n").unwrap();
+        commit_all(dir.path(), "b one");
+        std::fs::write(dir.path().join("a.txt"), "two\n").unwrap();
+        commit_all(dir.path(), "a two");
+
+        let session = RepositorySession::open(dir.path()).unwrap();
+        let history = session.file_history("a.txt", 10).unwrap();
+        assert_eq!(history.len(), 2);
+        assert_eq!(history[0].subject, "a two");
+        assert_eq!(history[1].subject, "a one");
     }
 
     #[test]

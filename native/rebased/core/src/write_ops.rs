@@ -495,6 +495,113 @@ pub fn conflicted_paths(repo: &Path) -> Result<Vec<String>, String> {
     Ok(text.lines().filter(|line| !line.is_empty()).map(str::to_string).collect())
 }
 
+/// One entry of `git stash list`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StashEntry {
+    /// Zero-based position in the stash list.
+    pub index: usize,
+    /// Full stash ref, for example `stash@{0}`.
+    pub refname: String,
+    /// Subject line that Git shows for the entry.
+    pub message: String,
+}
+
+/// Save the work tree and index changes on the stash.
+pub fn stash_push(repo: &Path, message: &str) -> Result<String, String> {
+    let message = message.trim();
+    let args: Vec<&str> = if message.is_empty() {
+        vec!["stash", "push"]
+    } else {
+        vec!["stash", "push", "-m", message]
+    };
+    let output = run_git_with_env(repo, &args, &[("GIT_TERMINAL_PROMPT", "0")])?;
+    if !output.status.success() {
+        return Err(format!(
+            "`git stash push` failed in {}: {}",
+            repo.display(),
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+}
+
+/// List the stash entries, newest first.
+pub fn stash_list(repo: &Path) -> Result<Vec<StashEntry>, String> {
+    let text = git_stdout(repo, &["stash", "list", "--format=%gd%x1f%s"])?;
+    let mut entries = Vec::new();
+    for line in text.lines() {
+        let mut parts = line.splitn(2, '\u{1f}');
+        let (Some(refname), Some(message)) = (parts.next(), parts.next()) else {
+            continue;
+        };
+        let index = refname
+            .strip_prefix("stash@{")
+            .and_then(|rest| rest.strip_suffix('}'))
+            .and_then(|digits| digits.parse().ok())
+            .unwrap_or(entries.len());
+        entries.push(StashEntry {
+            index,
+            refname: refname.to_string(),
+            message: message.to_string(),
+        });
+    }
+    Ok(entries)
+}
+
+/// Apply one stash entry and keep it in the list.
+pub fn stash_apply(repo: &Path, index: usize) -> Result<(), String> {
+    git_ok(repo, &["stash", "apply", &format!("stash@{{{index}}}")])
+}
+
+/// Apply one stash entry and remove it from the list.
+pub fn stash_pop(repo: &Path, index: usize) -> Result<(), String> {
+    git_ok(repo, &["stash", "pop", &format!("stash@{{{index}}}")])
+}
+
+/// Remove one stash entry without applying it.
+pub fn stash_drop(repo: &Path, index: usize) -> Result<(), String> {
+    git_ok(repo, &["stash", "drop", &format!("stash@{{{index}}}")])
+}
+
+/// One line of `git blame --porcelain`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BlameLine {
+    /// Commit that last changed the line.
+    pub oid: String,
+    /// Line content without the leading tab.
+    pub line: String,
+}
+
+/// Read `git blame --porcelain` for one path.
+pub fn blame_file(repo: &Path, path: &str, rev: Option<&str>) -> Result<Vec<BlameLine>, String> {
+    let mut args = vec!["blame", "--porcelain"];
+    if let Some(rev) = rev {
+        args.push(rev);
+    }
+    args.push("--");
+    args.push(path);
+    let text = git_stdout(repo, &args)?;
+    let mut lines = Vec::new();
+    let mut pending = None;
+    for line in text.lines() {
+        if let Some(content) = line.strip_prefix('\t') {
+            let oid = pending.take().unwrap_or_default();
+            lines.push(BlameLine {
+                oid,
+                line: content.to_string(),
+            });
+            continue;
+        }
+        let Some(first) = line.split(' ').next() else {
+            continue;
+        };
+        if first.len() >= 7 && first.chars().all(|character| character.is_ascii_hexdigit()) {
+            pending = Some(first.to_string());
+        }
+    }
+    Ok(lines)
+}
+
 /// Add a remote with `git remote add`.
 pub fn remote_add(repo: &Path, name: &str, url: &str) -> Result<(), String> {
     validate_remote_token(name, "remote name")?;
@@ -827,6 +934,8 @@ mod tests {
             init_repo(&path, None, None).expect("init");
             raw_git(&path, &["config", "user.name", "M3 Fixture"]);
             raw_git(&path, &["config", "user.email", "fixture@example.invalid"]);
+            raw_git(&path, &["config", "core.autocrlf", "false"]);
+            raw_git(&path, &["config", "core.eol", "lf"]);
             Self { path }
         }
 
@@ -1428,6 +1537,63 @@ mod tests {
         // Detection must not require a network; presence of keys is optional on the host.
         let _ = facts.ssh_agent_sock_present;
         let _ = facts.public_key_names;
+    }
+
+    #[test]
+    fn blame_file_reports_the_last_commit_for_each_line() {
+        let repo = TempRepo::new("blame");
+        fs::write(repo.path().join("b.txt"), "one\ntwo\n").unwrap();
+        stage_path(repo.path(), "b.txt", false).unwrap();
+        create_commit(repo.path(), "first").unwrap();
+        let first = git_stdout(repo.path(), &["rev-parse", "HEAD"]).unwrap();
+
+        fs::write(repo.path().join("b.txt"), "one\nTWO\n").unwrap();
+        stage_path(repo.path(), "b.txt", true).unwrap();
+        create_commit(repo.path(), "second").unwrap();
+        let second = git_stdout(repo.path(), &["rev-parse", "HEAD"]).unwrap();
+
+        let lines = blame_file(repo.path(), "b.txt", None).unwrap();
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0].line, "one");
+        assert_eq!(lines[0].oid, first);
+        assert_eq!(lines[1].line, "TWO");
+        assert_eq!(lines[1].oid, second);
+    }
+
+    #[test]
+    fn stash_push_pop_and_drop_round_trip() {
+        let repo = TempRepo::new("stash_round_trip");
+        fs::write(repo.path().join("s.txt"), "one\n").unwrap();
+        stage_path(repo.path(), "s.txt", false).unwrap();
+        create_commit(repo.path(), "base").unwrap();
+        fs::write(repo.path().join("s.txt"), "two\n").unwrap();
+
+        stash_push(repo.path(), "m5 stash").unwrap();
+        assert_eq!(status_porcelain(repo.path()), "");
+        let entries = stash_list(repo.path()).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert!(entries[0].message.contains("m5 stash"));
+        assert_eq!(entries[0].refname, "stash@{0}");
+
+        stash_pop(repo.path(), 0).unwrap();
+        assert_eq!(fs::read_to_string(repo.path().join("s.txt")).unwrap(), "two\n");
+        assert!(stash_list(repo.path()).unwrap().is_empty());
+    }
+
+    #[test]
+    fn stash_apply_keeps_the_entry_until_drop() {
+        let repo = TempRepo::new("stash_apply");
+        fs::write(repo.path().join("s.txt"), "one\n").unwrap();
+        stage_path(repo.path(), "s.txt", false).unwrap();
+        create_commit(repo.path(), "base").unwrap();
+        fs::write(repo.path().join("s.txt"), "two\n").unwrap();
+        stash_push(repo.path(), "apply me").unwrap();
+
+        stash_apply(repo.path(), 0).unwrap();
+        assert_eq!(fs::read_to_string(repo.path().join("s.txt")).unwrap(), "two\n");
+        assert_eq!(stash_list(repo.path()).unwrap().len(), 1);
+        stash_drop(repo.path(), 0).unwrap();
+        assert!(stash_list(repo.path()).unwrap().is_empty());
     }
 
     #[test]

@@ -32,9 +32,10 @@ use gpui::{
     ScrollStrategy, SharedString, UniformListScrollHandle, Window, WindowBounds, WindowOptions,
 };
 use rebased_core::{
-    default_path, diff_lines, init_repo, merge, paged_hunks, paged_rows, resolve_repository, BranchInfo, CommitDetail, CommitSummary,
-    CredentialSshFacts, DiffLine, LargeFile, MergeHunk, MergeResult, MergeStatus, RepositorySession, Resolution, SampleFile, Settings,
-    StatusEntry, VirtualLog, WriteMergeResult, DEFAULT_LOG_LINES,
+    blame_file, default_path, diff_lines, init_repo, merge, paged_hunks, paged_rows, resolve_repository, stash_drop, stash_list, stash_pop,
+    stash_push, BlameLine, BranchInfo, CommitDetail, CommitSummary, CredentialSshFacts, DiffLine, LargeFile, MergeHunk, MergeResult,
+    MergeStatus, RepositorySession, Resolution, SampleFile, Settings, StashEntry, StatusEntry, VirtualLog, WriteMergeResult,
+    DEFAULT_LOG_LINES,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -45,6 +46,9 @@ enum Surface {
     CommitDiff,
     Commit,
     Branches,
+    Stash,
+    Blame,
+    History,
     Credentials,
     Settings,
     WriteDiff,
@@ -201,7 +205,7 @@ struct RootView {
     input: Option<InputKind>,
     input_text: String,
     focus_handle: FocusHandle,
-    status_scroll: ScrollHandle,
+    status_scroll: UniformListScrollHandle,
     commit_scroll: UniformListScrollHandle,
     diff_scroll: UniformListScrollHandle,
     write_diff_scroll: UniformListScrollHandle,
@@ -239,6 +243,12 @@ struct GitPanel {
     conflicted: Vec<String>,
     last_write_note: Option<String>,
     credential_facts: Option<CredentialSshFacts>,
+    stashes: Vec<StashEntry>,
+    stash_selected: Option<usize>,
+    blame: Vec<BlameLine>,
+    blame_path: Option<String>,
+    file_history: Vec<CommitSummary>,
+    history_path: Option<String>,
 }
 
 impl GitPanel {
@@ -271,6 +281,12 @@ impl GitPanel {
             conflicted: Vec::new(),
             last_write_note: None,
             credential_facts: None,
+            stashes: Vec::new(),
+            stash_selected: None,
+            blame: Vec::new(),
+            blame_path: None,
+            file_history: Vec::new(),
+            history_path: None,
         }
     }
 
@@ -324,6 +340,103 @@ impl GitPanel {
         self.last_write_note = Some(note);
         self.refresh();
         self.load_branches();
+    }
+
+    fn load_stashes(&mut self) {
+        match stash_list(&self.repo_path) {
+            Ok(stashes) => {
+                self.stash_selected = self
+                    .stash_selected
+                    .filter(|index| *index < stashes.len())
+                    .or_else(|| (!stashes.is_empty()).then_some(0));
+                self.stashes = stashes;
+            }
+            Err(error) => {
+                self.stashes.clear();
+                self.stash_selected = None;
+                self.last_write_note = Some(format!("stash: {error}"));
+            }
+        }
+    }
+
+    fn push_stash(&mut self) {
+        self.last_write_note = Some(match stash_push(&self.repo_path, "m5 stash") {
+            Ok(note) if note.is_empty() => "stash: no local changes".to_string(),
+            Ok(note) => note,
+            Err(error) => format!("stash push: {error}"),
+        });
+        self.refresh();
+        self.load_stashes();
+    }
+
+    fn pop_selected_stash(&mut self) {
+        let Some(index) = self.stash_selected else {
+            return;
+        };
+        self.last_write_note = Some(match stash_pop(&self.repo_path, index) {
+            Ok(()) => format!("stash applied and dropped {index}"),
+            Err(error) => format!("stash pop: {error}"),
+        });
+        self.refresh();
+        self.load_stashes();
+    }
+
+    fn drop_selected_stash(&mut self) {
+        let Some(index) = self.stash_selected else {
+            return;
+        };
+        self.last_write_note = Some(match stash_drop(&self.repo_path, index) {
+            Ok(()) => format!("stash dropped {index}"),
+            Err(error) => format!("stash drop: {error}"),
+        });
+        self.load_stashes();
+    }
+
+    fn selected_status_path_name(&self) -> Option<String> {
+        self.status_selected
+            .and_then(|index| self.status.get(index))
+            .map(|entry| entry.path.clone())
+    }
+
+    fn load_blame(&mut self) {
+        let Some(path) = self.selected_status_path_name() else {
+            self.blame.clear();
+            self.blame_path = None;
+            return;
+        };
+        match blame_file(&self.repo_path, &path, None) {
+            Ok(lines) => {
+                self.blame = lines;
+                self.blame_path = Some(path);
+            }
+            Err(error) => {
+                self.blame.clear();
+                self.blame_path = None;
+                self.last_write_note = Some(format!("blame: {error}"));
+            }
+        }
+    }
+
+    fn load_file_history(&mut self) {
+        let Some(path) = self.selected_status_path_name() else {
+            self.file_history.clear();
+            self.history_path = None;
+            return;
+        };
+        let Some(session) = self.session.clone() else {
+            return;
+        };
+        match session.file_history(&path, 100) {
+            Ok(commits) => {
+                self.file_history = commits;
+                self.history_path = Some(path);
+            }
+            Err(error) => {
+                self.file_history.clear();
+                self.history_path = None;
+                self.last_write_note = Some(format!("history: {error}"));
+            }
+        }
     }
 
     fn refresh(&mut self) {
@@ -939,7 +1052,7 @@ impl RootView {
             input: None,
             input_text: String::new(),
             focus_handle: cx.focus_handle(),
-            status_scroll: ScrollHandle::new(),
+            status_scroll: UniformListScrollHandle::new(),
             commit_scroll: UniformListScrollHandle::new(),
             diff_scroll: UniformListScrollHandle::new(),
             write_diff_scroll: UniformListScrollHandle::new(),
@@ -961,6 +1074,9 @@ impl RootView {
                 self.input_text = self.git.write_message.clone();
             }
             Surface::Branches => self.git.load_branches(),
+            Surface::Stash => self.git.load_stashes(),
+            Surface::Blame => self.git.load_blame(),
+            Surface::History => self.git.load_file_history(),
             Surface::Credentials => self.git.load_credentials(),
             _ => {}
         }
@@ -996,8 +1112,11 @@ impl RootView {
             "9" => self.set_surface(Surface::Settings, cx),
             "0" => self.set_surface(Surface::Log, cx),
             "e" => self.set_surface(Surface::Editor, cx),
-            "d" => self.set_surface(Surface::Diff, cx),
+            "f" => self.set_surface(Surface::Diff, cx),
             "m" => self.set_surface(Surface::Merge, cx),
+            "z" => self.set_surface(Surface::Stash, cx),
+            "v" => self.set_surface(Surface::Blame, cx),
+            "y" => self.set_surface(Surface::History, cx),
             "tab" => {
                 let next = match self.surface {
                     Surface::Status => Surface::CommitLog,
@@ -1006,7 +1125,10 @@ impl RootView {
                     Surface::Commit => Surface::WriteDiff,
                     Surface::WriteDiff => Surface::WriteMerge,
                     Surface::WriteMerge => Surface::Branches,
-                    Surface::Branches => Surface::Credentials,
+                    Surface::Branches => Surface::Stash,
+                    Surface::Stash => Surface::Blame,
+                    Surface::Blame => Surface::History,
+                    Surface::History => Surface::Credentials,
                     Surface::Credentials => Surface::Settings,
                     _ => Surface::Status,
                 };
@@ -1044,11 +1166,27 @@ impl RootView {
                 }
                 Surface::Branches => self.switch_selected_branch(cx),
                 Surface::Settings => self.toggle_setting(self.settings_selected, cx),
+                Surface::Stash => {
+                    self.git.pop_selected_stash();
+                    cx.notify();
+                }
                 _ => {}
             },
             "n" if self.surface == Surface::Branches => {
                 self.input = Some(InputKind::BranchName);
                 self.input_text.clear();
+                cx.notify();
+            }
+            "p" if self.surface == Surface::Stash => {
+                self.git.push_stash();
+                cx.notify();
+            }
+            "a" if self.surface == Surface::Stash => {
+                self.git.pop_selected_stash();
+                cx.notify();
+            }
+            "d" if self.surface == Surface::Stash => {
+                self.git.drop_selected_stash();
                 cx.notify();
             }
             "space" if self.surface == Surface::Settings => self.toggle_setting(self.settings_selected, cx),
@@ -1092,6 +1230,9 @@ impl RootView {
                 Surface::CommitDiff => self.set_surface(Surface::CommitLog, cx),
                 Surface::Commit
                 | Surface::Branches
+                | Surface::Stash
+                | Surface::Blame
+                | Surface::History
                 | Surface::Credentials
                 | Surface::Settings
                 | Surface::WriteDiff
@@ -1201,7 +1342,7 @@ impl RootView {
                 let current = self.git.status_selected.unwrap_or(0) as isize;
                 let next = (current + delta).clamp(0, self.git.status.len() as isize - 1) as usize;
                 self.git.status_selected = Some(next);
-                self.status_scroll.scroll_to_item(next);
+                self.status_scroll.scroll_to_item(next, ScrollStrategy::Center);
                 cx.notify();
             }
             Surface::CommitLog => {
@@ -1250,6 +1391,14 @@ impl RootView {
                 self.settings_selected = (current + delta).clamp(0, 2) as usize;
                 cx.notify();
             }
+            Surface::Stash => {
+                if self.git.stashes.is_empty() {
+                    return;
+                }
+                let current = self.git.stash_selected.unwrap_or(0) as isize;
+                self.git.stash_selected = Some((current + delta).clamp(0, self.git.stashes.len() as isize - 1) as usize);
+                cx.notify();
+            }
             _ => {}
         }
     }
@@ -1262,7 +1411,7 @@ impl RootView {
                 }
                 let index = if to_end { self.git.status.len() - 1 } else { 0 };
                 self.git.status_selected = Some(index);
-                self.status_scroll.scroll_to_item(index);
+                self.status_scroll.scroll_to_item(index, ScrollStrategy::Center);
                 cx.notify();
             }
             Surface::CommitLog => {
@@ -1300,6 +1449,13 @@ impl RootView {
             }
             Surface::Settings => {
                 self.settings_selected = if to_end { 2 } else { 0 };
+                cx.notify();
+            }
+            Surface::Stash => {
+                if self.git.stashes.is_empty() {
+                    return;
+                }
+                self.git.stash_selected = Some(if to_end { self.git.stashes.len() - 1 } else { 0 });
                 cx.notify();
             }
             _ => {}
@@ -1455,6 +1611,21 @@ impl RootView {
                         cx,
                     )),
             )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .w_full()
+                    .child(Self::surface_button("Stash", Surface::Stash, self.surface == Surface::Stash, cx))
+                    .child(Self::surface_button("Blame", Surface::Blame, self.surface == Surface::Blame, cx))
+                    .child(Self::surface_button(
+                        "History",
+                        Surface::History,
+                        self.surface == Surface::History,
+                        cx,
+                    )),
+            )
     }
 
     fn log_list(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1558,6 +1729,15 @@ impl RootView {
             }
             Surface::Settings => {
                 container = container.child(self.settings_panel(cx));
+            }
+            Surface::Stash => {
+                container = container.child(self.stash_panel(cx));
+            }
+            Surface::Blame => {
+                container = container.child(self.blame_panel());
+            }
+            Surface::History => {
+                container = container.child(self.history_panel());
             }
             Surface::Editor => {
                 container = container.child(self.editor_panel(cx));
@@ -1781,56 +1961,110 @@ impl RootView {
             .child(div().text_xs().child(format!("file: {}", self.settings_path.display())))
     }
 
-    fn status_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut rows = Vec::<gpui::AnyElement>::new();
-        if let Some(error) = &self.git.error {
-            rows.push(
+    fn stash_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut list = div().flex().flex_col().gap_1();
+        if self.git.stashes.is_empty() {
+            list = list.child(
+                div()
+                    .text_sm()
+                    .text_color(rgb(0x808080))
+                    .child("No stash entry. Press p to stash the current changes."),
+            );
+        }
+        for (index, entry) in self.git.stashes.iter().enumerate() {
+            let selected = self.git.stash_selected == Some(index);
+            list = list.child(
+                div()
+                    .id(index)
+                    .px_2()
+                    .py_1()
+                    .rounded_sm()
+                    .bg(if selected { rgb(0x094771) } else { rgb(0x252526) })
+                    .text_sm()
+                    .child(format!("{}  {}", entry.refname, entry.message))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.git.stash_selected = Some(index);
+                        this.git.pop_selected_stash();
+                        cx.notify();
+                    })),
+            );
+        }
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(div().text_sm().child("Stash"))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(0x808080))
+                    .child("Up/Down selects · p pushes the work tree · a or Enter pops · d drops · Esc back"),
+            )
+            .child(list)
+            .child(div().text_xs().child(self.git.last_write_note.clone().unwrap_or_default()))
+    }
+
+    fn blame_panel(&self) -> impl IntoElement {
+        let mut rows = div().flex().flex_col();
+        if self.git.blame.is_empty() {
+            rows = rows.child(
+                div()
+                    .text_sm()
+                    .text_color(rgb(0x808080))
+                    .child("Select a status path, then open Blame (v)."),
+            );
+        }
+        for line in &self.git.blame {
+            let short = line.oid.get(..8).unwrap_or(&line.oid);
+            rows = rows.child(div().px_2().text_xs().child(format!("{short}  {}", line.line)));
+        }
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(div().text_sm().child(format!(
+                "Blame — {}",
+                self.git.blame_path.clone().unwrap_or_else(|| "(no path)".to_string())
+            )))
+            .child(rows)
+    }
+
+    fn history_panel(&self) -> impl IntoElement {
+        let mut rows = div().flex().flex_col();
+        if self.git.file_history.is_empty() {
+            rows = rows.child(
+                div()
+                    .text_sm()
+                    .text_color(rgb(0x808080))
+                    .child("Select a status path, then open History (y)."),
+            );
+        }
+        for commit in &self.git.file_history {
+            rows = rows.child(
                 div()
                     .px_2()
                     .text_xs()
-                    .text_color(rgb(0xf14c4c))
-                    .child(error.clone())
-                    .into_any_element(),
+                    .child(format!("{}  {}  {}", commit.short_oid, commit.subject, commit.author_name)),
             );
+        }
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(div().text_sm().child(format!(
+                "File history — {}",
+                self.git.history_path.clone().unwrap_or_else(|| "(no path)".to_string())
+            )))
+            .child(rows)
+    }
+
+    fn status_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut header = div().flex().flex_col().gap_1();
+        if let Some(error) = &self.git.error {
+            header = header.child(div().px_2().text_xs().text_color(rgb(0xf14c4c)).child(error.clone()));
         }
         if self.git.status.is_empty() {
-            rows.push(
-                div()
-                    .px_2()
-                    .text_xs()
-                    .text_color(rgb(0x9cdcfe))
-                    .child("working tree clean")
-                    .into_any_element(),
-            );
-        }
-        for (index, entry) in self.git.status.iter().enumerate() {
-            let color = if entry.index == '?' {
-                rgb(0x4ec9b0)
-            } else if entry.index == 'D' || entry.worktree == 'D' {
-                rgb(0xf14c4c)
-            } else {
-                rgb(0xd7ba7d)
-            };
-            let mut text = format!("{}{}  {}", entry.index, entry.worktree, entry.path);
-            if let Some(original) = &entry.original_path {
-                text.push_str(&format!("  <- {original}"));
-            }
-            let selected = self.git.status_selected == Some(index);
-            rows.push(
-                div()
-                    .id(SharedString::from(format!("status-{index}")))
-                    .px_2()
-                    .text_xs()
-                    .cursor_pointer()
-                    .bg(if selected { rgb(0x094771) } else { rgb(0x1e1e1e) })
-                    .text_color(color)
-                    .child(text)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.git.status_selected = Some(index);
-                        cx.notify();
-                    }))
-                    .into_any_element(),
-            );
+            header = header.child(div().px_2().text_xs().text_color(rgb(0x9cdcfe)).child("working tree clean"));
         }
         div()
             .flex()
@@ -1855,15 +2089,53 @@ impl RootView {
                     .text_color(rgb(0x8a8a8a))
                     .child("index worktree  path  (?? untracked, M modified, D deleted) — Up/Down select · s stage · u unstage · c commit"),
             )
+            .child(header)
             .child(
                 div()
                     .id("status-list")
                     .flex_1()
+                    .min_h_0()
                     .border_1()
                     .border_color(rgb(0x3c3c3c))
-                    .overflow_y_scroll()
-                    .track_scroll(&self.status_scroll)
-                    .children(rows),
+                    .child(
+                        uniform_list(
+                            "status-virtual-list",
+                            self.git.status.len(),
+                            cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
+                                range
+                                    .map(|index| {
+                                        let entry = &this.git.status[index];
+                                        let color = if entry.index == '?' {
+                                            rgb(0x4ec9b0)
+                                        } else if entry.index == 'D' || entry.worktree == 'D' {
+                                            rgb(0xf14c4c)
+                                        } else {
+                                            rgb(0xd7ba7d)
+                                        };
+                                        let mut text = format!("{}{}  {}", entry.index, entry.worktree, entry.path);
+                                        if let Some(original) = &entry.original_path {
+                                            text.push_str(&format!("  <- {original}"));
+                                        }
+                                        let selected = this.git.status_selected == Some(index);
+                                        div()
+                                            .id(SharedString::from(format!("status-{index}")))
+                                            .px_2()
+                                            .text_xs()
+                                            .cursor_pointer()
+                                            .bg(if selected { rgb(0x094771) } else { rgb(0x1e1e1e) })
+                                            .text_color(color)
+                                            .child(text)
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.git.status_selected = Some(index);
+                                                cx.notify();
+                                            }))
+                                    })
+                                    .collect::<Vec<_>>()
+                            }),
+                        )
+                        .track_scroll(self.status_scroll.clone())
+                        .h_full(),
+                    ),
             )
     }
 
