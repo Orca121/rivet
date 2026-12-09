@@ -1,0 +1,2 @@
+{"phase": "opens", "runs": 20, "peak_private": 150872064, "last_private": 150593536}
+{"phase": "long", "samples": 34101, "peak_private": 153997312, "peak_working": 84230144, "steady_private": 153702400, "steady_working": 21336064}
