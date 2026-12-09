@@ -35,10 +35,10 @@ use gpui::{
 use rebased_core::{
     blame_file, build_text_index, combined_log, default_path, diff_lines, init_repo, interactive_rebase, ls_files, merge, paged_hunks,
     paged_rows, reset_hard, resolve_repository, search_files, search_text, search_text_index, shelf_apply, shelf_delete, shelf_list,
-    shelf_save, stash_drop, stash_list, stash_pop, stash_push, BlameLine, BranchInfo, CombinedCommit, CommitDetail, CommitSummary,
-    CredentialSshFacts, DiffLine, FileRevision, LargeFile, LocalHistory, MergeHunk, MergeResult, MergeStatus, RebaseAction, RebaseStep,
-    RepositorySession, Resolution, SampleFile, SearchHit, Settings, ShelfEntry, StashEntry, StatusEntry, VirtualLog, WriteMergeResult,
-    DEFAULT_LOG_LINES,
+    shelf_save, stash_drop, stash_list, stash_pop, stash_push, BlameLine, Bookmarks, BranchInfo, CombinedCommit, CommitDetail,
+    CommitSummary, CredentialSshFacts, DiffLine, FileRevision, LargeFile, LocalHistory, MergeHunk, MergeResult, MergeStatus, RebaseAction,
+    RebaseStep, RepositorySession, Resolution, SampleFile, SearchHit, Settings, ShelfEntry, StashEntry, StatusEntry, VirtualLog,
+    WriteMergeResult, DEFAULT_LOG_LINES,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -58,6 +58,7 @@ enum Surface {
     Project,
     LocalHistory,
     Multi,
+    Bookmarks,
     Credentials,
     Settings,
     WriteDiff,
@@ -209,6 +210,15 @@ fn repo_index_path(repo: &Path) -> PathBuf {
         .join(format!("{:016x}.txt", path_key(repo)))
 }
 
+/// Per-repository file for the bookmark list.
+fn repo_bookmarks_path(repo: &Path) -> PathBuf {
+    default_path()
+        .parent()
+        .unwrap_or(Path::new("."))
+        .join("bookmarks")
+        .join(format!("{:016x}.txt", path_key(repo)))
+}
+
 /// Format milliseconds since the Unix epoch as UTC `YYYY-MM-DD HH:MM`.
 fn format_time(timestamp_ms: u64) -> String {
     let seconds = timestamp_ms / 1000;
@@ -350,6 +360,10 @@ struct GitPanel {
     text_index: Option<PathBuf>,
     text_index_ready: bool,
     text_index_note: Option<String>,
+    bookmarks: Option<Bookmarks>,
+    bookmark_cursor: usize,
+    bookmark_preview: String,
+    bookmark_note: Option<String>,
 }
 
 impl GitPanel {
@@ -411,6 +425,10 @@ impl GitPanel {
             text_index: None,
             text_index_ready: false,
             text_index_note: None,
+            bookmarks: None,
+            bookmark_cursor: 0,
+            bookmark_preview: String::new(),
+            bookmark_note: None,
         }
     }
 
@@ -426,6 +444,7 @@ impl GitPanel {
                 panel.snapshot_local("open");
                 panel.text_index = Some(repo_index_path(path));
                 panel.text_index_ready = panel.text_index.as_ref().is_some_and(|index| index.exists());
+                panel.bookmarks = Bookmarks::open(&repo_bookmarks_path(path)).ok();
             }
             Err(error) => panel.error = Some(error.to_string()),
         }
@@ -886,6 +905,57 @@ impl GitPanel {
         self.refresh();
         self.snapshot_local("revert");
         self.load_local();
+    }
+
+    fn add_bookmark(&mut self) {
+        let Some(path) = self.selected_status_path_name() else {
+            self.bookmark_note = Some("select a Status path first".to_string());
+            return;
+        };
+        let result = self.bookmarks.as_mut().map(|bookmarks| bookmarks.add(&path));
+        self.bookmark_note = Some(match result {
+            Some(Ok(true)) => format!("bookmarked {path}"),
+            Some(Ok(false)) => format!("{path} is already bookmarked"),
+            Some(Err(error)) => format!("bookmark: {error}"),
+            None => "bookmarks are not open".to_string(),
+        });
+    }
+
+    fn remove_bookmark(&mut self) {
+        let index = self.bookmark_cursor;
+        let result = self.bookmarks.as_mut().map(|bookmarks| bookmarks.remove_at(index));
+        self.bookmark_note = Some(match result {
+            Some(Ok(true)) => "bookmark removed".to_string(),
+            Some(Ok(false)) => "no bookmark on this row".to_string(),
+            Some(Err(error)) => format!("bookmark: {error}"),
+            None => "bookmarks are not open".to_string(),
+        });
+        let remaining = self.bookmarks.as_ref().map(|bookmarks| bookmarks.paths().len()).unwrap_or(0);
+        self.bookmark_cursor = self.bookmark_cursor.min(remaining.saturating_sub(1));
+        self.load_bookmark_preview();
+    }
+
+    fn load_bookmark_preview(&mut self) {
+        let Some(path) = self
+            .bookmarks
+            .as_ref()
+            .and_then(|bookmarks| bookmarks.paths().get(self.bookmark_cursor))
+            .cloned()
+        else {
+            self.bookmark_preview.clear();
+            return;
+        };
+        match std::fs::read(self.repo_path.join(&path)) {
+            Ok(bytes) => {
+                let end = bytes.len().min(16 * 1024);
+                self.bookmark_preview = String::from_utf8_lossy(&bytes[..end])
+                    .lines()
+                    .take(200)
+                    .collect::<Vec<_>>()
+                    .join("\n");
+            }
+            Err(error) => self.bookmark_preview = format!("read {path}: {error}"),
+        }
     }
 
     fn refresh(&mut self) {
@@ -1550,6 +1620,7 @@ impl RootView {
             Surface::Rebase => self.git.load_rebase(),
             Surface::Project => self.git.load_project(),
             Surface::LocalHistory => self.git.load_local(),
+            Surface::Bookmarks => self.git.load_bookmark_preview(),
             Surface::Credentials => self.git.load_credentials(),
             _ => {}
         }
@@ -1596,6 +1667,7 @@ impl RootView {
             "b" => self.set_surface(Surface::Project, cx),
             "l" => self.set_surface(Surface::LocalHistory, cx),
             "w" => self.set_surface(Surface::Multi, cx),
+            "q" => self.set_surface(Surface::Bookmarks, cx),
             "tab" => {
                 let next = match self.surface {
                     Surface::Status => Surface::CommitLog,
@@ -1613,7 +1685,8 @@ impl RootView {
                     Surface::Rebase => Surface::Project,
                     Surface::Project => Surface::LocalHistory,
                     Surface::LocalHistory => Surface::Multi,
-                    Surface::Multi => Surface::Credentials,
+                    Surface::Multi => Surface::Bookmarks,
+                    Surface::Bookmarks => Surface::Credentials,
                     Surface::Credentials => Surface::Settings,
                     _ => Surface::Status,
                 };
@@ -1665,6 +1738,10 @@ impl RootView {
                 }
                 Surface::Multi => {
                     self.load_multi();
+                    cx.notify();
+                }
+                Surface::Bookmarks => {
+                    self.git.load_bookmark_preview();
                     cx.notify();
                 }
                 _ => {}
@@ -1740,6 +1817,14 @@ impl RootView {
                 self.toggle_multi_repo();
                 cx.notify();
             }
+            "a" if self.surface == Surface::Bookmarks => {
+                self.git.add_bookmark();
+                cx.notify();
+            }
+            "d" if self.surface == Surface::Bookmarks => {
+                self.git.remove_bookmark();
+                cx.notify();
+            }
             "space" if self.surface == Surface::Settings => self.toggle_setting(self.settings_selected, cx),
             "/" if self.surface == Surface::CommitLog => {
                 self.input = Some(InputKind::LogFilter);
@@ -1801,6 +1886,7 @@ impl RootView {
                 | Surface::Project
                 | Surface::LocalHistory
                 | Surface::Multi
+                | Surface::Bookmarks
                 | Surface::Credentials
                 | Surface::Settings
                 | Surface::WriteDiff
@@ -2181,6 +2267,18 @@ impl RootView {
                 self.multi_cursor = (current + delta).clamp(0, self.settings.recent.len() as isize - 1) as usize;
                 cx.notify();
             }
+            Surface::Bookmarks => {
+                let Some(bookmarks) = self.git.bookmarks.as_ref() else {
+                    return;
+                };
+                if bookmarks.paths().is_empty() {
+                    return;
+                }
+                let current = self.git.bookmark_cursor as isize;
+                self.git.bookmark_cursor = (current + delta).clamp(0, bookmarks.paths().len() as isize - 1) as usize;
+                self.git.load_bookmark_preview();
+                cx.notify();
+            }
             _ => {}
         }
     }
@@ -2282,6 +2380,17 @@ impl RootView {
                     return;
                 }
                 self.multi_cursor = if to_end { self.settings.recent.len() - 1 } else { 0 };
+                cx.notify();
+            }
+            Surface::Bookmarks => {
+                let Some(bookmarks) = self.git.bookmarks.as_ref() else {
+                    return;
+                };
+                if bookmarks.paths().is_empty() {
+                    return;
+                }
+                self.git.bookmark_cursor = if to_end { bookmarks.paths().len() - 1 } else { 0 };
+                self.git.load_bookmark_preview();
                 cx.notify();
             }
             _ => {}
@@ -2434,6 +2543,12 @@ impl RootView {
                         "Settings",
                         Surface::Settings,
                         self.surface == Surface::Settings,
+                        cx,
+                    ))
+                    .child(Self::surface_button(
+                        "Marks",
+                        Surface::Bookmarks,
+                        self.surface == Surface::Bookmarks,
                         cx,
                     )),
             )
@@ -2599,6 +2714,9 @@ impl RootView {
             }
             Surface::Multi => {
                 container = container.child(self.multi_panel(cx));
+            }
+            Surface::Bookmarks => {
+                container = container.child(self.bookmarks_panel(cx));
             }
             Surface::Editor => {
                 container = container.child(self.editor_panel(cx));
@@ -3211,6 +3329,87 @@ impl RootView {
                     .border_1()
                     .border_color(rgb(0x3c3c3c))
                     .child(list),
+            )
+    }
+
+    fn bookmarks_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let paths = self
+            .git
+            .bookmarks
+            .as_ref()
+            .map(|bookmarks| bookmarks.paths().to_vec())
+            .unwrap_or_default();
+        let mut list = div().flex().flex_col().gap_1();
+        if paths.is_empty() {
+            list = list.child(
+                div()
+                    .text_sm()
+                    .text_color(rgb(0x808080))
+                    .child("No bookmark. Select a Status path, then press a."),
+            );
+        }
+        for (index, path) in paths.iter().enumerate() {
+            let selected = self.git.bookmark_cursor == index;
+            let path = path.clone();
+            list = list.child(
+                div()
+                    .id(index)
+                    .px_2()
+                    .py_1()
+                    .text_xs()
+                    .bg(if selected { rgb(0x094771) } else { rgb(0x1e1e1e) })
+                    .child(path.clone())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.git.bookmark_cursor = index;
+                        this.git.load_bookmark_preview();
+                        cx.notify();
+                    })),
+            );
+        }
+        let mut preview = div().flex().flex_col();
+        for line in self.git.bookmark_preview.lines() {
+            preview = preview.child(div().px_2().text_xs().child(line.to_string()));
+        }
+        let note = self.git.bookmark_note.clone().unwrap_or_default();
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .gap_2()
+            .child(div().text_sm().child(format!("Bookmarks — {} path(s)", paths.len())))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(0x808080))
+                    .child("a bookmarks the selected Status path · d removes it · Up/Down selects · Enter previews · Esc back"),
+            )
+            .child(div().text_xs().text_color(rgb(0x808080)).child(note))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .flex_1()
+                    .min_h_0()
+                    .gap_2()
+                    .child(
+                        div()
+                            .id("bookmark-list")
+                            .w(px(420.0))
+                            .flex_none()
+                            .border_1()
+                            .border_color(rgb(0x3c3c3c))
+                            .child(list),
+                    )
+                    .child(
+                        div()
+                            .id("bookmark-preview")
+                            .flex_1()
+                            .overflow_y_scroll()
+                            .border_1()
+                            .border_color(rgb(0x3c3c3c))
+                            .child(preview),
+                    ),
             )
     }
 

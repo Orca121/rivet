@@ -5,6 +5,7 @@
 //! three-way merge. It also holds a read-only Git repository session over the
 //! `git-cli` adapter.
 
+pub mod bookmarks;
 pub mod cache;
 pub mod cancel;
 pub mod commit_graph;
@@ -25,6 +26,7 @@ pub mod text_index;
 pub mod topology;
 pub mod write_ops;
 
+pub use bookmarks::Bookmarks;
 pub use cache::{ByteCache, CacheStats};
 pub use cancel::{CancelToken, Cancelled};
 pub use commit_graph::CommitGraph;
