@@ -35,6 +35,11 @@ def run(args: list[str], cwd: Path, stdin: bytes | None = None) -> bytes:
     return result.stdout
 
 
+def file_path(index: int) -> str:
+    """Keep the tree shallow: 1,000 files per directory."""
+    return f"dir-{index // 1000:03d}/file-{index:06d}.txt"
+
+
 def write_fixture(out: Path, commits: int, files: int) -> None:
     process = subprocess.Popen(["git", "fast-import", "--quiet"], cwd=out, stdin=subprocess.PIPE)
     assert process.stdin is not None
@@ -58,7 +63,7 @@ def write_fixture(out: Path, commits: int, files: int) -> None:
     emit(f"committer Bench <bench@example.invalid> {BASE_TIME} +0000\n".encode())
     emit(f"data {len(message)}\n".encode() + message)
     for index in range(files):
-        emit(f"M 100644 :1 file-{index:06d}.txt\n".encode())
+        emit(f"M 100644 :1 {file_path(index)}\n".encode())
     emit(b"\n")
 
     for index in range(1, commits):
@@ -69,8 +74,7 @@ def write_fixture(out: Path, commits: int, files: int) -> None:
         emit(f"committer Bench <bench@example.invalid> {time} +0000\n".encode())
         emit(f"data {len(message)}\n".encode() + message)
         emit(f"from :{index + 1}\n".encode())
-        path = f"file-{index % files:06d}.txt"
-        emit(f"M 100644 :1 {path}\n".encode())
+        emit(f"M 100644 :1 {file_path(index % files)}\n".encode())
         emit(b"\n")
 
     process.stdin.write(b"".join(buffer))
