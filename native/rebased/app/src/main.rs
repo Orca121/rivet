@@ -33,11 +33,12 @@ use gpui::{
     ScrollStrategy, SharedString, UniformListScrollHandle, Window, WindowBounds, WindowOptions,
 };
 use rebased_core::{
-    blame_file, build_text_index, default_path, diff_lines, init_repo, interactive_rebase, ls_files, merge, paged_hunks, paged_rows,
-    reset_hard, resolve_repository, search_files, search_text, search_text_index, shelf_apply, shelf_delete, shelf_list, shelf_save,
-    stash_drop, stash_list, stash_pop, stash_push, BlameLine, BranchInfo, CommitDetail, CommitSummary, CredentialSshFacts, DiffLine,
-    FileRevision, LargeFile, LocalHistory, MergeHunk, MergeResult, MergeStatus, RebaseAction, RebaseStep, RepositorySession, Resolution,
-    SampleFile, SearchHit, Settings, ShelfEntry, StashEntry, StatusEntry, VirtualLog, WriteMergeResult, DEFAULT_LOG_LINES,
+    blame_file, build_text_index, combined_log, default_path, diff_lines, init_repo, interactive_rebase, ls_files, merge, paged_hunks,
+    paged_rows, reset_hard, resolve_repository, search_files, search_text, search_text_index, shelf_apply, shelf_delete, shelf_list,
+    shelf_save, stash_drop, stash_list, stash_pop, stash_push, BlameLine, BranchInfo, CombinedCommit, CommitDetail, CommitSummary,
+    CredentialSshFacts, DiffLine, FileRevision, LargeFile, LocalHistory, MergeHunk, MergeResult, MergeStatus, RebaseAction, RebaseStep,
+    RepositorySession, Resolution, SampleFile, SearchHit, Settings, ShelfEntry, StashEntry, StatusEntry, VirtualLog, WriteMergeResult,
+    DEFAULT_LOG_LINES,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -56,6 +57,7 @@ enum Surface {
     Rebase,
     Project,
     LocalHistory,
+    Multi,
     Credentials,
     Settings,
     WriteDiff,
@@ -276,6 +278,10 @@ struct RootView {
     last_frame: Option<Instant>,
     log_scroll: UniformListScrollHandle,
     log_offset: usize,
+    multi_cursor: usize,
+    multi_selected: Vec<PathBuf>,
+    multi_commits: Vec<CombinedCommit>,
+    multi_note: Option<String>,
     focus_handle: FocusHandle,
     status_scroll: UniformListScrollHandle,
     commit_scroll: UniformListScrollHandle,
@@ -1506,6 +1512,10 @@ impl RootView {
             last_frame: None,
             log_scroll: UniformListScrollHandle::new(),
             log_offset: 0,
+            multi_cursor: 0,
+            multi_selected: Vec::new(),
+            multi_commits: Vec::new(),
+            multi_note: None,
             focus_handle: cx.focus_handle(),
             status_scroll: UniformListScrollHandle::new(),
             commit_scroll: UniformListScrollHandle::new(),
@@ -1585,6 +1595,7 @@ impl RootView {
             "r" => self.set_surface(Surface::Rebase, cx),
             "b" => self.set_surface(Surface::Project, cx),
             "l" => self.set_surface(Surface::LocalHistory, cx),
+            "w" => self.set_surface(Surface::Multi, cx),
             "tab" => {
                 let next = match self.surface {
                     Surface::Status => Surface::CommitLog,
@@ -1601,7 +1612,8 @@ impl RootView {
                     Surface::Search => Surface::Rebase,
                     Surface::Rebase => Surface::Project,
                     Surface::Project => Surface::LocalHistory,
-                    Surface::LocalHistory => Surface::Credentials,
+                    Surface::LocalHistory => Surface::Multi,
+                    Surface::Multi => Surface::Credentials,
                     Surface::Credentials => Surface::Settings,
                     _ => Surface::Status,
                 };
@@ -1649,6 +1661,10 @@ impl RootView {
                 }
                 Surface::LocalHistory => {
                     self.git.revert_local();
+                    cx.notify();
+                }
+                Surface::Multi => {
+                    self.load_multi();
                     cx.notify();
                 }
                 _ => {}
@@ -1720,6 +1736,10 @@ impl RootView {
                 self.git.build_text_index();
                 cx.notify();
             }
+            "space" if self.surface == Surface::Multi => {
+                self.toggle_multi_repo();
+                cx.notify();
+            }
             "space" if self.surface == Surface::Settings => self.toggle_setting(self.settings_selected, cx),
             "/" if self.surface == Surface::CommitLog => {
                 self.input = Some(InputKind::LogFilter);
@@ -1780,6 +1800,7 @@ impl RootView {
                 | Surface::Rebase
                 | Surface::Project
                 | Surface::LocalHistory
+                | Surface::Multi
                 | Surface::Credentials
                 | Surface::Settings
                 | Surface::WriteDiff
@@ -1873,6 +1894,131 @@ impl RootView {
         };
         self.git.switch_to_branch(&branch.name);
         cx.notify();
+    }
+
+    fn toggle_multi_repo(&mut self) {
+        let Some(path) = self.settings.recent.get(self.multi_cursor).cloned() else {
+            return;
+        };
+        if let Some(position) = self.multi_selected.iter().position(|repo| repo == &path) {
+            self.multi_selected.remove(position);
+            self.multi_note = None;
+        } else if self.multi_selected.len() >= 3 {
+            self.multi_note = Some("select at most three repositories".to_string());
+        } else {
+            self.multi_selected.push(path);
+            self.multi_note = None;
+        }
+    }
+
+    fn load_multi(&mut self) {
+        if self.multi_selected.is_empty() {
+            self.multi_note = Some("select a repository with Space".to_string());
+            return;
+        }
+        match combined_log(&self.multi_selected, 50, 200, None) {
+            Ok(commits) => {
+                self.multi_note = Some(format!(
+                    "{} commit(s) from {} repository(ies)",
+                    commits.len(),
+                    self.multi_selected.len()
+                ));
+                self.multi_commits = commits;
+            }
+            Err(error) => self.multi_note = Some(format!("combined log: {error}")),
+        }
+    }
+
+    fn multi_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut repos = div().flex().flex_col().gap_1();
+        if self.settings.recent.is_empty() {
+            repos = repos.child(div().text_sm().text_color(rgb(0x808080)).child("No recent repository."));
+        }
+        for (index, path) in self.settings.recent.iter().enumerate() {
+            let cursor = self.multi_cursor == index;
+            let selected = self.multi_selected.iter().any(|repo| repo == path);
+            repos = repos.child(
+                div()
+                    .id(index)
+                    .px_2()
+                    .py_1()
+                    .text_xs()
+                    .bg(if cursor { rgb(0x094771) } else { rgb(0x1e1e1e) })
+                    .child(format!("{} {}", if selected { "[x]" } else { "[ ]" }, path.display()))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.multi_cursor = index;
+                        cx.notify();
+                    })),
+            );
+        }
+        let mut commits = div().flex().flex_col().gap_1();
+        if self.multi_commits.is_empty() {
+            commits = commits.child(
+                div()
+                    .text_sm()
+                    .text_color(rgb(0x808080))
+                    .child("Select repositories, then press Enter."),
+            );
+        }
+        for (index, commit) in self.multi_commits.iter().enumerate() {
+            let name = commit
+                .repo
+                .file_name()
+                .map(|name| name.to_string_lossy().to_string())
+                .unwrap_or_else(|| commit.repo.display().to_string());
+            commits = commits.child(
+                div()
+                    .id(index)
+                    .px_2()
+                    .text_xs()
+                    .child(format!("{} {}  {} — {}", name, commit.short_oid, commit.subject, commit.author)),
+            );
+        }
+        let note = self.multi_note.clone().unwrap_or_default();
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .gap_2()
+            .child(
+                div()
+                    .text_sm()
+                    .child(format!("Multi-repository log — {} commit(s)", self.multi_commits.len())),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(0x808080))
+                    .child("Up/Down selects a repository · Space toggles it · Enter reads the combined log · Esc back"),
+            )
+            .child(div().text_xs().text_color(rgb(0x808080)).child(note))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .flex_1()
+                    .min_h_0()
+                    .gap_2()
+                    .child(
+                        div()
+                            .id("multi-repos")
+                            .w(px(420.0))
+                            .flex_none()
+                            .border_1()
+                            .border_color(rgb(0x3c3c3c))
+                            .child(repos),
+                    )
+                    .child(
+                        div()
+                            .id("multi-log")
+                            .flex_1()
+                            .overflow_y_scroll()
+                            .border_1()
+                            .border_color(rgb(0x3c3c3c))
+                            .child(commits),
+                    ),
+            )
     }
 
     /// Toggle one MVP setting and save the file.
@@ -2027,6 +2173,14 @@ impl RootView {
                 self.git.local_selected = Some((current + delta).clamp(0, self.git.local_revisions.len() as isize - 1) as usize);
                 cx.notify();
             }
+            Surface::Multi => {
+                if self.settings.recent.is_empty() {
+                    return;
+                }
+                let current = self.multi_cursor as isize;
+                self.multi_cursor = (current + delta).clamp(0, self.settings.recent.len() as isize - 1) as usize;
+                cx.notify();
+            }
             _ => {}
         }
     }
@@ -2121,6 +2275,13 @@ impl RootView {
                     return;
                 }
                 self.git.local_selected = Some(if to_end { self.git.local_revisions.len() - 1 } else { 0 });
+                cx.notify();
+            }
+            Surface::Multi => {
+                if self.settings.recent.is_empty() {
+                    return;
+                }
+                self.multi_cursor = if to_end { self.settings.recent.len() - 1 } else { 0 };
                 cx.notify();
             }
             _ => {}
@@ -2304,7 +2465,8 @@ impl RootView {
                         Surface::LocalHistory,
                         self.surface == Surface::LocalHistory,
                         cx,
-                    )),
+                    ))
+                    .child(Self::surface_button("Multi", Surface::Multi, self.surface == Surface::Multi, cx)),
             )
     }
 
@@ -2434,6 +2596,9 @@ impl RootView {
             }
             Surface::LocalHistory => {
                 container = container.child(self.local_history_panel(cx));
+            }
+            Surface::Multi => {
+                container = container.child(self.multi_panel(cx));
             }
             Surface::Editor => {
                 container = container.child(self.editor_panel(cx));

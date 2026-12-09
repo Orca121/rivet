@@ -1,0 +1,280 @@
+//! A combined log over several repositories.
+//!
+//! Each repository is read in small pages. The merge keeps one page per
+//! repository and takes the newest commit each round, so memory does not grow
+//! with the history length.
+
+use std::collections::VecDeque;
+use std::path::PathBuf;
+
+use crate::cancel::CancelToken;
+use crate::repo::{CommitSummary, RepositorySession};
+
+/// One commit with its repository.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CombinedCommit {
+    /// Repository path.
+    pub repo: PathBuf,
+    /// Full object ID.
+    pub oid: String,
+    /// Abbreviated object ID.
+    pub short_oid: String,
+    /// Author name.
+    pub author: String,
+    /// Subject line.
+    pub subject: String,
+    /// Author time in seconds since the epoch.
+    pub seconds: i64,
+}
+
+struct RepoLog {
+    repo: PathBuf,
+    session: RepositorySession,
+    buffer: VecDeque<CombinedCommit>,
+    offset: usize,
+    exhausted: bool,
+}
+
+impl RepoLog {
+    fn refill(&mut self, page_size: usize) -> Result<(), String> {
+        if self.exhausted {
+            return Ok(());
+        }
+        let page: Vec<CommitSummary> = self
+            .session
+            .log(self.offset, page_size)
+            .map_err(|error| format!("{}: {error}", self.repo.display()))?;
+        self.offset += page.len();
+        if page.len() < page_size {
+            self.exhausted = true;
+        }
+        for commit in page {
+            self.buffer.push_back(CombinedCommit {
+                repo: self.repo.clone(),
+                oid: commit.oid,
+                short_oid: commit.short_oid,
+                author: commit.author_name,
+                subject: commit.subject,
+                seconds: parse_iso_seconds(&commit.author_time).unwrap_or(0),
+            });
+        }
+        Ok(())
+    }
+}
+
+/// Merge the logs of `repos` from newest to oldest.
+///
+/// `page_size` is the number of commits read per repository per page. The
+/// result holds at most `limit` commits.
+pub fn combined_log(
+    repos: &[PathBuf],
+    page_size: usize,
+    limit: usize,
+    cancel: Option<&CancelToken>,
+) -> Result<Vec<CombinedCommit>, String> {
+    if limit == 0 || repos.is_empty() {
+        return Ok(Vec::new());
+    }
+    let page_size = page_size.max(1);
+    let mut logs = Vec::with_capacity(repos.len());
+    for repo in repos {
+        let session = RepositorySession::open(repo).map_err(|error| format!("{}: {error}", repo.display()))?;
+        logs.push(RepoLog {
+            repo: repo.clone(),
+            session,
+            buffer: VecDeque::new(),
+            offset: 0,
+            exhausted: false,
+        });
+    }
+    for log in &mut logs {
+        log.refill(page_size)?;
+    }
+    let mut result = Vec::with_capacity(limit.min(4096));
+    while result.len() < limit {
+        if cancel.is_some_and(CancelToken::is_cancelled) {
+            return Err("the combined log read was cancelled".to_string());
+        }
+        for log in &mut logs {
+            if log.buffer.is_empty() && !log.exhausted {
+                log.refill(page_size)?;
+            }
+        }
+        let mut best: Option<usize> = None;
+        for (index, log) in logs.iter().enumerate() {
+            let Some(front) = log.buffer.front() else {
+                continue;
+            };
+            let newer = match best {
+                None => true,
+                Some(current) => logs[current].buffer.front().is_none_or(|other| front.seconds > other.seconds),
+            };
+            if newer {
+                best = Some(index);
+            }
+        }
+        let Some(index) = best else {
+            break;
+        };
+        if let Some(commit) = logs[index].buffer.pop_front() {
+            result.push(commit);
+        }
+    }
+    Ok(result)
+}
+
+/// Parse the strict ISO 8601 author time that `git log` emits.
+fn parse_iso_seconds(text: &str) -> Option<i64> {
+    let text = text.trim();
+    let (date, rest) = text.split_once('T')?;
+    let (time, zone) = if let Some(stripped) = rest.strip_suffix('Z') {
+        (stripped, 0i64)
+    } else {
+        let sign = rest.rfind(['+', '-'])?;
+        let (time, zone) = rest.split_at(sign);
+        let sign = if zone.starts_with('-') { -1 } else { 1 };
+        let mut parts = zone[1..].split(':');
+        let hours: i64 = parts.next()?.parse().ok()?;
+        let minutes: i64 = parts.next().unwrap_or("0").parse().ok()?;
+        (time, sign * (hours * 3600 + minutes * 60))
+    };
+    let mut date = date.split('-');
+    let year: i64 = date.next()?.parse().ok()?;
+    let month: u32 = date.next()?.parse().ok()?;
+    let day: u32 = date.next()?.parse().ok()?;
+    let mut time = time.split(':');
+    let hour: i64 = time.next()?.parse().ok()?;
+    let minute: i64 = time.next()?.parse().ok()?;
+    let second: i64 = time.next().unwrap_or("0").parse().ok()?;
+    let days = days_from_civil(year, month, day);
+    Some(days * 86_400 + hour * 3600 + minute * 60 + second - zone)
+}
+
+/// Days since the Unix epoch for one calendar date.
+fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
+    let year = if month <= 2 { year - 1 } else { year };
+    let era = if year >= 0 { year } else { year - 399 } / 400;
+    let year_of_era = year - era * 400;
+    let month_index = if month > 2 { month - 3 } else { month + 9 } as i64;
+    let day_of_year = (153 * month_index + 2) / 5 + day as i64 - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    era * 146_097 + day_of_era - 719_468
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::git_compat::init_repo;
+    use std::fs;
+    use std::path::Path;
+    use std::process::Command;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    struct Fixture {
+        root: PathBuf,
+    }
+
+    impl Fixture {
+        fn new(label: &str) -> Self {
+            static COUNTER: AtomicU64 = AtomicU64::new(0);
+            let count = COUNTER.fetch_add(1, Ordering::Relaxed);
+            let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+            let root = std::env::temp_dir().join(format!("rebased_multi_{label}_{}_{count}_{nanos}", std::process::id()));
+            fs::create_dir_all(&root).unwrap();
+            Self { root }
+        }
+
+        fn repo(&self, name: &str) -> PathBuf {
+            let path = self.root.join(name);
+            fs::create_dir_all(&path).unwrap();
+            init_repo(&path, None, None).unwrap();
+            for args in [
+                ["config", "user.name", "Multi Fixture"].as_slice(),
+                ["config", "user.email", "fixture@example.invalid"].as_slice(),
+            ] {
+                assert!(Command::new("git").arg("-C").arg(&path).args(args).status().unwrap().success());
+            }
+            path
+        }
+    }
+
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.root);
+        }
+    }
+
+    fn commit(repo: &Path, name: &str, date: &str) {
+        let file = repo.join(name);
+        fs::write(&file, format!("{name}\n")).unwrap();
+        assert!(Command::new("git")
+            .arg("-C")
+            .arg(repo)
+            .args(["add", name])
+            .status()
+            .unwrap()
+            .success());
+        let status = Command::new("git")
+            .arg("-C")
+            .arg(repo)
+            .args(["commit", "-m", name])
+            .env("GIT_AUTHOR_DATE", date)
+            .env("GIT_COMMITTER_DATE", date)
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+
+    #[test]
+    fn merge_orders_three_repositories_by_time() {
+        let fixture = Fixture::new("order");
+        let alpha = fixture.repo("alpha");
+        let beta = fixture.repo("beta");
+        let gamma = fixture.repo("gamma");
+        commit(&alpha, "a1", "2026-01-01T10:00:00+00:00");
+        commit(&alpha, "a2", "2026-01-01T10:03:00+00:00");
+        commit(&beta, "b1", "2026-01-01T10:01:00+00:00");
+        commit(&beta, "b2", "2026-01-01T10:04:00+00:00");
+        commit(&gamma, "c1", "2026-01-01T10:02:00+00:00");
+
+        let merged = combined_log(&[alpha.clone(), beta.clone(), gamma.clone()], 1, 10, None).unwrap();
+        let subjects: Vec<&str> = merged.iter().map(|commit| commit.subject.as_str()).collect();
+        assert_eq!(subjects, vec!["b2", "a2", "c1", "b1", "a1"]);
+        assert_eq!(merged[0].repo, beta);
+        assert_eq!(merged[2].repo, gamma);
+        assert_eq!(merged[0].seconds, parse_iso_seconds("2026-01-01T10:04:00+00:00").unwrap());
+
+        let limited = combined_log(&[alpha, beta, gamma], 2, 2, None).unwrap();
+        assert_eq!(limited.len(), 2);
+        assert_eq!(limited[0].subject, "b2");
+        assert_eq!(limited[1].subject, "a2");
+    }
+
+    #[test]
+    fn empty_and_invalid_inputs() {
+        let fixture = Fixture::new("empty");
+        let repo = fixture.repo("only");
+        commit(&repo, "one", "2026-01-01T10:00:00+00:00");
+        assert!(combined_log(&[], 10, 10, None).unwrap().is_empty());
+        assert!(combined_log(&[repo.clone()], 10, 0, None).unwrap().is_empty());
+        let missing = fixture.root.join("missing");
+        assert!(combined_log(&[missing], 10, 10, None).is_err());
+        let token = CancelToken::new();
+        token.cancel();
+        assert!(combined_log(&[repo], 10, 10, Some(&token)).is_err());
+    }
+
+    #[test]
+    fn iso_timezones_are_normalized() {
+        assert_eq!(
+            parse_iso_seconds("2026-01-01T10:00:00+08:00"),
+            parse_iso_seconds("2026-01-01T02:00:00Z")
+        );
+        assert_eq!(
+            parse_iso_seconds("2026-12-31T23:00:00-01:00"),
+            parse_iso_seconds("2027-01-01T00:00:00Z")
+        );
+        assert_eq!(parse_iso_seconds("not a date"), None);
+    }
+}
