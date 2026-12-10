@@ -1,0 +1,73 @@
+{
+  "schema": "rust-anything/bridge@1",
+  "root": "../..",
+  "unit": "docstring_formatter.py",
+  "language": "python",
+  "kind": "pyo3",
+  "crate_name": "convert-markdown-code-blocks-rs",
+  "exports": [
+    {
+      "name": "convert_markdown_code_blocks",
+      "file": "docstring_formatter.py",
+      "line": 390,
+      "params": [
+        {
+          "name": "docstring",
+          "ts_type": "unknown",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "unknown",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    }
+  ],
+  "classes": [],
+  "js_only": [
+    {
+      "name": "format_fragments",
+      "file": "docstring_formatter.py",
+      "line": 25,
+      "reason": "not hot in the profiled run; `go` ports one function"
+    },
+    {
+      "name": "format_rest",
+      "file": "docstring_formatter.py",
+      "line": 41,
+      "reason": "not hot in the profiled run; `go` ports one function"
+    },
+    {
+      "name": "add_blank_line_before_first_tag",
+      "file": "docstring_formatter.py",
+      "line": 373,
+      "reason": "not hot in the profiled run; `go` ports one function"
+    },
+    {
+      "name": "format_google",
+      "file": "docstring_formatter.py",
+      "line": 448,
+      "reason": "not hot in the profiled run; `go` ports one function"
+    },
+    {
+      "name": "format_numpy",
+      "file": "docstring_formatter.py",
+      "line": 454,
+      "reason": "not hot in the profiled run; `go` ports one function"
+    },
+    {
+      "name": "format_body",
+      "file": "docstring_formatter.py",
+      "line": 460,
+      "reason": "not hot in the profiled run; `go` ports one function"
+    },
+    {
+      "name": "main",
+      "file": "docstring_formatter.py",
+      "line": 469,
+      "reason": "a command-line entry point: it stays in Python, and `app front-door` takes the command line over when the whole app moves"
+    }
+  ]
+}

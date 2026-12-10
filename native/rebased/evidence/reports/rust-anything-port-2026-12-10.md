@@ -1,0 +1,74 @@
+# Rust Anything port: markdown code fences
+
+Date: 2026-12-10 (Asia/Shanghai).
+Host: Windows 11, x64.
+
+## Tool
+
+`rust-anything` 5.3.0 is installed with `cargo install rust-anything`. The npm
+package has no published `rust-anything-win32-x64` binary, so the npm wrapper
+cannot start. `rust-anything setup` registered the MCP server and skill for
+Claude Code, Codex, Cursor, Gemini CLI, and OpenCode. `rust-anything doctor`
+reports the required MCP server and agent entries as ok.
+
+## Target
+
+| Item | Value |
+|---|---|
+| Original | `python/helpers/docstring_formatter.py`, function `convert_markdown_code_blocks` |
+| Unit status | `ready` in `rust-anything analyze python/helpers` |
+| Workload | A 6.5 s loop over ten fenced-code samples, 400,000 calls |
+| Profile | 85% of the workload in `convert_markdown_code_blocks` |
+| Bridge | PyO3 crate `python/helpers/rust/convert-markdown-code-blocks-rs` |
+
+`pycodestyle.py` was profiled first but is `blocked` because it uses dynamic
+code. `format_rest` was bridged next, but every generated and captured case
+threw without the bundled `docutils` on the path. The fence converter is pure
+string logic, so it is a clean target.
+
+## Port
+
+`src/port.rs` implements the line scan:
+
+- A fence line is an optional spaces/tabs indent, a run of at least three
+  backticks or tildes, an optional info token, then only spaces/tabs.
+- A closing fence is a run of at least the opening length of the same
+  character, with only surrounding whitespace.
+- A closed block becomes a `.. code-block:: <info>` directive with three
+  spaces of content indent and a blank line after it.
+- An unterminated fence and an inline fence stay unchanged.
+- A non-string input raises `AttributeError`, as the original does.
+
+The bridge crate needs three host changes:
+
+- The generated `mimalloc` allocator dependency does not build with the
+  Windows GNU toolchain on this host. The dependency and the
+  `global-allocator` default feature are removed.
+- `pyconv.rs` gets a module-level allow for a clippy false positive on its
+  `thread_local!` initializer.
+- The port uses the documented `Kind: message` error prefix so the bridge
+  raises the same exception type.
+
+## Gate
+
+```
+rust-anything gate python/helpers/rust/convert-markdown-code-blocks-rs
+comparison: exact
+progress: passing 29, known-failing 0, failing 0 of 29 cases
+pass fmt, clippy, cargo test, unsafe, lockfile, advisories, ported, size,
+     literals, runtime, spawns, tests, error cases, panics, build, recording,
+     coverage, api, behavior, held-out
+Gate passed.
+```
+
+The recording holds 29 cases; none threw. The held-out check compares nine
+fresh inputs, including non-strings, against the original.
+
+## Limits
+
+- The port is not enabled. `docstring_formatter.py` still calls the Python
+  function; `rust-anything enable` was not run.
+- Only one function is ported. The unit has 395 lines; the run covers 17% of
+  the file.
+- The crate is host-specific: the `mimalloc` removal and the clippy allow are
+  edits to generated files.

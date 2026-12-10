@@ -1,0 +1,10 @@
+{"fn": "convert_markdown_code_blocks", "args": ["Summary.\n\n```python\nprint('hi')\n```\n\nDone."], "from": {"source": "tests"}}
+{"fn": "convert_markdown_code_blocks", "args": ["Text\n\n~~~\nplain\n~~~"], "from": {"source": "tests"}}
+{"fn": "convert_markdown_code_blocks", "args": ["No fence here."], "from": {"source": "tests"}}
+{"fn": "convert_markdown_code_blocks", "args": ["  ```js\n  const x = 1;\n  ```"], "from": {"source": "tests"}}
+{"fn": "convert_markdown_code_blocks", "args": ["Before\n```\nunterminated"], "from": {"source": "tests"}}
+{"fn": "convert_markdown_code_blocks", "args": ["```py\nline1\nline2\n```\nafter"], "from": {"source": "tests"}}
+{"fn": "convert_markdown_code_blocks", "args": ["````\n```\ninner\n```\n````"], "from": {"source": "tests"}}
+{"fn": "convert_markdown_code_blocks", "args": ["~~~ rust\nfn main() {}\n~~~"], "from": {"source": "tests"}}
+{"fn": "convert_markdown_code_blocks", "args": ["```\n\n```"], "from": {"source": "tests"}}
+{"fn": "convert_markdown_code_blocks", "args": ["Indented\n    ```\n    x\n    ```"], "from": {"source": "tests"}}

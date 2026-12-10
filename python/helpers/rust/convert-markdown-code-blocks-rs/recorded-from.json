@@ -1,0 +1,67 @@
+{
+  "unit": "docstring_formatter.py",
+  "files": 11,
+  "fingerprint": "22797ba5ce2de284",
+  "file_sha256": {
+    "docstring_formatter.py": "efafc487d077a8e3857a581384e13c560020e4b77aa6fc044610bbc823a5006b",
+    "pockets/__init__.py": "8dead1ff01700509c8dad2a8d509025f4efbb69b8de5619898fc57a53f7e94cf",
+    "pockets/collections.py": "049be4d6246b692baf45d2668764d90529ad2eeaf266bd3f62571a4547101619",
+    "pockets/inspect.py": "152563d403ee9789c94636f423f65ead0d5f27fe8dea3af576d91144e26585a2",
+    "pockets/iterators.py": "67ad24a537ac788b13d6d9aa5742dc1d7789cd5d17882233a32cef04be252fb0",
+    "pockets/string.py": "223d38824f9499deac315a9fccb73a90d782739ed19d0a0a9fe3d3cfdd985402",
+    "six.py": "4ce39f422ee71467ccac8bed76beb05f8c321c7f0ceda9279ae2dfa3670106b3",
+    "sphinxcontrib/napoleon/__init__.py": "9dedcb7ecfd72b242ba89bf821affb8fa24677bb1e675ef31f3f3acab6912843",
+    "sphinxcontrib/napoleon/_upstream.py": "9b6ba2621f6149119dbd8a320bba5f297748d5e8e9876004d13331ef87b8abc6",
+    "sphinxcontrib/napoleon/_version.py": "97f8283d76c4d7a9d5910f9d026cb4519fa6248d7ed7689291f1bfe0bf229d7b",
+    "sphinxcontrib/napoleon/docstring.py": "7598cdb11b3028fe42e6023d785301e9562f04a3fb8ec2152dbf8118668e18ff"
+  },
+  "closure": 2,
+  "loosened": {
+    "float_tolerance": null,
+    "ignore_key_order": false,
+    "messages": false
+  },
+  "time_zone": {
+    "TZ": null
+  },
+  "locale": {
+    "LC_ALL": "C.UTF-8",
+    "LC_CTYPE": null,
+    "LC_MESSAGES": null,
+    "LANG": "C.UTF-8"
+  },
+  "cases": 29,
+  "cases_hash": "474c00cb63a4c428",
+  "coverage": {
+    "lines": 352,
+    "reached": 62,
+    "files": [
+      {
+        "file": "docstring_formatter.py",
+        "lines": 352,
+        "reached": 62,
+        "missed": "26, 28-35, 38, 42-52, 54, 61, 63-70, 73-75, 78, 81, 85, 87, 89-90, 92, 94-97, 99-102, 104, 106-107, 109-110, 112-113, 115-116, 118-119, 121-127, 130-136, 138-143, 147, 150-153, 155, 158-164, 166-167, 170-172, 174-175, 177-178, 180-181, 183-184, 186-187, 189-190, 192-193, 195, 198, 201, 203-204, 206-210, 212-213, 215-221, 223-225, 227-234, 236-237, 239-240, 242-243, 245, 247-253, 255, 258-260, 262-264, 266-268, 270-273, 275-279, 281, 283, 285-286, 288-291, 293-295, 297, 299-300, 302-303, 305-307, 309, 320-322, 324, 326-335, 337-340, 342-346, 349-350, 352-363, 366-370, 374-380, 449-451, 455-457, 461-466, 470-472, 474-475, 477-480, 485, 487-491, 493-495, 497, 499, 501-509, 511-514, 518"
+      }
+    ]
+  },
+  "generated": 29,
+  "dropped": 0,
+  "inapplicable": 0,
+  "explored": [],
+  "sources": true,
+  "runtime": {
+    "program": "python",
+    "version": "Python 3.13.1"
+  },
+  "invocation": {
+    "args": [
+      "record",
+      "python/helpers/rust/convert-markdown-code-blocks-rs",
+      "--inputs",
+      "C:\\Users\\patri\\AppData\\Local\\Temp\\ra-fence\\inputs.jsonl",
+      "--count",
+      "0"
+    ],
+    "cwd": "../../../.."
+  }
+}
