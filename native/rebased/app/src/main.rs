@@ -86,6 +86,9 @@ enum InputKind {
     CloneUrl,
     TagName,
     GitHubComment,
+    GitHubTitle,
+    GitHubBody,
+    GitHubReview,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -444,6 +447,7 @@ struct GitPanel {
     github_selected: Option<usize>,
     github_detail: String,
     github_note: Option<String>,
+    github_pending_title: Option<String>,
 }
 
 impl GitPanel {
@@ -520,6 +524,7 @@ impl GitPanel {
             github_selected: None,
             github_detail: String::new(),
             github_note: None,
+            github_pending_title: None,
         }
     }
 
@@ -1042,6 +1047,69 @@ impl GitPanel {
         match github::comment(&repository, &request.number, body) {
             Ok(()) => {
                 self.github_note = Some(format!("commented on #{}", request.number));
+                self.load_github_detail();
+            }
+            Err(error) => self.github_note = Some(format!("GitHub: {error}")),
+        }
+    }
+
+    fn create_pr(&mut self, title: &str, body: &str) {
+        let Some(repository) = self.github_repo.clone() else {
+            self.github_note = Some("GitHub: no GitHub remote".to_string());
+            return;
+        };
+        let cwd = self.repo_path.clone();
+        let base = match github::default_branch(&repository) {
+            Ok(branch) => branch,
+            Err(error) => {
+                self.github_note = Some(format!("GitHub: {error}"));
+                return;
+            }
+        };
+        let head = match github::current_branch(&cwd) {
+            Ok(branch) => branch,
+            Err(error) => {
+                self.github_note = Some(format!("GitHub: {error}"));
+                return;
+            }
+        };
+        match github::create_pull_request(&cwd, &repository, title, body, &base, &head) {
+            Ok(url) => {
+                self.load_github();
+                self.github_note = Some(format!("created pull request: {url}"));
+            }
+            Err(error) => self.github_note = Some(format!("GitHub: {error}")),
+        }
+    }
+
+    fn checkout_selected_pr(&mut self) {
+        let Some(index) = self.github_selected else {
+            return;
+        };
+        let Some(request) = self.github_prs.get(index).cloned() else {
+            return;
+        };
+        let cwd = self.repo_path.clone();
+        match github::checkout_pull_request(&cwd, &request.number) {
+            Ok(note) => {
+                self.refresh();
+                self.load_github();
+                self.github_note = Some(note);
+            }
+            Err(error) => self.github_note = Some(format!("GitHub: {error}")),
+        }
+    }
+
+    fn review_selected_pr(&mut self, body: &str) {
+        let Some(index) = self.github_selected else {
+            return;
+        };
+        let Some(request) = self.github_prs.get(index).cloned() else {
+            return;
+        };
+        match github::review_comment(&self.repo_path, &request.number, body) {
+            Ok(()) => {
+                self.github_note = Some(format!("reviewed #{}", request.number));
                 self.load_github_detail();
             }
             Err(error) => self.github_note = Some(format!("GitHub: {error}")),
@@ -2005,7 +2073,10 @@ impl RootView {
                 cx.notify();
             }
             "o" => {
-                if self.surface == Surface::Welcome {
+                if self.surface == Surface::GitHub {
+                    self.git.checkout_selected_pr();
+                    cx.notify();
+                } else if self.surface == Surface::Welcome {
                     self.input = Some(InputKind::OpenPath);
                     self.input_text.clear();
                     cx.notify();
@@ -2026,7 +2097,11 @@ impl RootView {
                 }
             }
             "r" => {
-                if self.surface == Surface::CommitLog {
+                if self.surface == Surface::GitHub {
+                    self.input = Some(InputKind::GitHubReview);
+                    self.input_text.clear();
+                    cx.notify();
+                } else if self.surface == Surface::CommitLog {
                     self.git.revert_selected();
                     cx.notify();
                 } else {
@@ -2202,6 +2277,11 @@ impl RootView {
                 self.input_text.clear();
                 cx.notify();
             }
+            "n" if self.surface == Surface::GitHub => {
+                self.input = Some(InputKind::GitHubTitle);
+                self.input_text.clear();
+                cx.notify();
+            }
             "c" if self.surface == Surface::Search => {
                 self.git.toggle_search_case();
                 cx.notify();
@@ -2345,7 +2425,30 @@ impl RootView {
                         if !text.is_empty() {
                             self.git.comment_selected_pr(&text);
                         }
-                        self.set_surface(Surface::GitHub, cx);
+                        cx.notify();
+                    }
+                    Some(InputKind::GitHubTitle) => {
+                        if text.is_empty() {
+                            self.set_surface(Surface::GitHub, cx);
+                        } else {
+                            self.git.github_pending_title = Some(text);
+                            self.input = Some(InputKind::GitHubBody);
+                            self.input_text.clear();
+                            cx.notify();
+                        }
+                    }
+                    Some(InputKind::GitHubBody) => {
+                        let title = self.git.github_pending_title.take().unwrap_or_default();
+                        if !title.is_empty() {
+                            self.git.create_pr(&title, &text);
+                        }
+                        cx.notify();
+                    }
+                    Some(InputKind::GitHubReview) => {
+                        if !text.is_empty() {
+                            self.git.review_selected_pr(&text);
+                        }
+                        cx.notify();
                     }
                     Some(InputKind::CloneUrl) => {
                         if !text.is_empty() {
@@ -4114,8 +4217,14 @@ impl RootView {
                     .text_xs()
                     .bg(if selected { rgb(0x094771) } else { rgb(0x1e1e1e) })
                     .child(format!(
-                        "#{} {} — {} ({})",
-                        request.number, request.title, request.author, request.state
+                        "#{} {} — {} ({} {}) {}→{}",
+                        request.number,
+                        request.title,
+                        request.author,
+                        request.state,
+                        request.review_decision,
+                        request.head_ref,
+                        request.base_ref
                     ))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.git.github_selected = Some(index);
@@ -4143,7 +4252,7 @@ impl RootView {
                 div()
                     .text_xs()
                     .text_color(rgb(0x808080))
-                    .child("Up/Down selects · c comments · Esc back · gh CLI credentials are used"),
+                    .child("Up/Down selects · n new PR · o checkout · r review · c comment · Esc back · gh CLI credentials are used"),
             )
             .child(
                 div()
@@ -4151,9 +4260,16 @@ impl RootView {
                     .text_color(rgb(0x808080))
                     .child(self.git.github_note.clone().unwrap_or_default()),
             );
-        if matches!(self.input, Some(InputKind::GitHubComment)) {
+        let placeholder = match self.input {
+            Some(InputKind::GitHubComment) => "Type a comment, then press Enter",
+            Some(InputKind::GitHubTitle) => "Pull request title, then Enter",
+            Some(InputKind::GitHubBody) => "Pull request body, then Enter (empty is allowed)",
+            Some(InputKind::GitHubReview) => "Review comment, then Enter",
+            _ => "",
+        };
+        if !placeholder.is_empty() {
             let message = if self.input_text.is_empty() {
-                "Type a comment, then press Enter".to_string()
+                placeholder.to_string()
             } else {
                 self.input_text.clone()
             };
