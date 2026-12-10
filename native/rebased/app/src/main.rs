@@ -280,6 +280,7 @@ fn main() {
         format!("The previous session crashed. {detail}")
     });
     let unclean = session_marker.exists();
+    let restore_recent = crash_note.is_some() || unclean;
     let startup_note = crash_note.or_else(|| unclean.then(|| "The previous session ended unexpectedly.".to_string()));
     let seconds = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -308,7 +309,7 @@ fn main() {
                 ..Default::default()
             },
             |window, cx| {
-                let view = cx.new(|cx| RootView::new(session_marker.clone(), startup_note, cx));
+                let view = cx.new(|cx| RootView::new(session_marker.clone(), startup_note, restore_recent, cx));
                 let focus = view.read(cx).focus_handle.clone();
                 window.focus(&focus);
                 view
@@ -1698,7 +1699,7 @@ fn fixture_git(dir: &Path, args: &[&str]) -> Result<(), String> {
 }
 
 impl RootView {
-    fn new(session_marker: PathBuf, startup_note: Option<String>, cx: &mut Context<Self>) -> Self {
+    fn new(session_marker: PathBuf, startup_note: Option<String>, restore_recent: bool, cx: &mut Context<Self>) -> Self {
         let path = std::env::temp_dir().join("m0_gpui_10mb.txt");
         let (editor, editor_bytes) = match SampleFile::write_10mb(&path).and_then(|n| LargeFile::open(&path).map(|f| (f, n))) {
             Ok((f, n)) => (Some(f), n),
@@ -1711,6 +1712,12 @@ impl RootView {
         let env_repo = std::env::var("REBASED_REPO").ok();
         let cwd = std::env::current_dir().ok();
         let mut resolved = resolve_repository(cli.as_deref(), env_repo.as_deref(), cwd.as_deref());
+        if resolved.is_none() && restore_recent {
+            resolved = settings
+                .recent
+                .first()
+                .and_then(|path| resolve_repository(None, Some(&path.to_string_lossy()), None));
+        }
         if resolved.is_none() && std::env::var_os("REBASED_FIXTURE").is_some() {
             resolved = create_fixture().ok();
         }
