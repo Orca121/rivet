@@ -41,7 +41,7 @@ records, and an older index has no symbols.
 
 ```
 cargo test -p rebased-core --lib
-test result: ok. 180 passed; 0 failed
+test result: ok. 183 passed; 0 failed
 
 cargo test -p rebased-app
 test result: ok. 4 passed; 0 failed

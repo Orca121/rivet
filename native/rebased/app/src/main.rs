@@ -270,17 +270,37 @@ fn install_crash_hook(log_path: PathBuf) {
 }
 
 fn main() {
-    let crash_log = default_path().parent().unwrap_or(Path::new(".")).join("crash.log");
+    let config_dir = default_path().parent().unwrap_or(Path::new(".")).to_path_buf();
+    let crash_log = config_dir.join("crash.log");
+    let session_marker = config_dir.join("session.marker");
     install_crash_hook(crash_log.clone());
-    let startup_note = std::fs::read_to_string(&crash_log).ok().map(|text| {
+    let crash_note = std::fs::read_to_string(&crash_log).ok().map(|text| {
         let _ = std::fs::remove_file(&crash_log);
         let detail = text.lines().skip(1).take(2).collect::<Vec<_>>().join("; ");
         format!("The previous session crashed. {detail}")
     });
+    let unclean = session_marker.exists();
+    let startup_note = crash_note.or_else(|| unclean.then(|| "The previous session ended unexpectedly.".to_string()));
+    let seconds = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0);
+    let _ = std::fs::write(&session_marker, format!("{seconds}\n"));
     if std::env::var_os("REBASED_PANIC_ON_START").is_some() {
         panic!("REBASED_PANIC_ON_START");
     }
-    Application::new().run(|cx: &mut App| {
+    Application::new().run(move |cx: &mut App| {
+        let marker = session_marker.clone();
+        let _quit_subscription = cx.on_app_quit(move |_| {
+            let marker = marker.clone();
+            async move {
+                let _ = std::fs::remove_file(marker);
+            }
+        });
+        let closed_marker = session_marker.clone();
+        let _close_subscription = cx.on_window_closed(move |_| {
+            let _ = std::fs::remove_file(&closed_marker);
+        });
         let bounds = Bounds::centered(None, size(px(1280.0), px(800.0)), cx);
         cx.open_window(
             WindowOptions {
@@ -288,7 +308,7 @@ fn main() {
                 ..Default::default()
             },
             |window, cx| {
-                let view = cx.new(|cx| RootView::new(startup_note, cx));
+                let view = cx.new(|cx| RootView::new(session_marker.clone(), startup_note, cx));
                 let focus = view.read(cx).focus_handle.clone();
                 window.focus(&focus);
                 view
@@ -301,6 +321,7 @@ fn main() {
 
 struct RootView {
     surface: Surface,
+    session_marker: PathBuf,
     startup_note: Option<String>,
     log_layout: LogLayout,
     log: VirtualLog,
@@ -331,6 +352,11 @@ struct RootView {
     diff_scroll: UniformListScrollHandle,
     write_diff_scroll: UniformListScrollHandle,
     merge_scroll: ScrollHandle,
+}
+impl Drop for RootView {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.session_marker);
+    }
 }
 
 /// The read state of the M1 Git surfaces and the M3 write state.
@@ -1672,7 +1698,7 @@ fn fixture_git(dir: &Path, args: &[&str]) -> Result<(), String> {
 }
 
 impl RootView {
-    fn new(startup_note: Option<String>, cx: &mut Context<Self>) -> Self {
+    fn new(session_marker: PathBuf, startup_note: Option<String>, cx: &mut Context<Self>) -> Self {
         let path = std::env::temp_dir().join("m0_gpui_10mb.txt");
         let (editor, editor_bytes) = match SampleFile::write_10mb(&path).and_then(|n| LargeFile::open(&path).map(|f| (f, n))) {
             Ok((f, n)) => (Some(f), n),
@@ -1709,6 +1735,7 @@ impl RootView {
 
         RootView {
             surface,
+            session_marker,
             startup_note,
             log_layout,
             log: VirtualLog::new(DEFAULT_LOG_LINES),

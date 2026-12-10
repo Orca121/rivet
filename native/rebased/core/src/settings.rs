@@ -7,9 +7,14 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+/// Current settings schema version.
+pub const SCHEMA_VERSION: u32 = 1;
+
 /// Settings that the MVP exposes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Settings {
+    /// Schema version of this file.
+    pub schema_version: u32,
     /// Show the commit log in the editor area. False puts it in a tool window.
     pub log_in_editor: bool,
     /// Store project settings in the project root. False uses the config dir.
@@ -23,6 +28,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            schema_version: SCHEMA_VERSION,
             log_in_editor: true,
             store_project_settings: true,
             enable_indexing: true,
@@ -53,12 +59,22 @@ pub fn default_path() -> PathBuf {
 
 impl Settings {
     /// Read a settings file. A missing file gives the defaults.
+    ///
+    /// A file without `schema_version` is an unversioned MVP file. It is
+    /// copied to `.bak`, migrated, and saved in the current form.
     pub fn load(path: &Path) -> Self {
         let text = match fs::read_to_string(path) {
             Ok(text) => text,
             Err(_) => return Self::default(),
         };
-        Self::parse(&text)
+        let unversioned = !text.lines().any(|line| line.trim_start().starts_with("schema_version="));
+        let mut settings = Self::parse(&text);
+        if unversioned {
+            let _ = fs::copy(path, path.with_extension("bak"));
+            settings.schema_version = SCHEMA_VERSION;
+            let _ = settings.save(path);
+        }
+        settings
     }
 
     /// Read the default settings file.
@@ -79,6 +95,9 @@ impl Settings {
                 continue;
             };
             match key.trim() {
+                "schema_version" => {
+                    settings.schema_version = value.trim().parse().unwrap_or(SCHEMA_VERSION);
+                }
                 "log_in_editor" => settings.log_in_editor = parse_bool(value),
                 "store_project_settings" => settings.store_project_settings = parse_bool(value),
                 "enable_indexing" => settings.enable_indexing = parse_bool(value),
@@ -98,6 +117,7 @@ impl Settings {
     /// Render the text form.
     pub fn render(&self) -> String {
         let mut text = String::new();
+        text.push_str(&format!("schema_version={}\n", self.schema_version));
         text.push_str(&format!("log_in_editor={}\n", self.log_in_editor));
         text.push_str(&format!("store_project_settings={}\n", self.store_project_settings));
         text.push_str(&format!("enable_indexing={}\n", self.enable_indexing));
@@ -182,6 +202,35 @@ mod tests {
         settings.push_recent(PathBuf::from("/two"));
         let text = settings.render();
         assert_eq!(Settings::parse(&text), settings);
+    }
+
+    #[test]
+    fn unversioned_file_is_backed_up_and_migrated() {
+        let dir = temp_dir("migrate");
+        let path = dir.join("settings.txt");
+        fs::write(&path, "log_in_editor=false\nrecent=/one\n").unwrap();
+        let settings = Settings::load(&path);
+        assert_eq!(settings.schema_version, SCHEMA_VERSION);
+        assert!(!settings.log_in_editor);
+        assert_eq!(settings.recent, vec![PathBuf::from("/one")]);
+        let backup = fs::read_to_string(path.with_extension("bak")).unwrap();
+        assert!(backup.contains("log_in_editor=false"));
+        assert!(!backup.contains("schema_version="));
+        let saved = fs::read_to_string(&path).unwrap();
+        assert!(saved.contains(&format!("schema_version={SCHEMA_VERSION}")));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn current_file_is_not_rewritten() {
+        let dir = temp_dir("current");
+        let path = dir.join("settings.txt");
+        fs::write(&path, "schema_version=1\nlog_in_editor=false\n").unwrap();
+        let settings = Settings::load(&path);
+        assert!(!settings.log_in_editor);
+        assert!(!path.with_extension("bak").exists());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "schema_version=1\nlog_in_editor=false\n");
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

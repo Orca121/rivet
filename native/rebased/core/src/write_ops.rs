@@ -1717,6 +1717,19 @@ mod tests {
     }
 
     #[test]
+    fn dangerous_arguments_are_rejected_before_git() {
+        let repo = TempRepo::new("danger");
+        assert!(stage_path(repo.path(), "--help", false).is_err());
+        assert!(stage_path(repo.path(), "", false).is_err());
+        assert!(unstage_path(repo.path(), "-x").is_err());
+        assert!(remote_add(repo.path(), "-x", "https://example.invalid/repo.git").is_err());
+        assert!(remote_add(repo.path(), "origin", "-x").is_err());
+        assert!(remote_add(repo.path(), "bad name", "https://example.invalid/repo.git").is_err());
+        assert!(create_branch(repo.path(), "--exec", None).is_err());
+        assert!(remote_list(repo.path()).unwrap().is_empty());
+    }
+
+    #[test]
     fn create_branch_rejects_invalid_names() {
         let repo = TempRepo::new("bad_branch");
         fs::write(repo.path().join("e.txt"), "e\n").unwrap();
