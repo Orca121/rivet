@@ -526,6 +526,29 @@ mod tests {
     }
 
     #[test]
+    fn old_index_without_symbols_still_searches() {
+        let fixture = Fixture::new("old");
+        fs::write(fixture.index(), "# rebased-text-index 1\nF\tsrc/main.rs\tfn main() { needle(); }\n").unwrap();
+        let found = search_everywhere(&fixture.index(), "needle", 10, false).unwrap();
+        assert!(found.files.is_empty());
+        assert_eq!(found.text.len(), 1);
+        assert!(found.symbols.is_empty());
+    }
+
+    #[test]
+    fn malformed_records_are_ignored() {
+        let fixture = Fixture::new("malformed");
+        fs::write(
+            fixture.index(),
+            "# rebased-text-index 1\nF\tonly-a-path\nS\tfn\nS\tfn\tmain\tsrc/main.rs\tnot-a-number\nF\tsrc/main.rs\tfn main() { needle(); }\n",
+        )
+        .unwrap();
+        let found = search_everywhere(&fixture.index(), "needle", 10, false).unwrap();
+        assert_eq!(found.text.len(), 1);
+        assert!(found.symbols.is_empty());
+    }
+
+    #[test]
     fn cancelled_build_keeps_the_old_index() {
         let fixture = Fixture::new("cancel");
         build_text_index(&fixture.repo, &fixture.index(), None).unwrap();

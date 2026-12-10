@@ -57,7 +57,7 @@ result. A failed build keeps the old index.
 
 ```
 cargo test -p rebased-core --lib
-test result: ok. 183 passed; 0 failed
+test result: ok. 185 passed; 0 failed
 
 cargo test -p rebased-app
 test result: ok. 4 passed; 0 failed
@@ -74,6 +74,8 @@ New tests:
 - `search_is_case_insensitive_and_limited`
 - `multi_term_search_requires_every_term`
 - `cancelled_build_keeps_the_old_index`
+- `old_index_without_symbols_still_searches`
+- `malformed_records_are_ignored`
 
 | Screenshot | Action |
 |---|---|
