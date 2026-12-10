@@ -237,6 +237,26 @@ pub fn checkout_pull_request(cwd: &Path, number: &str) -> Result<String, String>
     Ok(if text.is_empty() { format!("checked out #{number}") } else { text })
 }
 
+/// Return the unified diff of one pull request, limited to 600 lines.
+pub fn pull_request_diff(repository: &str, number: &str) -> Result<String, String> {
+    let output = Command::new("gh")
+        .args(["pr", "diff", number, "--repo", repository])
+        .env("GH_PROMPT_DISABLED", "1")
+        .output()
+        .map_err(|error| format!("start gh: {error}"))?;
+    if !output.status.success() {
+        return Err(format!("`gh pr diff` failed: {}", String::from_utf8_lossy(&output.stderr).trim()));
+    }
+    let text = String::from_utf8_lossy(&output.stdout).to_string();
+    let total = text.lines().count();
+    let lines: Vec<&str> = text.lines().take(600).collect();
+    let mut result = lines.join("\n");
+    if total > 600 {
+        result.push_str(&format!("\n... {total} lines total"));
+    }
+    Ok(result)
+}
+
 /// Post a review comment on one pull request.
 pub fn review_comment(cwd: &Path, number: &str, body: &str) -> Result<(), String> {
     if body.trim().is_empty() {

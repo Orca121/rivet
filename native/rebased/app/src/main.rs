@@ -448,6 +448,7 @@ struct GitPanel {
     github_detail: String,
     github_note: Option<String>,
     github_pending_title: Option<String>,
+    github_show_diff: bool,
 }
 
 impl GitPanel {
@@ -525,6 +526,7 @@ impl GitPanel {
             github_detail: String::new(),
             github_note: None,
             github_pending_title: None,
+            github_show_diff: false,
         }
     }
 
@@ -1028,9 +1030,16 @@ impl GitPanel {
             self.github_detail.clear();
             return;
         };
-        self.github_detail = match github::pull_request_text(&repository, &request.number) {
-            Ok(text) => text,
-            Err(error) => format!("GitHub: {error}"),
+        self.github_detail = if self.github_show_diff {
+            match github::pull_request_diff(&repository, &request.number) {
+                Ok(text) => text,
+                Err(error) => format!("GitHub: {error}"),
+            }
+        } else {
+            match github::pull_request_text(&repository, &request.number) {
+                Ok(text) => text,
+                Err(error) => format!("GitHub: {error}"),
+            }
         };
     }
 
@@ -2280,6 +2289,11 @@ impl RootView {
             "n" if self.surface == Surface::GitHub => {
                 self.input = Some(InputKind::GitHubTitle);
                 self.input_text.clear();
+                cx.notify();
+            }
+            "d" if self.surface == Surface::GitHub => {
+                self.git.github_show_diff = !self.git.github_show_diff;
+                self.git.load_github_detail();
                 cx.notify();
             }
             "c" if self.surface == Surface::Search => {
@@ -4237,29 +4251,27 @@ impl RootView {
         for line in self.git.github_detail.lines() {
             detail = detail.child(div().px_2().text_xs().child(line.to_string()));
         }
-        let mut panel = div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_h_0()
-            .gap_2()
-            .child(
-                div()
-                    .text_sm()
-                    .child(format!("GitHub — {repository} — {} pull request(s)", self.git.github_prs.len())),
-            )
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(rgb(0x808080))
-                    .child("Up/Down selects · n new PR · o checkout · r review · c comment · Esc back · gh CLI credentials are used"),
-            )
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(rgb(0x808080))
-                    .child(self.git.github_note.clone().unwrap_or_default()),
-            );
+        let mut panel =
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .gap_2()
+                .child(
+                    div()
+                        .text_sm()
+                        .child(format!("GitHub — {repository} — {} pull request(s)", self.git.github_prs.len())),
+                )
+                .child(div().text_xs().text_color(rgb(0x808080)).child(
+                    "Up/Down selects · n new PR · o checkout · r review · c comment · d diff · Esc back · gh CLI credentials are used",
+                ))
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(0x808080))
+                        .child(self.git.github_note.clone().unwrap_or_default()),
+                );
         let placeholder = match self.input {
             Some(InputKind::GitHubComment) => "Type a comment, then press Enter",
             Some(InputKind::GitHubTitle) => "Pull request title, then Enter",
