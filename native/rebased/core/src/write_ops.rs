@@ -919,6 +919,43 @@ fn validate_oid(oid: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Clone `url` into `destination` with `git clone`.
+///
+/// The destination may be absent or an empty directory. The caller must not
+/// pass a directory that holds other files.
+pub fn clone_repository(url: &str, destination: &Path) -> Result<(), String> {
+    if url.is_empty() || url.starts_with('-') || url.chars().any(char::is_whitespace) {
+        return Err("clone URL must be a non-empty URL without whitespace".to_string());
+    }
+    if destination.as_os_str().is_empty() {
+        return Err("clone destination is empty".to_string());
+    }
+    if destination.exists() {
+        match fs::read_dir(destination) {
+            Ok(mut entries) => {
+                if entries.next().is_some() {
+                    return Err(format!("{} is not empty", destination.display()));
+                }
+            }
+            Err(error) => return Err(format!("read {}: {error}", destination.display())),
+        }
+    }
+    if let Some(parent) = destination.parent() {
+        fs::create_dir_all(parent).map_err(|error| format!("create {}: {error}", parent.display()))?;
+    }
+    let output = Command::new("git")
+        .args(["clone", "--", url])
+        .arg(destination)
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .output()
+        .map_err(|error| format!("start git clone: {error}"))?;
+    if !output.status.success() {
+        return Err(format!("`git clone` failed: {}", String::from_utf8_lossy(&output.stderr).trim()));
+    }
+    Ok(())
+}
+
 /// Reset the index and work tree to HEAD.
 pub fn reset_hard(repo: &Path) -> Result<(), String> {
     git_ok(repo, &["reset", "--hard", "HEAD"])
@@ -1821,6 +1858,36 @@ mod tests {
         fs::write(repo.join(path), content).unwrap();
         raw_git(repo, &["add", path]);
         raw_git(repo, &["commit", "-m", message]);
+    }
+
+    #[test]
+    fn clone_repository_copies_commits_and_rejects_a_non_empty_destination() {
+        let source = TempRepo::new("clone_source");
+        commit_path(source.path(), "a.txt", "one\n", "one");
+        let destination = temp_path("clone_destination");
+        clone_repository(&source.path().to_string_lossy(), &destination).unwrap();
+        assert_eq!(fs::read_to_string(destination.join("a.txt")).unwrap().trim(), "one");
+        assert!(clone_repository(&source.path().to_string_lossy(), &destination).is_err());
+
+        let non_empty = temp_path("clone_non_empty");
+        fs::create_dir_all(&non_empty).unwrap();
+        fs::write(non_empty.join("keep.txt"), "keep\n").unwrap();
+        assert!(clone_repository(&source.path().to_string_lossy(), &non_empty).is_err());
+        assert!(fs::read_to_string(non_empty.join("keep.txt")).unwrap() == "keep\n");
+
+        assert!(clone_repository("-x", &temp_path("clone_bad")).is_err());
+        assert!(clone_repository("a b", &temp_path("clone_space")).is_err());
+        let _ = fs::remove_dir_all(destination);
+        let _ = fs::remove_dir_all(non_empty);
+    }
+
+    #[test]
+    #[ignore = "network: clones git@github.com:Orca121/test.git with the host SSH key"]
+    fn clone_repository_clones_the_github_fixture() {
+        let destination = temp_path("clone_github");
+        clone_repository("git@github.com:Orca121/test.git", &destination).expect("clone GitHub fixture");
+        assert!(destination.join("README.md").exists());
+        let _ = fs::remove_dir_all(destination);
     }
 
     #[test]

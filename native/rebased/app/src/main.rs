@@ -28,17 +28,20 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Instant;
 
+mod github;
+
 use gpui::{
     div, prelude::*, px, rgb, size, uniform_list, App, Application, Bounds, Context, FocusHandle, Focusable, KeyDownEvent, ScrollHandle,
     ScrollStrategy, SharedString, UniformListScrollHandle, Window, WindowBounds, WindowOptions,
 };
 use rebased_core::{
-    blame_file, build_text_index, cherry_pick, combined_log, create_tag, default_path, delete_tag, diff_lines, init_repo,
-    interactive_rebase, list_tags, ls_files, merge, paged_hunks, paged_rows, reset_hard, resolve_inside, resolve_repository, revert_commit,
-    search_everywhere, search_files, search_text, shelf_apply, shelf_delete, shelf_list, shelf_save, stash_drop, stash_list, stash_pop,
-    stash_push, BlameLine, Bookmarks, BranchInfo, CombinedCommit, CommitDetail, CommitSummary, CredentialSshFacts, DiffLine, FileRevision,
-    LargeFile, LocalHistory, MergeHunk, MergeResult, MergeStatus, RebaseAction, RebaseStep, RepositorySession, Resolution, SampleFile,
-    SearchHit, Settings, ShelfEntry, StashEntry, StatusEntry, SymbolHit, TagInfo, VirtualLog, WriteMergeResult, DEFAULT_LOG_LINES,
+    blame_file, build_text_index, cherry_pick, clone_repository, combined_log, create_tag, default_path, delete_tag, diff_lines, init_repo,
+    interactive_rebase, list_remotes, list_tags, ls_files, merge, paged_hunks, paged_rows, reset_hard, resolve_inside, resolve_repository,
+    revert_commit, search_everywhere, search_files, search_text, shelf_apply, shelf_delete, shelf_list, shelf_save, stash_drop, stash_list,
+    stash_pop, stash_push, BlameLine, Bookmarks, BranchInfo, CombinedCommit, CommitDetail, CommitSummary, CredentialSshFacts, DiffLine,
+    FileRevision, LargeFile, LocalHistory, MergeHunk, MergeResult, MergeStatus, RebaseAction, RebaseStep, RepositorySession, Resolution,
+    SampleFile, SearchHit, Settings, ShelfEntry, StashEntry, StatusEntry, SymbolHit, TagInfo, VirtualLog, WriteMergeResult,
+    DEFAULT_LOG_LINES,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -60,6 +63,7 @@ enum Surface {
     Multi,
     Bookmarks,
     Tags,
+    GitHub,
     Credentials,
     Settings,
     WriteDiff,
@@ -79,7 +83,9 @@ enum InputKind {
     ShelfName,
     SearchQuery,
     OpenPath,
+    CloneUrl,
     TagName,
+    GitHubComment,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -337,6 +343,7 @@ struct RootView {
     settings_path: PathBuf,
     settings_selected: usize,
     welcome_selected: usize,
+    welcome_note: Option<String>,
     input: Option<InputKind>,
     input_text: String,
     frame_log: Option<PathBuf>,
@@ -432,6 +439,11 @@ struct GitPanel {
     tags: Vec<TagInfo>,
     tag_selected: Option<usize>,
     tag_note: Option<String>,
+    github_repo: Option<String>,
+    github_prs: Vec<github::PullRequest>,
+    github_selected: Option<usize>,
+    github_detail: String,
+    github_note: Option<String>,
 }
 
 impl GitPanel {
@@ -503,6 +515,11 @@ impl GitPanel {
             tags: Vec::new(),
             tag_selected: None,
             tag_note: None,
+            github_repo: None,
+            github_prs: Vec::new(),
+            github_selected: None,
+            github_detail: String::new(),
+            github_note: None,
         }
     }
 
@@ -519,6 +536,12 @@ impl GitPanel {
                 panel.text_index = Some(repo_index_path(path));
                 panel.text_index_ready = panel.text_index.as_ref().is_some_and(|index| index.exists());
                 panel.bookmarks = Bookmarks::open(&repo_bookmarks_path(path)).ok();
+                panel.github_repo = list_remotes(path).ok().and_then(|remotes| {
+                    remotes
+                        .iter()
+                        .find(|remote| remote.direction == "fetch")
+                        .and_then(|remote| github::repository_from_remote(&remote.url))
+                });
             }
             Err(error) => panel.error = Some(error.to_string()),
         }
@@ -801,6 +824,7 @@ impl GitPanel {
             ("Bookmarks", Surface::Bookmarks),
             ("Blame", Surface::Blame),
             ("File history", Surface::History),
+            ("GitHub", Surface::GitHub),
             ("Settings", Surface::Settings),
             ("Credentials", Surface::Credentials),
             ("Editor", Surface::Editor),
@@ -961,6 +985,67 @@ impl GitPanel {
             Err(error) => format!("tag: {error}"),
         });
         self.load_tags();
+    }
+
+    fn load_github(&mut self) {
+        let Some(repository) = self.github_repo.clone() else {
+            self.github_prs.clear();
+            self.github_selected = None;
+            self.github_detail.clear();
+            self.github_note = Some("No GitHub remote in this repository.".to_string());
+            return;
+        };
+        match github::list_pull_requests(&repository) {
+            Ok(requests) => {
+                self.github_prs = requests;
+                self.github_selected = if self.github_prs.is_empty() { None } else { Some(0) };
+                self.github_note = None;
+                self.load_github_detail();
+            }
+            Err(error) => {
+                self.github_prs.clear();
+                self.github_selected = None;
+                self.github_detail.clear();
+                self.github_note = Some(format!("GitHub: {error}"));
+            }
+        }
+    }
+
+    fn load_github_detail(&mut self) {
+        let Some(repository) = self.github_repo.clone() else {
+            return;
+        };
+        let Some(index) = self.github_selected else {
+            self.github_detail.clear();
+            return;
+        };
+        let Some(request) = self.github_prs.get(index).cloned() else {
+            self.github_detail.clear();
+            return;
+        };
+        self.github_detail = match github::pull_request_text(&repository, &request.number) {
+            Ok(text) => text,
+            Err(error) => format!("GitHub: {error}"),
+        };
+    }
+
+    fn comment_selected_pr(&mut self, body: &str) {
+        let Some(repository) = self.github_repo.clone() else {
+            return;
+        };
+        let Some(index) = self.github_selected else {
+            return;
+        };
+        let Some(request) = self.github_prs.get(index).cloned() else {
+            return;
+        };
+        match github::comment(&repository, &request.number, body) {
+            Ok(()) => {
+                self.github_note = Some(format!("commented on #{}", request.number));
+                self.load_github_detail();
+            }
+            Err(error) => self.github_note = Some(format!("GitHub: {error}")),
+        }
     }
 
     fn load_rebase(&mut self) {
@@ -1828,6 +1913,7 @@ impl RootView {
             settings_path,
             settings_selected: 0,
             welcome_selected: 0,
+            welcome_note: None,
             input: None,
             input_text: String::new(),
             frame_log: std::env::var_os("REBASED_FRAME_LOG").map(PathBuf::from),
@@ -1877,6 +1963,7 @@ impl RootView {
             Surface::LocalHistory => self.git.load_local(),
             Surface::Bookmarks => self.git.load_bookmark_preview(),
             Surface::Tags => self.git.load_tags(),
+            Surface::GitHub => self.git.load_github(),
             Surface::Credentials => self.git.load_credentials(),
             _ => {}
         }
@@ -1912,6 +1999,11 @@ impl RootView {
             "9" => self.set_surface(Surface::Settings, cx),
             "0" => self.set_surface(Surface::Log, cx),
             "e" => self.set_surface(Surface::Editor, cx),
+            "c" if self.surface == Surface::Welcome => {
+                self.input = Some(InputKind::CloneUrl);
+                self.input_text.clear();
+                cx.notify();
+            }
             "o" => {
                 if self.surface == Surface::Welcome {
                     self.input = Some(InputKind::OpenPath);
@@ -1926,7 +2018,13 @@ impl RootView {
             "v" => self.set_surface(Surface::Blame, cx),
             "y" => self.set_surface(Surface::History, cx),
             "x" => self.set_surface(Surface::Shelf, cx),
-            "g" => self.set_surface(Surface::Search, cx),
+            "g" => {
+                if event.keystroke.modifiers.shift {
+                    self.set_surface(Surface::GitHub, cx);
+                } else {
+                    self.set_surface(Surface::Search, cx);
+                }
+            }
             "r" => {
                 if self.surface == Surface::CommitLog {
                     self.git.revert_selected();
@@ -1966,7 +2064,8 @@ impl RootView {
                     Surface::LocalHistory => Surface::Multi,
                     Surface::Multi => Surface::Bookmarks,
                     Surface::Bookmarks => Surface::Tags,
-                    Surface::Tags => Surface::Credentials,
+                    Surface::Tags => Surface::GitHub,
+                    Surface::GitHub => Surface::Credentials,
                     Surface::Credentials => Surface::Settings,
                     _ => Surface::Status,
                 };
@@ -2098,6 +2197,11 @@ impl RootView {
                 self.git.build_text_index();
                 cx.notify();
             }
+            "c" if self.surface == Surface::GitHub => {
+                self.input = Some(InputKind::GitHubComment);
+                self.input_text.clear();
+                cx.notify();
+            }
             "c" if self.surface == Surface::Search => {
                 self.git.toggle_search_case();
                 cx.notify();
@@ -2182,6 +2286,7 @@ impl RootView {
                 | Surface::Multi
                 | Surface::Bookmarks
                 | Surface::Tags
+                | Surface::GitHub
                 | Surface::Credentials
                 | Surface::Settings
                 | Surface::WriteDiff
@@ -2236,6 +2341,17 @@ impl RootView {
                             self.open_repository(PathBuf::from(text), cx);
                         }
                     }
+                    Some(InputKind::GitHubComment) => {
+                        if !text.is_empty() {
+                            self.git.comment_selected_pr(&text);
+                        }
+                        self.set_surface(Surface::GitHub, cx);
+                    }
+                    Some(InputKind::CloneUrl) => {
+                        if !text.is_empty() {
+                            self.clone_from_url(&text, cx);
+                        }
+                    }
                     Some(InputKind::TagName) => {
                         if !text.is_empty() {
                             self.git.create_tag_from_input(&text);
@@ -2266,6 +2382,26 @@ impl RootView {
             return;
         };
         self.open_repository(path, cx);
+    }
+
+    fn clone_from_url(&mut self, url: &str, cx: &mut Context<Self>) {
+        let base = default_path().parent().unwrap_or(Path::new(".")).join("clones");
+        let raw_name = url.trim_end_matches('/').rsplit(['/', ':']).next().unwrap_or("repository");
+        let name = raw_name.trim_end_matches(".git");
+        let name = if name.is_empty() { "repository" } else { name };
+        let mut destination = base.join(name);
+        let mut counter = 2usize;
+        while destination.exists() {
+            destination = base.join(format!("{name}-{counter}"));
+            counter += 1;
+        }
+        match clone_repository(url, &destination) {
+            Ok(()) => {
+                self.welcome_note = None;
+                self.open_repository(destination, cx);
+            }
+            Err(error) => self.welcome_note = Some(format!("clone: {error}")),
+        }
     }
 
     /// Open a repository path and remember it in the recent list.
@@ -2608,6 +2744,15 @@ impl RootView {
                 self.git.tag_selected = Some((current + delta).clamp(0, self.git.tags.len() as isize - 1) as usize);
                 cx.notify();
             }
+            Surface::GitHub => {
+                if self.git.github_prs.is_empty() {
+                    return;
+                }
+                let current = self.git.github_selected.unwrap_or(0) as isize;
+                self.git.github_selected = Some((current + delta).clamp(0, self.git.github_prs.len() as isize - 1) as usize);
+                self.git.load_github_detail();
+                cx.notify();
+            }
             _ => {}
         }
     }
@@ -2728,6 +2873,14 @@ impl RootView {
                     return;
                 }
                 self.git.tag_selected = Some(if to_end { self.git.tags.len() - 1 } else { 0 });
+                cx.notify();
+            }
+            Surface::GitHub => {
+                if self.git.github_prs.is_empty() {
+                    return;
+                }
+                self.git.github_selected = Some(if to_end { self.git.github_prs.len() - 1 } else { 0 });
+                self.git.load_github_detail();
                 cx.notify();
             }
             _ => {}
@@ -2921,6 +3074,12 @@ impl RootView {
                     ))
                     .child(Self::surface_button("Multi", Surface::Multi, self.surface == Surface::Multi, cx)),
             )
+            .child(div().flex().items_center().gap_2().w_full().child(Self::surface_button(
+                "GitHub",
+                Surface::GitHub,
+                self.surface == Surface::GitHub,
+                cx,
+            )))
     }
 
     fn log_list(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -3062,6 +3221,9 @@ impl RootView {
             Surface::Tags => {
                 container = container.child(self.tags_panel(cx));
             }
+            Surface::GitHub => {
+                container = container.child(self.github_panel(cx));
+            }
             Surface::Editor => {
                 container = container.child(self.editor_panel(cx));
             }
@@ -3112,16 +3274,23 @@ impl RootView {
                 div()
                     .text_sm()
                     .text_color(rgb(0xcccccc))
-                    .child("Open a recent repository. Up/Down selects, Enter opens. Key o opens a path."),
+                    .child("Open a recent repository. Up/Down selects, Enter opens. o opens a path. c clones a URL."),
             )
             .child(list);
-        if matches!(self.input, Some(InputKind::OpenPath)) {
+        if matches!(self.input, Some(InputKind::OpenPath) | Some(InputKind::CloneUrl)) {
             let message = if self.input_text.is_empty() {
-                "Type a repository path, then press Enter".to_string()
+                if matches!(self.input, Some(InputKind::CloneUrl)) {
+                    "Type a repository URL, then press Enter".to_string()
+                } else {
+                    "Type a repository path, then press Enter".to_string()
+                }
             } else {
                 self.input_text.clone()
             };
             panel = panel.child(div().px_2().py_2().border_1().border_color(rgb(0x0e639c)).text_sm().child(message));
+        }
+        if let Some(note) = &self.welcome_note {
+            panel = panel.child(div().text_xs().text_color(rgb(0xdcdcaa)).child(note.clone()));
         }
         panel
     }
@@ -3922,6 +4091,100 @@ impl RootView {
                     .border_color(rgb(0x3c3c3c))
                     .child(list),
             )
+    }
+
+    fn github_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let repository = self.git.github_repo.clone().unwrap_or_else(|| "no GitHub remote".to_string());
+        let mut list = div().flex().flex_col().gap_1();
+        if self.git.github_prs.is_empty() {
+            list = list.child(
+                div()
+                    .text_sm()
+                    .text_color(rgb(0x808080))
+                    .child("No pull request. Sign in with `gh auth login`."),
+            );
+        }
+        for (index, request) in self.git.github_prs.iter().enumerate() {
+            let selected = self.git.github_selected == Some(index);
+            list = list.child(
+                div()
+                    .id(index)
+                    .px_2()
+                    .py_1()
+                    .text_xs()
+                    .bg(if selected { rgb(0x094771) } else { rgb(0x1e1e1e) })
+                    .child(format!(
+                        "#{} {} — {} ({})",
+                        request.number, request.title, request.author, request.state
+                    ))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.git.github_selected = Some(index);
+                        this.git.load_github_detail();
+                        cx.notify();
+                    })),
+            );
+        }
+        let mut detail = div().flex().flex_col();
+        for line in self.git.github_detail.lines() {
+            detail = detail.child(div().px_2().text_xs().child(line.to_string()));
+        }
+        let mut panel = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .gap_2()
+            .child(
+                div()
+                    .text_sm()
+                    .child(format!("GitHub — {repository} — {} pull request(s)", self.git.github_prs.len())),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(0x808080))
+                    .child("Up/Down selects · c comments · Esc back · gh CLI credentials are used"),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(0x808080))
+                    .child(self.git.github_note.clone().unwrap_or_default()),
+            );
+        if matches!(self.input, Some(InputKind::GitHubComment)) {
+            let message = if self.input_text.is_empty() {
+                "Type a comment, then press Enter".to_string()
+            } else {
+                self.input_text.clone()
+            };
+            panel = panel.child(div().px_2().py_2().border_1().border_color(rgb(0x0e639c)).text_sm().child(message));
+        }
+        panel.child(
+            div()
+                .flex()
+                .flex_row()
+                .flex_1()
+                .min_h_0()
+                .gap_2()
+                .child(
+                    div()
+                        .id("github-list")
+                        .w(px(420.0))
+                        .flex_none()
+                        .border_1()
+                        .border_color(rgb(0x3c3c3c))
+                        .child(list),
+                )
+                .child(
+                    div()
+                        .id("github-detail")
+                        .flex_1()
+                        .overflow_y_scroll()
+                        .border_1()
+                        .border_color(rgb(0x3c3c3c))
+                        .child(detail),
+                ),
+        )
     }
 
     fn status_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
