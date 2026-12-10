@@ -269,11 +269,8 @@ impl LocalHistory {
 
     /// Restore one path from a blob.
     pub fn revert_file(&self, repo: &Path, path: &str, blob: &str) -> Result<(), String> {
-        if path.split(['/', '\\']).any(|part| part == "..") {
-            return Err("revert path must stay inside the repository".to_string());
-        }
         let bytes = self.read_content(blob)?;
-        let full = repo.join(path);
+        let full = crate::paths::resolve_inside(repo, path)?;
         if let Some(parent) = full.parent() {
             fs::create_dir_all(parent).map_err(|error| format!("create {}: {error}", parent.display()))?;
         }
@@ -359,6 +356,24 @@ mod tests {
         assert_eq!(revisions.len(), 2);
         assert!(revisions[0].blob.is_none());
         assert!(revisions[1].blob.is_some());
+        let _ = fs::remove_dir_all(&repo);
+        let _ = fs::remove_dir_all(&store);
+    }
+
+    #[test]
+    fn revert_rejects_paths_outside_the_repository() {
+        let repo = temp_dir("escape");
+        let store = temp_dir("escape_store");
+        fs::write(repo.join("a.txt"), "one\n").unwrap();
+        let mut history = LocalHistory::open(&store).unwrap();
+        history.snapshot_paths(&repo, &["a.txt".to_string()], "one").unwrap();
+        let blob = history.file_revisions("a.txt")[0].blob.clone().unwrap();
+
+        assert!(history.revert_file(&repo, "../outside.txt", &blob).is_err());
+        assert!(history.revert_file(&repo, "/tmp/outside.txt", &blob).is_err());
+        let absolute = std::env::temp_dir().join("rebased_escape_target.txt");
+        assert!(history.revert_file(&repo, &absolute.to_string_lossy(), &blob).is_err());
+        assert!(!absolute.exists());
         let _ = fs::remove_dir_all(&repo);
         let _ = fs::remove_dir_all(&store);
     }

@@ -18,6 +18,7 @@ pub mod local_history;
 pub mod log;
 pub mod merge;
 pub mod multi_repo;
+pub mod paths;
 pub mod query_index;
 pub mod refresh;
 pub mod repo;
@@ -46,11 +47,12 @@ pub use local_history::{FileRevision, HistorySnapshot, LocalHistory};
 pub use log::{VirtualLog, DEFAULT_LOG_LINES};
 pub use merge::{merge, MergeError, MergeHunk, MergeResult, Resolution};
 pub use multi_repo::{combined_log, CombinedCommit};
+pub use paths::resolve_inside;
 pub use query_index::{IndexRecord, IndexStats, QueryFilter, QueryIndex, QueryPage};
 pub use refresh::{refresh_plan, snapshot, RefTip, RefreshPlan, RepoSnapshot};
 pub use repo::{CommitDetail, CommitSummary, RepoDiff, RepoDiffLine, RepoError, RepositorySession, StatusEntry};
 pub use settings::{default_path, resolve_repository, Settings};
-pub use text_index::{build_text_index, search_text_index, IndexSearch, TextHit, TextIndexStats};
+pub use text_index::{build_text_index, search_everywhere, search_text_index, IndexSearch, SymbolHit, TextHit, TextIndexStats};
 pub use topology::{disk_topology, DiskTopology, PackInfo};
 pub use write_ops::{
     abort_merge, blame_file, cached_unified_diff, conflicted_paths, create_branch, create_commit, detect_credential_ssh,

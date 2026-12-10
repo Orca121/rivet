@@ -32,6 +32,8 @@ pub struct TextIndexStats {
     pub skipped: usize,
     /// Total indexed bytes.
     pub bytes: u64,
+    /// Symbols in the index.
+    pub symbols: usize,
 }
 
 /// One text match.
@@ -45,12 +47,27 @@ pub struct TextHit {
     pub text: String,
 }
 
-/// Files and text lines that match one query.
+/// One symbol match.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SymbolHit {
+    /// The symbol kind, for example `fn` or `struct`.
+    pub kind: String,
+    /// The symbol name.
+    pub name: String,
+    /// Path relative to the work tree root.
+    pub path: String,
+    /// One-based line number.
+    pub line: usize,
+}
+
+/// Files, symbols and text lines that match one query.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct IndexSearch {
-    /// Paths whose name matches.
+    /// Paths whose name matches, best first.
     pub files: Vec<String>,
-    /// Text lines that match.
+    /// Rust symbols whose name matches, best first.
+    pub symbols: Vec<SymbolHit>,
+    /// Text lines that match, best first.
     pub text: Vec<TextHit>,
 }
 
@@ -124,6 +141,13 @@ pub fn build_text_index(repo: &Path, index_path: &Path, cancel: Option<&CancelTo
         writeln!(writer, "F\t{}\t{}", escape(&path), escape(&text)).map_err(|error| format!("write index: {error}"))?;
         stats.files += 1;
         stats.bytes += bytes.len() as u64;
+        if path.ends_with(".rs") {
+            for (kind, name, line) in extract_symbols(&text) {
+                writeln!(writer, "S\t{}\t{}\t{}\t{}", escape(&kind), escape(&name), escape(&path), line)
+                    .map_err(|error| format!("write index: {error}"))?;
+                stats.symbols += 1;
+            }
+        }
     }
     writer.flush().map_err(|error| format!("flush index: {error}"))?;
     drop(writer);
@@ -143,50 +167,224 @@ pub fn build_text_index(repo: &Path, index_path: &Path, cancel: Option<&CancelTo
 }
 
 /// Search an existing index. The match is case-insensitive.
-///
-/// A query is split on whitespace. Every term must appear in the path, or in
-/// the same text line.
 pub fn search_text_index(index_path: &Path, needle: &str, limit: usize) -> Result<IndexSearch, String> {
+    search_impl(index_path, needle, limit, false)
+}
+
+/// Search files, Rust symbols and text with an optional case match.
+pub fn search_everywhere(index_path: &Path, needle: &str, limit: usize, case_sensitive: bool) -> Result<IndexSearch, String> {
+    search_impl(index_path, needle, limit, case_sensitive)
+}
+
+fn search_impl(index_path: &Path, needle: &str, limit: usize, case_sensitive: bool) -> Result<IndexSearch, String> {
     let mut search = IndexSearch::default();
-    let terms: Vec<String> = needle.split_whitespace().map(|term| term.to_lowercase()).collect();
+    let terms: Vec<String> = needle.split_whitespace().map(|term| term.to_string()).collect();
     if terms.is_empty() || limit == 0 {
         return Ok(search);
     }
     let file = File::open(index_path).map_err(|error| format!("open text index {}: {error}; press i to build it", index_path.display()))?;
+    let collection_cap = limit.saturating_mul(8);
+    let mut files: Vec<(i32, String)> = Vec::new();
+    let mut symbols: Vec<(i32, SymbolHit)> = Vec::new();
+    let mut text: Vec<(i32, TextHit)> = Vec::new();
+
     for line in BufReader::new(file).lines() {
         let line = line.map_err(|error| format!("read text index: {error}"))?;
-        if !line.starts_with("F\t") {
-            continue;
+        let mut parts = line.splitn(5, '\t');
+        match parts.next() {
+            Some("F") => {
+                let (Some(path), Some(body)) = (parts.next(), parts.next()) else {
+                    continue;
+                };
+                let path = unescape(path);
+                let name = path.rsplit(['/', '\\']).next().unwrap_or(&path);
+                let file_score = score(name, &terms, case_sensitive).or_else(|| score(&path, &terms, case_sensitive));
+                if let Some(file_score) = file_score {
+                    if files.len() < collection_cap {
+                        files.push((file_score, path.clone()));
+                    }
+                }
+                if text.len() >= collection_cap {
+                    continue;
+                }
+                let body = unescape(body);
+                for (number, content) in body.lines().enumerate() {
+                    if text.len() >= collection_cap {
+                        break;
+                    }
+                    if let Some(score) = score(content, &terms, case_sensitive) {
+                        text.push((
+                            score,
+                            TextHit {
+                                path: path.clone(),
+                                line: number + 1,
+                                text: content.trim_end().to_string(),
+                            },
+                        ));
+                    }
+                }
+            }
+            Some("S") => {
+                let (Some(kind), Some(name), Some(path), Some(number)) = (parts.next(), parts.next(), parts.next(), parts.next()) else {
+                    continue;
+                };
+                let Ok(number) = number.parse::<usize>() else {
+                    continue;
+                };
+                let kind = unescape(kind);
+                let name = unescape(name);
+                if let Some(score) = score(&name, &terms, case_sensitive) {
+                    if symbols.len() < collection_cap {
+                        symbols.push((
+                            score,
+                            SymbolHit {
+                                kind,
+                                name,
+                                path: unescape(path),
+                                line: number,
+                            },
+                        ));
+                    }
+                }
+            }
+            _ => {}
         }
-        let mut parts = line.splitn(3, '\t');
-        let _ = parts.next();
-        let (Some(path), Some(text)) = (parts.next(), parts.next()) else {
-            continue;
+    }
+
+    files.sort_by(|left, right| right.0.cmp(&left.0).then_with(|| left.1.cmp(&right.1)));
+    symbols.sort_by(|left, right| {
+        right
+            .0
+            .cmp(&left.0)
+            .then_with(|| left.1.name.cmp(&right.1.name))
+            .then_with(|| left.1.path.cmp(&right.1.path))
+    });
+    text.sort_by(|left, right| {
+        right
+            .0
+            .cmp(&left.0)
+            .then_with(|| left.1.path.cmp(&right.1.path))
+            .then_with(|| left.1.line.cmp(&right.1.line))
+    });
+    search.files = files.into_iter().take(limit).map(|(_, path)| path).collect();
+    search.symbols = symbols.into_iter().take(limit).map(|(_, symbol)| symbol).collect();
+    search.text = text.into_iter().take(limit).map(|(_, hit)| hit).collect();
+    Ok(search)
+}
+
+/// Score a candidate for every term. The best match wins.
+fn score(candidate: &str, terms: &[String], case_sensitive: bool) -> Option<i32> {
+    let haystack = if case_sensitive {
+        candidate.to_string()
+    } else {
+        candidate.to_lowercase()
+    };
+    let mut total = 0i32;
+    for term in terms {
+        let needle = if case_sensitive { term.clone() } else { term.to_lowercase() };
+        let at = haystack.find(&needle)?;
+        let bonus = if haystack == needle {
+            100
+        } else if at == 0 {
+            80
+        } else if is_boundary(&haystack, at) {
+            60
+        } else {
+            40
         };
-        let path = unescape(path);
-        let path_lower = path.to_lowercase();
-        if search.files.len() < limit && terms.iter().all(|term| path_lower.contains(term)) {
-            search.files.push(path.clone());
-        }
-        if search.text.len() >= limit {
+        total += bonus;
+    }
+    Some(total)
+}
+
+fn is_boundary(text: &str, index: usize) -> bool {
+    index > 0
+        && !text[..index]
+            .chars()
+            .next_back()
+            .is_some_and(|character| character.is_alphanumeric() || character == '_')
+}
+
+/// Extract Rust declarations from one file. This is a text scan, not a parser.
+fn extract_symbols(text: &str) -> Vec<(String, String, usize)> {
+    let mut symbols = Vec::new();
+    for (index, line) in text.lines().enumerate() {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("//") || trimmed.starts_with("/*") || trimmed.starts_with('*') || trimmed.starts_with('#') {
             continue;
         }
-        let text = unescape(text);
-        for (number, content) in text.lines().enumerate() {
-            if search.text.len() >= limit {
+        let code = trimmed.split_once("//").map(|(before, _)| before).unwrap_or(trimmed);
+        let tokens: Vec<&str> = code.split_whitespace().collect();
+        let mut position = 0;
+        while position < tokens.len() {
+            let token = tokens[position];
+            let modifier = token == "pub"
+                || token.starts_with("pub(")
+                || token == "unsafe"
+                || token == "async"
+                || token == "default"
+                || token == "extern"
+                || token.starts_with('"')
+                || (token == "const"
+                    && tokens
+                        .get(position + 1)
+                        .is_some_and(|next| matches!(*next, "fn" | "unsafe" | "async" | "extern")));
+            if !modifier {
                 break;
             }
-            let content_lower = content.to_lowercase();
-            if terms.iter().all(|term| content_lower.contains(term)) {
-                search.text.push(TextHit {
-                    path: path.clone(),
-                    line: number + 1,
-                    text: content.trim_end().to_string(),
-                });
+            position += 1;
+        }
+        let Some(token) = tokens.get(position).copied() else {
+            continue;
+        };
+        let (kind, rest) = if token == "macro_rules!" {
+            ("macro", tokens.get(position + 1).copied().unwrap_or(""))
+        } else if token == "impl" || token.starts_with("impl<") {
+            ("impl", code.split_once("impl").map(|(_, after)| after).unwrap_or(""))
+        } else if matches!(
+            token,
+            "fn" | "struct" | "enum" | "trait" | "type" | "mod" | "const" | "static" | "union"
+        ) {
+            (token, tokens.get(position + 1).copied().unwrap_or(""))
+        } else {
+            continue;
+        };
+        let name = if kind == "impl" { impl_name(rest) } else { identifier_prefix(rest) };
+        if !name.is_empty() {
+            symbols.push((kind.to_string(), name, index + 1));
+        }
+    }
+    symbols
+}
+
+fn impl_name(rest: &str) -> String {
+    let mut text = rest.trim_start();
+    if text.starts_with('<') {
+        let mut depth = 0usize;
+        for (index, character) in text.char_indices() {
+            match character {
+                '<' => depth += 1,
+                '>' => {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 {
+                        text = text[index + character.len_utf8()..].trim_start();
+                        break;
+                    }
+                }
+                _ => {}
             }
         }
     }
-    Ok(search)
+    text = text.trim_start_matches('!').trim_start();
+    identifier_prefix(text)
+}
+
+fn identifier_prefix(token: &str) -> String {
+    token
+        .trim_start_matches(|character: char| character == '&' || character == '\'')
+        .chars()
+        .take_while(|character| character.is_alphanumeric() || *character == '_')
+        .collect()
 }
 
 #[cfg(test)]
@@ -292,6 +490,39 @@ mod tests {
         assert_eq!(files.files, vec!["src/main.rs".to_string()]);
         let missing = search_text_index(&fixture.index(), "needle absent", 10).unwrap();
         assert!(missing.text.is_empty() && missing.files.is_empty());
+    }
+
+    #[test]
+    fn build_reports_symbols_and_searches_them() {
+        let fixture = Fixture::new("symbols");
+        let stats = build_text_index(&fixture.repo, &fixture.index(), None).unwrap();
+        assert!(stats.symbols >= 1);
+        let found = search_everywhere(&fixture.index(), "main", 10, false).unwrap();
+        assert!(found.symbols.iter().any(|symbol| symbol.name == "main" && symbol.kind == "fn"));
+        assert!(found.files.iter().any(|path| path == "src/main.rs"));
+    }
+
+    #[test]
+    fn case_sensitive_search_requires_the_same_case() {
+        let fixture = Fixture::new("case");
+        build_text_index(&fixture.repo, &fixture.index(), None).unwrap();
+        let insensitive = search_everywhere(&fixture.index(), "NEEDLE", 10, false).unwrap();
+        assert_eq!(insensitive.text.len(), 2);
+        let sensitive = search_everywhere(&fixture.index(), "NEEDLE", 10, true).unwrap();
+        assert!(sensitive.text.is_empty() && sensitive.files.is_empty() && sensitive.symbols.is_empty());
+    }
+
+    #[test]
+    fn symbols_skip_comments_and_handle_generics() {
+        let symbols = extract_symbols(
+            "// fn hidden() {}\npub(crate) struct Visible;\nimpl<T> Wrapper<T> {\n    pub async fn run(&self) {}\n}\nmacro_rules! make_thing { () => {} }\n",
+        );
+        let names: Vec<&str> = symbols.iter().map(|(_, name, _)| name.as_str()).collect();
+        assert!(names.contains(&"Visible"));
+        assert!(names.contains(&"Wrapper"));
+        assert!(names.contains(&"run"));
+        assert!(names.contains(&"make_thing"));
+        assert!(!names.contains(&"hidden"));
     }
 
     #[test]

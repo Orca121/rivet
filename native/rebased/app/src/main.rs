@@ -34,10 +34,10 @@ use gpui::{
 };
 use rebased_core::{
     blame_file, build_text_index, combined_log, default_path, diff_lines, init_repo, interactive_rebase, ls_files, merge, paged_hunks,
-    paged_rows, reset_hard, resolve_repository, search_files, search_text, search_text_index, shelf_apply, shelf_delete, shelf_list,
-    shelf_save, stash_drop, stash_list, stash_pop, stash_push, BlameLine, Bookmarks, BranchInfo, CombinedCommit, CommitDetail,
+    paged_rows, reset_hard, resolve_inside, resolve_repository, search_everywhere, search_files, search_text, shelf_apply, shelf_delete,
+    shelf_list, shelf_save, stash_drop, stash_list, stash_pop, stash_push, BlameLine, Bookmarks, BranchInfo, CombinedCommit, CommitDetail,
     CommitSummary, CredentialSshFacts, DiffLine, FileRevision, LargeFile, LocalHistory, MergeHunk, MergeResult, MergeStatus, RebaseAction,
-    RebaseStep, RepositorySession, Resolution, SampleFile, SearchHit, Settings, ShelfEntry, StashEntry, StatusEntry, VirtualLog,
+    RebaseStep, RepositorySession, Resolution, SampleFile, SearchHit, Settings, ShelfEntry, StashEntry, StatusEntry, SymbolHit, VirtualLog,
     WriteMergeResult, DEFAULT_LOG_LINES,
 };
 
@@ -248,7 +248,38 @@ fn civil_from_days(days: i64) -> (i64, u32, u32) {
     (year, month, day)
 }
 
+/// Write the panic message and a backtrace to `log_path`.
+fn install_crash_hook(log_path: PathBuf) {
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let location = info
+            .location()
+            .map(|location| format!("{}:{}:{}", location.file(), location.line(), location.column()))
+            .unwrap_or_default();
+        let seconds = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_secs())
+            .unwrap_or(0);
+        let text = format!(
+            "rebased crash {seconds}\nmessage: {info}\nlocation: {location}\n\n{}\n",
+            std::backtrace::Backtrace::force_capture()
+        );
+        let _ = std::fs::write(&log_path, text);
+        previous(info);
+    }));
+}
+
 fn main() {
+    let crash_log = default_path().parent().unwrap_or(Path::new(".")).join("crash.log");
+    install_crash_hook(crash_log.clone());
+    let startup_note = std::fs::read_to_string(&crash_log).ok().map(|text| {
+        let _ = std::fs::remove_file(&crash_log);
+        let detail = text.lines().skip(1).take(2).collect::<Vec<_>>().join("; ");
+        format!("The previous session crashed. {detail}")
+    });
+    if std::env::var_os("REBASED_PANIC_ON_START").is_some() {
+        panic!("REBASED_PANIC_ON_START");
+    }
     Application::new().run(|cx: &mut App| {
         let bounds = Bounds::centered(None, size(px(1280.0), px(800.0)), cx);
         cx.open_window(
@@ -257,7 +288,7 @@ fn main() {
                 ..Default::default()
             },
             |window, cx| {
-                let view = cx.new(RootView::new);
+                let view = cx.new(|cx| RootView::new(startup_note, cx));
                 let focus = view.read(cx).focus_handle.clone();
                 window.focus(&focus);
                 view
@@ -270,6 +301,7 @@ fn main() {
 
 struct RootView {
     surface: Surface,
+    startup_note: Option<String>,
     log_layout: LogLayout,
     log: VirtualLog,
     editor: Option<LargeFile>,
@@ -344,7 +376,10 @@ struct GitPanel {
     shelf_selected: Option<usize>,
     search_query: String,
     search_files_hits: Vec<String>,
+    search_symbol_hits: Vec<SymbolHit>,
     search_text_hits: Vec<SearchHit>,
+    search_preview: String,
+    search_match_case: bool,
     search_selected: Option<usize>,
     rebase_commits: Vec<CommitSummary>,
     rebase_actions: Vec<RebaseAction>,
@@ -409,7 +444,10 @@ impl GitPanel {
             shelf_selected: None,
             search_query: String::new(),
             search_files_hits: Vec::new(),
+            search_symbol_hits: Vec::new(),
             search_text_hits: Vec::new(),
+            search_preview: String::new(),
+            search_match_case: false,
             search_selected: None,
             rebase_commits: Vec::new(),
             rebase_actions: Vec::new(),
@@ -679,13 +717,15 @@ impl GitPanel {
 
     fn run_search(&mut self, query: &str) {
         self.search_query = query.to_string();
+        self.search_symbol_hits.clear();
         if self.text_index_ready {
             let Some(index) = self.text_index.clone() else {
                 return;
             };
-            match search_text_index(&index, query, 200) {
+            match search_everywhere(&index, query, 200, self.search_match_case) {
                 Ok(found) => {
                     self.search_files_hits = found.files;
+                    self.search_symbol_hits = found.symbols;
                     self.search_text_hits = found
                         .text
                         .into_iter()
@@ -702,8 +742,105 @@ impl GitPanel {
             self.search_files_hits = search_files(&self.repo_path, query, 200).unwrap_or_default();
             self.search_text_hits = search_text(&self.repo_path, query, 200).unwrap_or_default();
         }
-        let total = self.search_files_hits.len() + self.search_text_hits.len();
+        let total = self.search_total();
         self.search_selected = if total == 0 { None } else { Some(0) };
+        self.load_search_preview();
+    }
+
+    /// Actions whose name contains every query term.
+    fn search_action_matches(&self) -> Vec<(String, Surface)> {
+        const ACTIONS: &[(&str, Surface)] = &[
+            ("Status", Surface::Status),
+            ("Commit log", Surface::CommitLog),
+            ("Commit", Surface::Commit),
+            ("Branches", Surface::Branches),
+            ("Diff", Surface::Diff),
+            ("Merge", Surface::Merge),
+            ("Stash", Surface::Stash),
+            ("Shelf", Surface::Shelf),
+            ("Search", Surface::Search),
+            ("Rebase", Surface::Rebase),
+            ("Project", Surface::Project),
+            ("Local history", Surface::LocalHistory),
+            ("Multi-repository", Surface::Multi),
+            ("Bookmarks", Surface::Bookmarks),
+            ("Blame", Surface::Blame),
+            ("File history", Surface::History),
+            ("Settings", Surface::Settings),
+            ("Credentials", Surface::Credentials),
+            ("Editor", Surface::Editor),
+            ("Log", Surface::Log),
+        ];
+        let terms: Vec<String> = self.search_query.split_whitespace().map(|term| term.to_lowercase()).collect();
+        if terms.is_empty() {
+            return Vec::new();
+        }
+        ACTIONS
+            .iter()
+            .filter(|(name, _)| terms.iter().all(|term| name.to_lowercase().contains(term)))
+            .map(|(name, surface)| ((*name).to_string(), *surface))
+            .collect()
+    }
+
+    fn search_total(&self) -> usize {
+        self.search_files_hits.len() + self.search_symbol_hits.len() + self.search_text_hits.len() + self.search_action_matches().len()
+    }
+
+    fn toggle_search_case(&mut self) {
+        self.search_match_case = !self.search_match_case;
+        let query = self.search_query.clone();
+        self.run_search(&query);
+    }
+
+    fn load_search_preview(&mut self) {
+        let Some(index) = self.search_selected else {
+            self.search_preview.clear();
+            return;
+        };
+        let files = self.search_files_hits.len();
+        let symbols = self.search_symbol_hits.len();
+        let text = self.search_text_hits.len();
+        if index < files {
+            let path = self.search_files_hits[index].clone();
+            self.search_preview = self.preview_around(&path, 0);
+        } else if index < files + symbols {
+            let symbol = self.search_symbol_hits[index - files].clone();
+            self.search_preview = self.preview_around(&symbol.path, symbol.line);
+        } else if index < files + symbols + text {
+            let hit = self.search_text_hits[index - files - symbols].clone();
+            self.search_preview = self.preview_around(&hit.path, hit.line);
+        } else {
+            let actions = self.search_action_matches();
+            if let Some((name, _)) = actions.get(index.saturating_sub(files + symbols + text)) {
+                self.search_preview = format!("Action: {name}\nPress Enter to switch to this surface.");
+            }
+        }
+    }
+
+    fn preview_around(&self, path: &str, focus_line: usize) -> String {
+        let Some(full) = resolve_inside(&self.repo_path, path).ok() else {
+            return format!("{path} leaves the repository");
+        };
+        let bytes = match std::fs::read(full) {
+            Ok(bytes) => bytes,
+            Err(error) => return format!("read {path}: {error}"),
+        };
+        let text = String::from_utf8_lossy(&bytes[..bytes.len().min(256 * 1024)]);
+        let lines: Vec<&str> = text.lines().collect();
+        let (start, end) = if focus_line == 0 {
+            (0, lines.len().min(200))
+        } else {
+            let center = focus_line.saturating_sub(1);
+            (center.saturating_sub(5), (center + 6).min(lines.len()))
+        };
+        let mut preview = String::new();
+        for number in start..end {
+            preview.push_str(&format!("{:>5}: {}\n", number + 1, lines[number]));
+        }
+        if preview.is_empty() {
+            preview = format!("{path} is empty");
+        }
+        preview
     }
 
     /// Build the persistent text index and rerun the current query.
@@ -843,7 +980,11 @@ impl GitPanel {
         let Some(path) = self.project_files.get(index).cloned() else {
             return;
         };
-        match std::fs::read(self.repo_path.join(&path)) {
+        let Some(full) = resolve_inside(&self.repo_path, &path).ok() else {
+            self.project_preview = format!("{path} leaves the repository");
+            return;
+        };
+        match std::fs::read(full) {
             Ok(bytes) => {
                 let end = bytes.len().min(16 * 1024);
                 let text = String::from_utf8_lossy(&bytes[..end]);
@@ -946,7 +1087,11 @@ impl GitPanel {
             self.bookmark_preview.clear();
             return;
         };
-        match std::fs::read(self.repo_path.join(&path)) {
+        let Some(full) = resolve_inside(&self.repo_path, &path).ok() else {
+            self.bookmark_preview = format!("{path} leaves the repository");
+            return;
+        };
+        match std::fs::read(full) {
             Ok(bytes) => {
                 let end = bytes.len().min(16 * 1024);
                 self.bookmark_preview = String::from_utf8_lossy(&bytes[..end])
@@ -1527,7 +1672,7 @@ fn fixture_git(dir: &Path, args: &[&str]) -> Result<(), String> {
 }
 
 impl RootView {
-    fn new(cx: &mut Context<Self>) -> Self {
+    fn new(startup_note: Option<String>, cx: &mut Context<Self>) -> Self {
         let path = std::env::temp_dir().join("m0_gpui_10mb.txt");
         let (editor, editor_bytes) = match SampleFile::write_10mb(&path).and_then(|n| LargeFile::open(&path).map(|f| (f, n))) {
             Ok((f, n)) => (Some(f), n),
@@ -1564,6 +1709,7 @@ impl RootView {
 
         RootView {
             surface,
+            startup_note,
             log_layout,
             log: VirtualLog::new(DEFAULT_LOG_LINES),
             editor,
@@ -1617,6 +1763,7 @@ impl RootView {
             Surface::Search => {
                 self.input = Some(InputKind::SearchQuery);
                 self.input_text = self.git.search_query.clone();
+                self.git.load_search_preview();
             }
             Surface::Rebase => self.git.load_rebase(),
             Surface::Project => self.git.load_project(),
@@ -1753,6 +1900,7 @@ impl RootView {
                     self.git.load_bookmark_preview();
                     cx.notify();
                 }
+                Surface::Search => self.activate_search(cx),
                 _ => {}
             },
             "n" if self.surface == Surface::Branches => {
@@ -1820,6 +1968,10 @@ impl RootView {
             }
             "i" if self.surface == Surface::Search => {
                 self.git.build_text_index();
+                cx.notify();
+            }
+            "c" if self.surface == Surface::Search => {
+                self.git.toggle_search_case();
                 cx.notify();
             }
             "space" if self.surface == Surface::Multi => {
@@ -1985,6 +2137,20 @@ impl RootView {
     }
 
     /// Switch to the selected branch and refresh the list.
+    fn activate_search(&mut self, cx: &mut Context<Self>) {
+        let Some(index) = self.git.search_selected else {
+            return;
+        };
+        let base = self.git.search_files_hits.len() + self.git.search_symbol_hits.len() + self.git.search_text_hits.len();
+        if index < base {
+            return;
+        }
+        let actions = self.git.search_action_matches();
+        if let Some((_, surface)) = actions.get(index - base) {
+            self.set_surface(*surface, cx);
+        }
+    }
+
     fn switch_selected_branch(&mut self, cx: &mut Context<Self>) {
         let Some(index) = self.git.merge_selected else {
             return;
@@ -2240,12 +2406,13 @@ impl RootView {
                 cx.notify();
             }
             Surface::Search => {
-                let total = self.git.search_files_hits.len() + self.git.search_text_hits.len();
+                let total = self.git.search_total();
                 if total == 0 {
                     return;
                 }
                 let current = self.git.search_selected.unwrap_or(0) as isize;
                 self.git.search_selected = Some((current + delta).clamp(0, total as isize - 1) as usize);
+                self.git.load_search_preview();
                 cx.notify();
             }
             Surface::Rebase => {
@@ -2360,11 +2527,12 @@ impl RootView {
                 cx.notify();
             }
             Surface::Search => {
-                let total = self.git.search_files_hits.len() + self.git.search_text_hits.len();
+                let total = self.git.search_total();
                 if total == 0 {
                     return;
                 }
                 self.git.search_selected = Some(if to_end { total - 1 } else { 0 });
+                self.git.load_search_preview();
                 cx.notify();
             }
             Surface::Rebase => {
@@ -2627,6 +2795,9 @@ impl RootView {
             .p_2()
             .gap_2()
             .bg(rgb(0x1e1e1e));
+        if let Some(note) = &self.startup_note {
+            container = container.child(div().text_xs().text_color(rgb(0xdcdcaa)).child(note.clone()));
+        }
         match self.surface {
             Surface::Status => {
                 container = container.child(self.status_panel(cx));
@@ -3103,30 +3274,76 @@ impl RootView {
     }
 
     fn search_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let total = self.git.search_files_hits.len() + self.git.search_text_hits.len();
+        let files_len = self.git.search_files_hits.len();
+        let symbols_len = self.git.search_symbol_hits.len();
+        let text_len = self.git.search_text_hits.len();
+        let actions = self.git.search_action_matches();
+        let actions_len = actions.len();
+        let total = files_len + symbols_len + text_len + actions_len;
         let mut rows = div().flex().flex_col().gap_1();
         if self.git.search_query.is_empty() {
             rows = rows.child(div().text_sm().text_color(rgb(0x808080)).child("Press g and type a search string."));
         } else if total == 0 {
             rows = rows.child(div().text_sm().text_color(rgb(0x808080)).child("No match."));
         }
-        for (index, path) in self.git.search_files_hits.iter().enumerate() {
-            let selected = self.git.search_selected == Some(index);
+        let mut offset = 0;
+        if files_len > 0 {
             rows = rows.child(
                 div()
-                    .id(index)
+                    .px_2()
+                    .text_xs()
+                    .text_color(rgb(0x808080))
+                    .child(format!("Files ({files_len})")),
+            );
+        }
+        for (index, path) in self.git.search_files_hits.iter().enumerate() {
+            let selected = self.git.search_selected == Some(offset + index);
+            rows = rows.child(
+                div()
+                    .id(offset + index)
                     .px_2()
                     .text_xs()
                     .bg(if selected { rgb(0x094771) } else { rgb(0x1e1e1e) })
                     .text_color(rgb(0x4ec9b0))
                     .child(format!("file: {path}"))
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.git.search_selected = Some(index);
+                        this.git.search_selected = Some(offset + index);
+                        this.git.load_search_preview();
                         cx.notify();
                     })),
             );
         }
-        let offset = self.git.search_files_hits.len();
+        offset += files_len;
+        if symbols_len > 0 {
+            rows = rows.child(
+                div()
+                    .px_2()
+                    .text_xs()
+                    .text_color(rgb(0x808080))
+                    .child(format!("Symbols ({symbols_len})")),
+            );
+        }
+        for (index, symbol) in self.git.search_symbol_hits.iter().enumerate() {
+            let selected = self.git.search_selected == Some(offset + index);
+            rows = rows.child(
+                div()
+                    .id(offset + index)
+                    .px_2()
+                    .text_xs()
+                    .bg(if selected { rgb(0x094771) } else { rgb(0x1e1e1e) })
+                    .text_color(rgb(0xdcdcaa))
+                    .child(format!("{}: {}  {}:{}", symbol.kind, symbol.name, symbol.path, symbol.line))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.git.search_selected = Some(offset + index);
+                        this.git.load_search_preview();
+                        cx.notify();
+                    })),
+            );
+        }
+        offset += symbols_len;
+        if text_len > 0 {
+            rows = rows.child(div().px_2().text_xs().text_color(rgb(0x808080)).child(format!("Text ({text_len})")));
+        }
         for (index, hit) in self.git.search_text_hits.iter().enumerate() {
             let selected = self.git.search_selected == Some(offset + index);
             rows = rows.child(
@@ -3138,26 +3355,59 @@ impl RootView {
                     .child(format!("{}:{}  {}", hit.path, hit.line, hit.text))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.git.search_selected = Some(offset + index);
+                        this.git.load_search_preview();
                         cx.notify();
                     })),
             );
         }
+        offset += text_len;
+        if actions_len > 0 {
+            rows = rows.child(
+                div()
+                    .px_2()
+                    .text_xs()
+                    .text_color(rgb(0x808080))
+                    .child(format!("Actions ({actions_len})")),
+            );
+        }
+        for (index, (name, _)) in actions.iter().enumerate() {
+            let selected = self.git.search_selected == Some(offset + index);
+            rows = rows.child(
+                div()
+                    .id(offset + index)
+                    .px_2()
+                    .text_xs()
+                    .bg(if selected { rgb(0x094771) } else { rgb(0x1e1e1e) })
+                    .text_color(rgb(0xc586c0))
+                    .child(format!("action: {name}"))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.git.search_selected = Some(offset + index);
+                        this.git.load_search_preview();
+                        cx.notify();
+                    })),
+            );
+        }
+        let mut preview = div().flex().flex_col();
+        for line in self.git.search_preview.lines() {
+            preview = preview.child(div().px_2().text_xs().child(line.to_string()));
+        }
         div()
             .flex()
             .flex_col()
+            .flex_1()
+            .min_h_0()
             .gap_2()
             .child(div().text_sm().child(format!(
-                "Search — {} file name hit(s), {} text hit(s) — query: {} — index: {}",
-                self.git.search_files_hits.len(),
-                self.git.search_text_hits.len(),
+                "Search — {files_len}F {symbols_len}S {text_len}T {actions_len}A — q: {} — index: {} — case: {}",
                 self.git.search_query,
-                if self.git.text_index_ready { "on" } else { "off" }
+                if self.git.text_index_ready { "on" } else { "off" },
+                if self.git.search_match_case { "match" } else { "ignore" }
             )))
             .child(
                 div()
                     .text_xs()
                     .text_color(rgb(0x808080))
-                    .child("g opens the query field · Enter runs it · Esc leaves the field · i builds the text index · Up/Down selects"),
+                    .child("g query · Enter run/activate · Esc leave · i index · c case · Up/Down select"),
             )
             .child(
                 div()
@@ -3165,7 +3415,33 @@ impl RootView {
                     .text_color(rgb(0x808080))
                     .child(self.git.text_index_note.clone().unwrap_or_default()),
             )
-            .child(div().id("search-results").flex_1().min_h_0().overflow_y_scroll().child(rows))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .flex_1()
+                    .min_h_0()
+                    .gap_2()
+                    .child(
+                        div()
+                            .id("search-preview")
+                            .w(px(360.0))
+                            .flex_none()
+                            .overflow_y_scroll()
+                            .border_1()
+                            .border_color(rgb(0x3c3c3c))
+                            .child(preview),
+                    )
+                    .child(
+                        div()
+                            .id("search-results")
+                            .flex_1()
+                            .min_w_0()
+                            .min_h_0()
+                            .overflow_hidden()
+                            .child(rows),
+                    ),
+            )
     }
 
     fn rebase_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
