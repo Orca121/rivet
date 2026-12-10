@@ -514,27 +514,5 @@ def main():
         raise
 
 
-# >>> rust-anything: convert-markdown-code-blocks-rs is on. `rust-anything disable ./rust/convert-markdown-code-blocks-rs` removes this block.
-def _rust_anything_convert_markdown_code_blocks_rs():
-    import importlib, os, sys
-    mode = os.environ.get("RUST_ANYTHING_MODE")
-    if mode == "old" or os.environ.get("RUST_ANYTHING_UNIT_CONVERT_MARKDOWN_CODE_BLOCKS") == "original":
-        return
-    at = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "./rust/convert-markdown-code-blocks-rs/python"))
-    sys.path.insert(0, at)
-    try:
-        native = importlib.import_module("convert_markdown_code_blocks_rs")
-    except ImportError:
-        if mode == "new":
-            raise
-        return
-    finally:
-        sys.path.remove(at)
-    globals().update({name: getattr(native, name) for name in ["convert_markdown_code_blocks"]})
-
-
-_rust_anything_convert_markdown_code_blocks_rs()
-del _rust_anything_convert_markdown_code_blocks_rs
-# <<< rust-anything: convert-markdown-code-blocks-rs
 if __name__ == '__main__':
     main()

@@ -64,7 +64,7 @@ Gate passed.
 The recording holds 29 cases; none threw. The held-out check compares nine
 fresh inputs, including non-strings, against the original.
 
-## Enabled port
+## Enable and disable
 
 `rust-anything enable python/helpers/rust/convert-markdown-code-blocks-rs
 --only convert_markdown_code_blocks` adds one marked block to
@@ -84,11 +84,14 @@ the enable at 2026-12-10T14:46:21Z.
 
 `rust-anything bench` reports 49,066 ns per call with the crossing against
 12,728 ns for the original: 3.9x slower. The unit is behaviorally correct but
-not a speed win. Disable it with:
+not a speed win, so it was disabled again:
 
 ```
 rust-anything disable python/helpers/rust/convert-markdown-code-blocks-rs
 ```
+
+After the disable, the function resolves to `docstring_formatter`, the workload
+checksum stays 14,000,000, and the audit log records the switch-off.
 
 ## Limits
 
