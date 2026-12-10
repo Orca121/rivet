@@ -818,6 +818,107 @@ pub fn search_text(repo: &Path, needle: &str, limit: usize) -> Result<Vec<Search
     Ok(hits)
 }
 
+/// One tag.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TagInfo {
+    /// Short tag name.
+    pub name: String,
+    /// Abbreviated object ID.
+    pub oid: String,
+    /// Subject of the tagged commit.
+    pub subject: String,
+}
+
+/// List tags with `git for-each-ref`.
+pub fn list_tags(repo: &Path) -> Result<Vec<TagInfo>, String> {
+    let text = git_stdout(
+        repo,
+        &[
+            "for-each-ref",
+            "--format=%(refname:short)%09%(objectname:short)%09%(subject)",
+            "refs/tags",
+        ],
+    )?;
+    let mut tags = Vec::new();
+    for line in text.lines() {
+        let mut parts = line.splitn(3, '\t');
+        let (Some(name), Some(oid), Some(subject)) = (parts.next(), parts.next(), parts.next()) else {
+            continue;
+        };
+        tags.push(TagInfo {
+            name: name.to_string(),
+            oid: oid.to_string(),
+            subject: subject.to_string(),
+        });
+    }
+    Ok(tags)
+}
+
+/// Create a tag at `target`, or at HEAD when `target` is `None`.
+pub fn create_tag(repo: &Path, name: &str, target: Option<&str>) -> Result<(), String> {
+    validate_tag_name(name)?;
+    match target {
+        Some(target) => {
+            if target.is_empty() || target.starts_with('-') {
+                return Err("tag target must be a non-empty revision".to_string());
+            }
+            git_ok(repo, &["tag", name, target])
+        }
+        None => git_ok(repo, &["tag", name]),
+    }
+}
+
+/// Delete a local tag.
+pub fn delete_tag(repo: &Path, name: &str) -> Result<(), String> {
+    validate_tag_name(name)?;
+    git_ok(repo, &["tag", "-d", name])
+}
+
+fn validate_tag_name(name: &str) -> Result<(), String> {
+    let forbidden = ['~', '^', ':', '?', '*', '[', '\\'];
+    if name.is_empty()
+        || name.starts_with('-')
+        || name.contains(char::is_whitespace)
+        || name.contains("..")
+        || name.starts_with('/')
+        || name.ends_with('/')
+        || name.ends_with('.')
+        || name.contains(forbidden)
+    {
+        return Err(format!("invalid tag name: {name}"));
+    }
+    Ok(())
+}
+
+/// Apply one commit on top of HEAD with `git cherry-pick`.
+pub fn cherry_pick(repo: &Path, oid: &str) -> Result<(), String> {
+    validate_oid(oid)?;
+    git_ok(repo, &["cherry-pick", "--no-edit", oid])
+}
+
+/// Revert one commit with `git revert`.
+pub fn revert_commit(repo: &Path, oid: &str) -> Result<(), String> {
+    validate_oid(oid)?;
+    git_ok(repo, &["revert", "--no-edit", oid])
+}
+
+/// Abort a cherry-pick that stopped on a conflict.
+pub fn abort_cherry_pick(repo: &Path) -> Result<(), String> {
+    git_ok(repo, &["cherry-pick", "--abort"])
+}
+
+/// Abort a revert that stopped on a conflict.
+pub fn abort_revert(repo: &Path) -> Result<(), String> {
+    git_ok(repo, &["revert", "--abort"])
+}
+
+fn validate_oid(oid: &str) -> Result<(), String> {
+    if !(4..=64).contains(&oid.len()) || !oid.chars().all(|character| character.is_ascii_hexdigit()) {
+        return Err(format!("invalid object ID: {oid}"));
+    }
+    Ok(())
+}
+
 /// Reset the index and work tree to HEAD.
 pub fn reset_hard(repo: &Path) -> Result<(), String> {
     git_ok(repo, &["reset", "--hard", "HEAD"])
@@ -1714,6 +1815,76 @@ mod tests {
         stage_path(repo.path(), "d.txt", false).unwrap();
         let err = create_commit(repo.path(), "   ").unwrap_err();
         assert!(err.contains("empty"));
+    }
+
+    fn commit_path(repo: &Path, path: &str, content: &str, message: &str) {
+        fs::write(repo.join(path), content).unwrap();
+        raw_git(repo, &["add", path]);
+        raw_git(repo, &["commit", "-m", message]);
+    }
+
+    #[test]
+    fn cherry_pick_applies_a_commit_from_another_branch() {
+        let repo = TempRepo::new("cherry");
+        commit_path(repo.path(), "a.txt", "one\n", "base");
+        let base = current_branch(repo.path());
+        raw_git(repo.path(), &["switch", "-c", "topic"]);
+        commit_path(repo.path(), "b.txt", "topic\n", "topic commit");
+        let oid = git_stdout(repo.path(), &["rev-parse", "HEAD"]).unwrap();
+        raw_git(repo.path(), &["switch", &base]);
+        assert!(!repo.path().join("b.txt").exists());
+
+        cherry_pick(repo.path(), &oid).unwrap();
+        assert_eq!(fs::read_to_string(repo.path().join("b.txt")).unwrap(), "topic\n");
+        assert_eq!(git_stdout(repo.path(), &["log", "-1", "--format=%s"]).unwrap(), "topic commit");
+    }
+
+    #[test]
+    fn revert_commit_restores_the_previous_content() {
+        let repo = TempRepo::new("revert");
+        commit_path(repo.path(), "a.txt", "one\n", "one");
+        commit_path(repo.path(), "a.txt", "two\n", "two");
+        let oid = git_stdout(repo.path(), &["rev-parse", "HEAD"]).unwrap();
+        revert_commit(repo.path(), &oid).unwrap();
+        assert_eq!(fs::read_to_string(repo.path().join("a.txt")).unwrap(), "one\n");
+        assert!(git_stdout(repo.path(), &["log", "-1", "--format=%s"]).unwrap().contains("Revert"));
+    }
+
+    #[test]
+    fn cherry_pick_conflict_can_be_aborted() {
+        let repo = TempRepo::new("conflict");
+        commit_path(repo.path(), "a.txt", "base\n", "base");
+        let base = current_branch(repo.path());
+        raw_git(repo.path(), &["switch", "-c", "topic"]);
+        commit_path(repo.path(), "a.txt", "topic\n", "topic");
+        let oid = git_stdout(repo.path(), &["rev-parse", "HEAD"]).unwrap();
+        raw_git(repo.path(), &["switch", &base]);
+        commit_path(repo.path(), "a.txt", "main\n", "main");
+
+        assert!(cherry_pick(repo.path(), &oid).is_err());
+        assert!(status_porcelain(repo.path()).contains("UU a.txt"));
+        abort_cherry_pick(repo.path()).unwrap();
+        assert_eq!(status_porcelain(repo.path()), "");
+        assert_eq!(fs::read_to_string(repo.path().join("a.txt")).unwrap(), "main\n");
+    }
+
+    #[test]
+    fn tags_are_listed_created_and_deleted() {
+        let repo = TempRepo::new("tags");
+        commit_path(repo.path(), "a.txt", "one\n", "one");
+        let oid = git_stdout(repo.path(), &["rev-parse", "HEAD"]).unwrap();
+        create_tag(repo.path(), "v1", None).unwrap();
+        create_tag(repo.path(), "v2", Some(&oid)).unwrap();
+        let tags = list_tags(repo.path()).unwrap();
+        assert_eq!(tags.len(), 2);
+        assert_eq!(tags[0].name, "v1");
+        assert_eq!(tags[1].subject, "one");
+        assert!(create_tag(repo.path(), "bad name", None).is_err());
+        assert!(create_tag(repo.path(), "-x", None).is_err());
+        assert!(create_tag(repo.path(), "a..b", None).is_err());
+        assert!(delete_tag(repo.path(), "v1").is_err() == false);
+        assert_eq!(list_tags(repo.path()).unwrap().len(), 1);
+        assert!(delete_tag(repo.path(), "missing").is_err());
     }
 
     #[test]

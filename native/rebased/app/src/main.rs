@@ -33,12 +33,12 @@ use gpui::{
     ScrollStrategy, SharedString, UniformListScrollHandle, Window, WindowBounds, WindowOptions,
 };
 use rebased_core::{
-    blame_file, build_text_index, combined_log, default_path, diff_lines, init_repo, interactive_rebase, ls_files, merge, paged_hunks,
-    paged_rows, reset_hard, resolve_inside, resolve_repository, search_everywhere, search_files, search_text, shelf_apply, shelf_delete,
-    shelf_list, shelf_save, stash_drop, stash_list, stash_pop, stash_push, BlameLine, Bookmarks, BranchInfo, CombinedCommit, CommitDetail,
-    CommitSummary, CredentialSshFacts, DiffLine, FileRevision, LargeFile, LocalHistory, MergeHunk, MergeResult, MergeStatus, RebaseAction,
-    RebaseStep, RepositorySession, Resolution, SampleFile, SearchHit, Settings, ShelfEntry, StashEntry, StatusEntry, SymbolHit, VirtualLog,
-    WriteMergeResult, DEFAULT_LOG_LINES,
+    blame_file, build_text_index, cherry_pick, combined_log, create_tag, default_path, delete_tag, diff_lines, init_repo,
+    interactive_rebase, list_tags, ls_files, merge, paged_hunks, paged_rows, reset_hard, resolve_inside, resolve_repository, revert_commit,
+    search_everywhere, search_files, search_text, shelf_apply, shelf_delete, shelf_list, shelf_save, stash_drop, stash_list, stash_pop,
+    stash_push, BlameLine, Bookmarks, BranchInfo, CombinedCommit, CommitDetail, CommitSummary, CredentialSshFacts, DiffLine, FileRevision,
+    LargeFile, LocalHistory, MergeHunk, MergeResult, MergeStatus, RebaseAction, RebaseStep, RepositorySession, Resolution, SampleFile,
+    SearchHit, Settings, ShelfEntry, StashEntry, StatusEntry, SymbolHit, TagInfo, VirtualLog, WriteMergeResult, DEFAULT_LOG_LINES,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -59,6 +59,7 @@ enum Surface {
     LocalHistory,
     Multi,
     Bookmarks,
+    Tags,
     Credentials,
     Settings,
     WriteDiff,
@@ -78,6 +79,7 @@ enum InputKind {
     ShelfName,
     SearchQuery,
     OpenPath,
+    TagName,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -427,6 +429,9 @@ struct GitPanel {
     bookmark_cursor: usize,
     bookmark_preview: String,
     bookmark_note: Option<String>,
+    tags: Vec<TagInfo>,
+    tag_selected: Option<usize>,
+    tag_note: Option<String>,
 }
 
 impl GitPanel {
@@ -495,6 +500,9 @@ impl GitPanel {
             bookmark_cursor: 0,
             bookmark_preview: String::new(),
             bookmark_note: None,
+            tags: Vec::new(),
+            tag_selected: None,
+            tag_note: None,
         }
     }
 
@@ -888,6 +896,71 @@ impl GitPanel {
             }
             Err(error) => self.text_index_note = Some(format!("index: {error}")),
         }
+    }
+
+    fn selected_commit_oid(&self) -> Option<String> {
+        let index = self.selected?;
+        let offset = index.checked_sub(self.log_start)?;
+        self.commits.get(offset).map(|commit| commit.oid.clone())
+    }
+
+    fn cherry_pick_selected(&mut self) {
+        let Some(oid) = self.selected_commit_oid() else {
+            self.last_write_note = Some("cherry-pick: select a commit first".to_string());
+            return;
+        };
+        self.last_write_note = Some(match cherry_pick(&self.repo_path, &oid) {
+            Ok(()) => format!("cherry-pick applied {oid}"),
+            Err(error) => format!("cherry-pick: {error}"),
+        });
+        self.refresh();
+    }
+
+    fn revert_selected(&mut self) {
+        let Some(oid) = self.selected_commit_oid() else {
+            self.last_write_note = Some("revert: select a commit first".to_string());
+            return;
+        };
+        self.last_write_note = Some(match revert_commit(&self.repo_path, &oid) {
+            Ok(()) => format!("revert created for {oid}"),
+            Err(error) => format!("revert: {error}"),
+        });
+        self.refresh();
+    }
+
+    fn load_tags(&mut self) {
+        match list_tags(&self.repo_path) {
+            Ok(tags) => {
+                self.tags = tags;
+                self.tag_selected = self
+                    .tag_selected
+                    .filter(|index| *index < self.tags.len())
+                    .or_else(|| (!self.tags.is_empty()).then_some(0));
+            }
+            Err(error) => self.tag_note = Some(format!("tags: {error}")),
+        }
+    }
+
+    fn create_tag_from_input(&mut self, name: &str) {
+        self.tag_note = Some(match create_tag(&self.repo_path, name, None) {
+            Ok(()) => format!("created tag {name}"),
+            Err(error) => format!("tag: {error}"),
+        });
+        self.load_tags();
+    }
+
+    fn delete_selected_tag(&mut self) {
+        let Some(index) = self.tag_selected else {
+            return;
+        };
+        let Some(tag) = self.tags.get(index).cloned() else {
+            return;
+        };
+        self.tag_note = Some(match delete_tag(&self.repo_path, &tag.name) {
+            Ok(()) => format!("deleted tag {}", tag.name),
+            Err(error) => format!("tag: {error}"),
+        });
+        self.load_tags();
     }
 
     fn load_rebase(&mut self) {
@@ -1803,6 +1876,7 @@ impl RootView {
             Surface::Project => self.git.load_project(),
             Surface::LocalHistory => self.git.load_local(),
             Surface::Bookmarks => self.git.load_bookmark_preview(),
+            Surface::Tags => self.git.load_tags(),
             Surface::Credentials => self.git.load_credentials(),
             _ => {}
         }
@@ -1853,10 +1927,25 @@ impl RootView {
             "y" => self.set_surface(Surface::History, cx),
             "x" => self.set_surface(Surface::Shelf, cx),
             "g" => self.set_surface(Surface::Search, cx),
-            "r" => self.set_surface(Surface::Rebase, cx),
+            "r" => {
+                if self.surface == Surface::CommitLog {
+                    self.git.revert_selected();
+                    cx.notify();
+                } else {
+                    self.set_surface(Surface::Rebase, cx);
+                }
+            }
             "b" => self.set_surface(Surface::Project, cx),
             "l" => self.set_surface(Surface::LocalHistory, cx),
             "w" => self.set_surface(Surface::Multi, cx),
+            "t" => {
+                if self.surface == Surface::WriteDiff {
+                    self.git.toggle_write_diff_mode();
+                    cx.notify();
+                } else {
+                    self.set_surface(Surface::Tags, cx);
+                }
+            }
             "q" => self.set_surface(Surface::Bookmarks, cx),
             "tab" => {
                 let next = match self.surface {
@@ -1876,7 +1965,8 @@ impl RootView {
                     Surface::Project => Surface::LocalHistory,
                     Surface::LocalHistory => Surface::Multi,
                     Surface::Multi => Surface::Bookmarks,
-                    Surface::Bookmarks => Surface::Credentials,
+                    Surface::Bookmarks => Surface::Tags,
+                    Surface::Tags => Surface::Credentials,
                     Surface::Credentials => Surface::Settings,
                     _ => Surface::Status,
                 };
@@ -1954,6 +2044,10 @@ impl RootView {
                 self.git.drop_selected_stash();
                 cx.notify();
             }
+            "p" if self.surface == Surface::CommitLog => {
+                self.git.cherry_pick_selected();
+                cx.notify();
+            }
             "p" if self.surface == Surface::Shelf => {
                 self.input = Some(InputKind::ShelfName);
                 self.input_text.clear();
@@ -2020,6 +2114,15 @@ impl RootView {
                 self.git.remove_bookmark();
                 cx.notify();
             }
+            "n" if self.surface == Surface::Tags => {
+                self.input = Some(InputKind::TagName);
+                self.input_text.clear();
+                cx.notify();
+            }
+            "d" if self.surface == Surface::Tags => {
+                self.git.delete_selected_tag();
+                cx.notify();
+            }
             "space" if self.surface == Surface::Settings => self.toggle_setting(self.settings_selected, cx),
             "/" if self.surface == Surface::CommitLog => {
                 self.input = Some(InputKind::LogFilter);
@@ -2058,10 +2161,6 @@ impl RootView {
                 self.git.unstage_write_selection();
                 cx.notify();
             }
-            "t" if self.surface == Surface::WriteDiff => {
-                self.git.toggle_write_diff_mode();
-                cx.notify();
-            }
             "escape" => match self.surface {
                 Surface::CommitDiff => self.set_surface(Surface::CommitLog, cx),
                 Surface::CommitLog => {
@@ -2082,6 +2181,7 @@ impl RootView {
                 | Surface::LocalHistory
                 | Surface::Multi
                 | Surface::Bookmarks
+                | Surface::Tags
                 | Surface::Credentials
                 | Surface::Settings
                 | Surface::WriteDiff
@@ -2135,6 +2235,12 @@ impl RootView {
                         if !text.is_empty() {
                             self.open_repository(PathBuf::from(text), cx);
                         }
+                    }
+                    Some(InputKind::TagName) => {
+                        if !text.is_empty() {
+                            self.git.create_tag_from_input(&text);
+                        }
+                        self.set_surface(Surface::Tags, cx);
                     }
                     None => {}
                 }
@@ -2494,6 +2600,14 @@ impl RootView {
                 self.git.load_bookmark_preview();
                 cx.notify();
             }
+            Surface::Tags => {
+                if self.git.tags.is_empty() {
+                    return;
+                }
+                let current = self.git.tag_selected.unwrap_or(0) as isize;
+                self.git.tag_selected = Some((current + delta).clamp(0, self.git.tags.len() as isize - 1) as usize);
+                cx.notify();
+            }
             _ => {}
         }
     }
@@ -2607,6 +2721,13 @@ impl RootView {
                 }
                 self.git.bookmark_cursor = if to_end { bookmarks.paths().len() - 1 } else { 0 };
                 self.git.load_bookmark_preview();
+                cx.notify();
+            }
+            Surface::Tags => {
+                if self.git.tags.is_empty() {
+                    return;
+                }
+                self.git.tag_selected = Some(if to_end { self.git.tags.len() - 1 } else { 0 });
                 cx.notify();
             }
             _ => {}
@@ -2766,7 +2887,8 @@ impl RootView {
                         Surface::Bookmarks,
                         self.surface == Surface::Bookmarks,
                         cx,
-                    )),
+                    ))
+                    .child(Self::surface_button("Tags", Surface::Tags, self.surface == Surface::Tags, cx)),
             )
             .child(
                 div()
@@ -2936,6 +3058,9 @@ impl RootView {
             }
             Surface::Bookmarks => {
                 container = container.child(self.bookmarks_panel(cx));
+            }
+            Surface::Tags => {
+                container = container.child(self.tags_panel(cx));
             }
             Surface::Editor => {
                 container = container.child(self.editor_panel(cx));
@@ -3743,6 +3868,59 @@ impl RootView {
                             .border_color(rgb(0x3c3c3c))
                             .child(preview),
                     ),
+            )
+    }
+
+    fn tags_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut list = div().flex().flex_col().gap_1();
+        if self.git.tags.is_empty() {
+            list = list.child(
+                div()
+                    .text_sm()
+                    .text_color(rgb(0x808080))
+                    .child("No tag. Press n to create one at HEAD."),
+            );
+        }
+        for (index, tag) in self.git.tags.iter().enumerate() {
+            let selected = self.git.tag_selected == Some(index);
+            list = list.child(
+                div()
+                    .id(index)
+                    .px_2()
+                    .py_1()
+                    .text_xs()
+                    .bg(if selected { rgb(0x094771) } else { rgb(0x1e1e1e) })
+                    .child(format!("{}  {}  {}", tag.name, tag.oid, tag.subject))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.git.tag_selected = Some(index);
+                        cx.notify();
+                    })),
+            );
+        }
+        let note = self.git.tag_note.clone().unwrap_or_default();
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .gap_2()
+            .child(div().text_sm().child(format!("Tags — {}", self.git.tags.len())))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(0x808080))
+                    .child("n creates a tag at HEAD · d deletes the selected tag · Up/Down · Esc back"),
+            )
+            .child(div().text_xs().text_color(rgb(0x808080)).child(note))
+            .child(
+                div()
+                    .id("tag-list")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .border_1()
+                    .border_color(rgb(0x3c3c3c))
+                    .child(list),
             )
     }
 
