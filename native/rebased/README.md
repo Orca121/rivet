@@ -1,16 +1,27 @@
-# M0 GPUI kill-gate vertical slice
+# Rebased native (Rust) workspace
 
-This workspace tests whether GPUI can host the four Rebased surfaces. It stays
-under `native/rebased/`. It does not change the original IntelliJ or Rebased
-code.
+This workspace is the native rewrite of Rebased. It stays under
+`native/rebased/` and does not change the original IntelliJ or Rebased code.
+The original JVM application remains the default release until M6.
 
 ## Crate map
 
-- `core` holds four data models and has no UI dependency. It holds the virtual
-  log, the large file view, the text diff and the three-way merge.
-- `app` renders the four surfaces with GPUI. It shows the log in two layouts,
-  a 10 MB editor, a text diff and a three-way merge with conflict resolution.
-- `core/src/bin/probe.rs` measures memory and frame times for the evidence.
+- `core` has no UI dependency. It holds the Git CLI adapter, the repository
+  read session, the write adapters, the query index, the local history store,
+  the text index, the shelf, the bookmarks and the multi-repository log.
+- `app` renders the GPUI surfaces: welcome and clone, status, log, commit,
+  diff, merge, branches, stash, shelf, blame, file history, search, rebase,
+  project view, local history, bookmarks, tags, credentials, settings, multi
+  repository and GitHub pull requests.
+- `app/src/github.rs` uses the `gh` CLI for pull requests. It does not store a
+  token. `core/src/bin/probe.rs` measures memory and frame times.
+
+## Current status
+
+The M0 to M4 milestones are recorded in `docs/rust-migration/`. M5 is in
+progress. Per-feature evidence is in `evidence/reports/`; open limits are in
+each report. The GitHub surface is a functional panel, not a replica of the
+original GitHub tool window.
 
 ## Dependency pin
 
@@ -22,7 +33,9 @@ Do not run `cargo update` here.
 
 Run these commands from `native/rebased/`.
 
-- `cargo test -p rebased-core` runs the data model tests.
+- `cargo test -p rebased-core --lib` runs 190 tests; one network test is
+  ignored by default.
+- `cargo test -p rebased-app` runs 7 tests.
 - `cargo fmt --check` checks the format.
 - `cargo tree -e features` prints the dependency tree.
 - `cargo deny check` checks licences, advisories and bans.
