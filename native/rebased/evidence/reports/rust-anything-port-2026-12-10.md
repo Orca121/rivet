@@ -64,10 +64,35 @@ Gate passed.
 The recording holds 29 cases; none threw. The held-out check compares nine
 fresh inputs, including non-strings, against the original.
 
+## Enabled port
+
+`rust-anything enable python/helpers/rust/convert-markdown-code-blocks-rs
+--only convert_markdown_code_blocks` adds one marked block to
+`docstring_formatter.py`. The block imports
+`convert_markdown_code_blocks_rs` and rebinds the function.
+
+Verification after the switch:
+
+| Run | Module that runs | Workload checksum |
+|---|---|---|
+| Default | `convert_markdown_code_blocks_rs._native` | 14,000,000 |
+| `RUST_ANYTHING_MODE=old` | `docstring_formatter` (Python) | 14,000,000 |
+| `RUST_ANYTHING_MODE=new` | `convert_markdown_code_blocks_rs._native` | 14,000,000 |
+
+The gate still passes 20/20 checks after the switch, and the audit log records
+the enable at 2026-12-10T14:46:21Z.
+
+`rust-anything bench` reports 49,066 ns per call with the crossing against
+12,728 ns for the original: 3.9x slower. The unit is behaviorally correct but
+not a speed win. Disable it with:
+
+```
+rust-anything disable python/helpers/rust/convert-markdown-code-blocks-rs
+```
+
 ## Limits
 
-- The port is not enabled. `docstring_formatter.py` still calls the Python
-  function; `rust-anything enable` was not run.
+- The switch covers one function. The rest of the unit stays in Python.
 - Only one function is ported. The unit has 395 lines; the run covers 17% of
   the file.
 - The crate is host-specific: the `mimalloc` removal and the clippy allow are
