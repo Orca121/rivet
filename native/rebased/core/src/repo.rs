@@ -322,6 +322,28 @@ impl RepositorySession {
         crate::write_ops::abort_merge(&self.path).map_err(|message| adapter_error("merge --abort", message))
     }
 
+    /// Read the three index stages of a conflicted path.
+    ///
+    /// A missing stage (an add or a delete on one side) reads as an empty text.
+    pub fn merge_versions(&self, path: &str) -> Result<(String, String, String), RepoError> {
+        let read = |stage: u8| -> Result<String, RepoError> {
+            let spec = format!(":{stage}:{path}");
+            let output = Command::new("git")
+                .arg("-C")
+                .arg(&self.path)
+                .env("GIT_OPTIONAL_LOCKS", "0")
+                .args(["show", "--end-of-options", &spec])
+                .output()
+                .map_err(|error| RepoError::Spawn(format!("failed to run `git show {spec}`: {error}")))?;
+            if output.status.success() {
+                Ok(String::from_utf8_lossy(&output.stdout).to_string())
+            } else {
+                Ok(String::new())
+            }
+        };
+        Ok((read(1)?, read(2)?, read(3)?))
+    }
+
     /// List paths with unmerged index entries.
     pub fn conflicted_paths(&self) -> Result<Vec<String>, RepoError> {
         crate::write_ops::conflicted_paths(&self.path).map_err(|message| adapter_error("diff --diff-filter=U", message))
@@ -1953,5 +1975,30 @@ mod tests {
                 set_write_mode(&entry.path(), writable);
             }
         }
+    }
+    #[test]
+    fn merge_versions_reads_the_three_stages() {
+        let dir = TempDir::new("merge_versions");
+        init_repo(dir.path(), None, None).expect("init");
+        raw_git(dir.path(), &["config", "user.email", "test@example.com"]);
+        raw_git(dir.path(), &["config", "user.name", "Test"]);
+        std::fs::write(dir.path().join("file.txt"), "base\n").expect("write base");
+        raw_git(dir.path(), &["add", "file.txt"]);
+        raw_git(dir.path(), &["commit", "-m", "base"]);
+        let main = raw_git(dir.path(), &["branch", "--show-current"]);
+        raw_git(dir.path(), &["switch", "-c", "side"]);
+        std::fs::write(dir.path().join("file.txt"), "side\n").expect("write side");
+        raw_git(dir.path(), &["commit", "-am", "side"]);
+        raw_git(dir.path(), &["switch", &main]);
+        std::fs::write(dir.path().join("file.txt"), "main\n").expect("write main");
+        raw_git(dir.path(), &["commit", "-am", "main"]);
+
+        let session = RepositorySession::open(dir.path()).expect("open");
+        session.merge_branch("side", Some("merge")).expect("merge starts");
+        assert_eq!(session.conflicted_paths().unwrap(), vec!["file.txt"]);
+        let (base, ours, theirs) = session.merge_versions("file.txt").expect("stages");
+        assert!(base.contains("base"), "base stage: {base:?}");
+        assert!(ours.contains("main"), "ours stage: {ours:?}");
+        assert!(theirs.contains("side"), "theirs stage: {theirs:?}");
     }
 }

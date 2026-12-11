@@ -620,6 +620,7 @@ struct GitPanel {
     merge_selected: Option<usize>,
     merge_result_note: Option<String>,
     conflicted: Vec<String>,
+    merge_path: Option<String>,
     last_write_note: Option<String>,
     credential_facts: Option<CredentialSshFacts>,
     stashes: Vec<StashEntry>,
@@ -711,6 +712,7 @@ impl GitPanel {
             merge_selected: None,
             merge_result_note: None,
             conflicted: Vec::new(),
+            merge_path: None,
             last_write_note: None,
             credential_facts: None,
             stashes: Vec::new(),
@@ -2373,6 +2375,26 @@ impl RootView {
         }
     }
 
+    fn load_merge_view(&mut self, cx: &mut Context<Self>) {
+        if self.git.conflicted.is_empty() {
+            self.git.load_conflicted();
+        }
+        let Some(path) = self.git.conflicted.first().cloned() else {
+            return;
+        };
+        let Some(session) = self.git.session.clone() else {
+            return;
+        };
+        match session.merge_versions(&path) {
+            Ok((base, ours, theirs)) => {
+                self.merge = merge(&base, &ours, &theirs);
+                self.git.merge_path = Some(path);
+            }
+            Err(error) => self.git.merge_result_note = Some(format!("merge {path}: {error}")),
+        }
+        cx.notify();
+    }
+
     fn set_surface(&mut self, surface: Surface, cx: &mut Context<Self>) {
         self.surface = surface;
         if surface != Surface::Commit {
@@ -2382,6 +2404,7 @@ impl RootView {
         match surface {
             Surface::WriteDiff => self.git.sync_write_diff(),
             Surface::WriteMerge => self.git.enter_write_merge(),
+            Surface::Merge => self.load_merge_view(cx),
             Surface::Commit => {
                 self.input = Some(InputKind::CommitMessage);
                 self.input_text = self.git.write_message.clone();
@@ -5796,18 +5819,56 @@ impl RootView {
             )
             .child(div().flex_1().border_1().border_color(rgb(0x3c3c3c)).children(rows))
     }
+    fn merge_column(title: &'static str, lines: &[String], accent: u32) -> impl IntoElement {
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .gap_1()
+            .border_1()
+            .border_color(rgb(0x40434a))
+            .child(div().px_2().py_1().text_xs().text_color(rgb(accent)).bg(rgb(0x26282c)).child(title))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .p_2()
+                    .gap_1()
+                    .font_family("Consolas")
+                    .text_xs()
+                    .children(lines.iter().map(|line| div().child(line.clone()))),
+            )
+    }
+
     fn merge_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let status = if self.merge.is_clean() {
             "clean — no unresolved conflicts".to_string()
         } else {
             format!("{} unresolved conflict(s)", self.merge.conflict_count())
         };
-        let mut rows = vec![div().text_sm().child(format!("Three-way merge — {status}"))];
+        let path = self
+            .git
+            .merge_path
+            .clone()
+            .unwrap_or_else(|| "no conflicted path selected".to_string());
+        let mut rows = vec![
+            div().text_sm().child(format!("Merge Revisions — {status}")),
+            div().text_xs().text_color(rgb(0x8c8f95)).child(path),
+        ];
         for (i, h) in self.merge.hunks().iter().enumerate() {
             match h {
                 MergeHunk::Resolved(lines) => {
-                    for l in lines {
-                        rows.push(div().px_2().text_sm().text_color(rgb(0x9cdcfe)).child(l.clone()));
+                    for line in lines {
+                        rows.push(
+                            div()
+                                .px_2()
+                                .text_xs()
+                                .font_family("Consolas")
+                                .text_color(rgb(0x9cdcfe))
+                                .child(line.clone()),
+                        );
                     }
                 }
                 MergeHunk::Conflict {
@@ -5818,8 +5879,13 @@ impl RootView {
                 } => {
                     let chosen = resolution
                         .as_ref()
-                        .map(|v| format!("resolved: {}", v.join(" | ")))
-                        .unwrap_or_else(|| "unresolved — choose a side below".to_string());
+                        .map(|lines| lines.join(" | "))
+                        .unwrap_or_else(|| "unresolved".to_string());
+                    let result = resolution.clone().unwrap_or_else(|| {
+                        let mut lines = vec!["Choose a side below".to_string()];
+                        lines.push(format!("base: {}", base.join(" | ")));
+                        lines
+                    });
                     rows.push(
                         div()
                             .flex()
@@ -5828,17 +5894,25 @@ impl RootView {
                             .gap_2()
                             .border_1()
                             .border_color(rgb(0xcca700))
-                            .child(div().text_sm().child(format!("Conflict #{i}: {chosen}")))
-                            .child(div().text_xs().child(format!("base:   {}", base.join(" | "))))
-                            .child(div().text_xs().child(format!("ours:   {}", ours.join(" | "))))
-                            .child(div().text_xs().child(format!("theirs: {}", theirs.join(" | "))))
+                            .child(div().text_xs().text_color(rgb(0xd7ba7d)).child(format!("Conflict #{i} — {chosen}")))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_row()
+                                    .flex_1()
+                                    .min_h(px(120.0))
+                                    .gap_2()
+                                    .child(Self::merge_column("Local (ours)", ours, 0x569cd6))
+                                    .child(Self::merge_column("Result", &result, 0x6a9955))
+                                    .child(Self::merge_column("Remote (theirs)", theirs, 0xcc7832)),
+                            )
                             .child(
                                 div()
                                     .flex()
                                     .gap_2()
-                                    .child(Self::resolve_button("Accept ours", i, Resolution::Ours, cx))
-                                    .child(Self::resolve_button("Accept theirs", i, Resolution::Theirs, cx))
-                                    .child(Self::resolve_button("Keep base", i, Resolution::Base, cx)),
+                                    .child(Self::resolve_button("Accept Left", i, Resolution::Ours, cx))
+                                    .child(Self::resolve_button("Accept Right", i, Resolution::Theirs, cx))
+                                    .child(Self::resolve_button("Keep Base", i, Resolution::Base, cx)),
                             ),
                     );
                 }
@@ -5849,12 +5923,15 @@ impl RootView {
                 rows.push(div().px_2().text_sm().child(format!("merged text: {}", text.replace('\n', " | "))));
             }
         }
-        div()
-            .flex()
-            .flex_col()
-            .size_full()
-            .gap_2()
-            .child(div().flex_1().border_1().border_color(rgb(0x3c3c3c)).children(rows))
+        div().flex().flex_col().size_full().gap_2().child(
+            div()
+                .id("merge-scroll")
+                .flex_1()
+                .overflow_y_scroll()
+                .border_1()
+                .border_color(rgb(0x40434a))
+                .children(rows),
+        )
     }
     fn editor_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
         match &self.editor {

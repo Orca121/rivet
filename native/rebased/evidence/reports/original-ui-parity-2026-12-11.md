@@ -219,3 +219,15 @@ Screenshot: `evidence/screenshots/rust-side-by-side-diff-2026-12-12.png`.
 
 Hunk headers still appear as normal rows, and the write/staging diff keeps the
 single-column view.
+
+## Real merge stages, 2026-12-12
+
+`RepositorySession::merge_versions` reads index stages 1/2/3 for a conflicted
+path. Opening Merge loads the first conflict and renders Local (ours), Result
+and Remote (theirs) with Accept Left/Right and Keep Base. The header shows the
+path. A core test creates a real conflict and checks all three stages.
+
+Screenshot: `evidence/screenshots/rust-merge-revisions-2026-12-12.png`.
+
+Still open: applying a resolution writes only the in-memory model; the merge
+dialog is an in-page panel, not a modal; no per-hunk conflict navigation.
