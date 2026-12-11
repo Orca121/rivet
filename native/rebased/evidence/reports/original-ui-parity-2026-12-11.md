@@ -158,3 +158,9 @@ clipping. The Log table uses the sampled `#1d2336` background.
 Screenshot: `evidence/screenshots/rust-log-aligned-2026-12-12.png`.
 
 Still open: real graph lanes, column resizing, branch tree and filter popups.
+
+## Log parent data, 2026-12-12
+
+`CommitSummary` now carries the parent object IDs, read in the same `git log`
+record as the author fields. This is the input the OpenIDEA lane algorithm
+needs; the UI still draws a placeholder graph until the lane layout is ported.

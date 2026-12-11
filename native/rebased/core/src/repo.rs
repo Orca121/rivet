@@ -89,6 +89,8 @@ pub struct CommitSummary {
     pub author_name: String,
     /// Author date in strict ISO 8601 form.
     pub author_time: String,
+    /// Parent object IDs, first parent first.
+    pub parents: Vec<String>,
 }
 
 /// One commit with its message body, parents, and changed paths.
@@ -707,7 +709,7 @@ impl RepositorySession {
     }
 
     fn commit_summary(&self, oid: &str) -> Result<CommitSummary, RepoError> {
-        let args = ["log", "-1", "--format=%H%x1f%h%x1f%s%x1f%an%x1f%aI", "--end-of-options", oid];
+        let args = ["log", "-1", "--format=%H%x1f%h%x1f%s%x1f%an%x1f%aI%x1f%P", "--end-of-options", oid];
         let output = run_git(&self.path, &args)?;
         let mut commits = parse_log(&String::from_utf8_lossy(&output))?;
         if commits.len() != 1 {
@@ -773,7 +775,7 @@ fn log_args(start: &str, skip: usize, limit: usize) -> Vec<String> {
     vec![
         "log".to_string(),
         "-z".to_string(),
-        "--format=%H%x1f%h%x1f%s%x1f%an%x1f%aI%x1e".to_string(),
+        "--format=%H%x1f%h%x1f%s%x1f%an%x1f%aI%x1f%P%x1e".to_string(),
         format!("--skip={skip}"),
         format!("--max-count={limit}"),
         start.to_string(),
@@ -838,7 +840,8 @@ fn parse_log(text: &str) -> Result<Vec<CommitSummary>, RepoError> {
             continue;
         }
         let mut fields = record.split('\u{1f}');
-        let (Some(oid), Some(short_oid), Some(subject), Some(author_name), Some(author_time), None) = (
+        let (Some(oid), Some(short_oid), Some(subject), Some(author_name), Some(author_time), Some(parents), None) = (
+            fields.next(),
             fields.next(),
             fields.next(),
             fields.next(),
@@ -854,6 +857,7 @@ fn parse_log(text: &str) -> Result<Vec<CommitSummary>, RepoError> {
             subject: subject.to_string(),
             author_name: author_name.to_string(),
             author_time: author_time.to_string(),
+            parents: parents.split_whitespace().map(str::to_string).collect(),
         });
     }
     Ok(commits)
@@ -1096,7 +1100,7 @@ mod tests {
         assert_eq!(all[0].author_name, "Maintainer");
         assert_eq!(all[2].subject, "first commit");
 
-        let raw = raw_git(dir.path(), &["log", "--format=%H%x1f%h%x1f%s%x1f%an%x1f%aI%x1e", "HEAD"]);
+        let raw = raw_git(dir.path(), &["log", "--format=%H%x1f%h%x1f%s%x1f%an%x1f%aI%x1f%P%x1e", "HEAD"]);
         assert!(raw.contains('\u{1e}'), "the record marker separates the commits");
         let expected: Vec<String> = raw
             .split('\u{1e}')
@@ -1107,8 +1111,13 @@ mod tests {
             expected,
             all.iter()
                 .map(|commit| format!(
-                    "{}\u{1f}{}\u{1f}{}\u{1f}{}\u{1f}{}",
-                    commit.oid, commit.short_oid, commit.subject, commit.author_name, commit.author_time
+                    "{}\u{1f}{}\u{1f}{}\u{1f}{}\u{1f}{}\u{1f}{}",
+                    commit.oid,
+                    commit.short_oid,
+                    commit.subject,
+                    commit.author_name,
+                    commit.author_time,
+                    commit.parents.join(" ")
                 ))
                 .collect::<Vec<_>>()
         );
