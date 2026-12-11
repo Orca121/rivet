@@ -127,3 +127,24 @@ Known gaps in this pass:
 - Date shows only the day, not the time.
 - The graph column is a flat marker, not the real lane graph.
 - No column resizing, sorting, branch pane or filter popups.
+
+## IntelliJ palette pass, 2026-12-11
+
+The shell now uses colours sampled from the 1.1.24 screenshots:
+
+| Token | Value | Use |
+|---|---|---|
+| app background | `#191a1c` | frame and commit pane |
+| panel | `#26282c` | top bar, stripe, status bar, table header |
+| log background | `#1d2336` | Log table |
+| text | `#d1d3d9` | primary text |
+| muted | `#8c8f95` | secondary text |
+| border | `#40434a` | separators |
+| selection | `#2a4371` | selected row |
+| accent | `#3871e1` | primary action and active icon |
+
+The sampled values match Jewel's New UI palette and OpenIDEA's `DESIGN.md`.
+Screenshot: `evidence/screenshots/rust-shell-palette-2026-12-11.png`.
+
+The header and row columns are still not aligned; the next pass takes the
+column/box model from IntelliJ's table header and the OpenIDEA log CSS.

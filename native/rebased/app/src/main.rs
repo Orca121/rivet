@@ -3270,8 +3270,8 @@ impl RootView {
                     .h(px(40.0))
                     .px_3()
                     .gap_2()
-                    .bg(rgb(0x2b2d30))
-                    .child(div().w(px(18.0)).text_color(rgb(0x3574f0)).child("◆"))
+                    .bg(rgb(0x26282c))
+                    .child(div().w(px(18.0)).text_color(rgb(0x3871e1)).child("◆"))
                     .child(
                         div()
                             .id("shell-project")
@@ -3304,7 +3304,7 @@ impl RootView {
                     .child(Self::shell_icon("⚙", Surface::Settings, self.surface == Surface::Settings, cx))
                     .child(Self::shell_icon("◉", Surface::GitHub, self.surface == Surface::GitHub, cx)),
             )
-            .child(div().h(px(1.0)).w_full().bg(rgb(0x393b40)))
+            .child(div().h(px(1.0)).w_full().bg(rgb(0x40434a)))
     }
 
     fn shell_icon(label: &'static str, target: Surface, active: bool, cx: &Context<Self>) -> impl IntoElement {
@@ -3318,8 +3318,8 @@ impl RootView {
             .rounded_sm()
             .cursor_pointer()
             .text_sm()
-            .text_color(if active { rgb(0xffffff) } else { rgb(0x9da0a8) })
-            .bg(if active { rgb(0x3574f0) } else { rgb(0x2b2d30) })
+            .text_color(if active { rgb(0xffffff) } else { rgb(0x8c8f95) })
+            .bg(if active { rgb(0x3871e1) } else { rgb(0x26282c) })
             .child(label)
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.set_surface(target, cx);
@@ -3335,7 +3335,7 @@ impl RootView {
             .h_full()
             .py_2()
             .gap_1()
-            .bg(rgb(0x2b2d30))
+            .bg(rgb(0x26282c))
             .child(Self::shell_icon("◈", Surface::Status, self.surface == Surface::Status, cx))
             .child(Self::shell_icon("▤", Surface::Project, self.surface == Surface::Project, cx))
             .child(Self::shell_icon("⎇", Surface::Branches, self.surface == Surface::Branches, cx))
@@ -3359,7 +3359,7 @@ impl RootView {
             .flex()
             .flex_col()
             .w_full()
-            .child(div().h(px(1.0)).w_full().bg(rgb(0x393b40)))
+            .child(div().h(px(1.0)).w_full().bg(rgb(0x40434a)))
             .child(
                 div()
                     .flex()
@@ -3367,9 +3367,9 @@ impl RootView {
                     .h(px(24.0))
                     .px_2()
                     .gap_3()
-                    .bg(rgb(0x2b2d30))
+                    .bg(rgb(0x26282c))
                     .text_xs()
-                    .text_color(rgb(0x9da0a8))
+                    .text_color(rgb(0x8c8f95))
                     .child(
                         div()
                             .id("status-bar-branch")
@@ -3441,7 +3441,7 @@ impl RootView {
                             .px_2()
                             .py_1()
                             .cursor_pointer()
-                            .bg(if selected { rgb(0x2e436e) } else { rgb(0x1e1f22) })
+                            .bg(if selected { rgb(0x2a4371) } else { rgb(0x191a1c) })
                             .text_xs()
                             .text_color(color)
                             .child("☐")
@@ -3473,7 +3473,7 @@ impl RootView {
                             .px_2()
                             .py_1()
                             .cursor_pointer()
-                            .bg(if selected { rgb(0x2e436e) } else { rgb(0x1e1f22) })
+                            .bg(if selected { rgb(0x2a4371) } else { rgb(0x191a1c) })
                             .text_xs()
                             .text_color(rgb(0x4ec9b0))
                             .child("☐")
@@ -3505,7 +3505,7 @@ impl RootView {
             .w(px(240.0))
             .flex_none()
             .h_full()
-            .bg(rgb(0x1e1f22))
+            .bg(rgb(0x191a1c))
             .child(
                 div()
                     .flex()
@@ -3516,10 +3516,10 @@ impl RootView {
                     .text_sm()
                     .child("Commit")
                     .child(div().flex_1())
-                    .child(div().text_color(rgb(0x9da0a8)).child("↻"))
-                    .child(div().text_color(rgb(0x9da0a8)).child("⇅")),
+                    .child(div().text_color(rgb(0x8c8f95)).child("↻"))
+                    .child(div().text_color(rgb(0x8c8f95)).child("⇅")),
             )
-            .child(div().h(px(1.0)).w_full().bg(rgb(0x393b40)))
+            .child(div().h(px(1.0)).w_full().bg(rgb(0x40434a)))
             .child(
                 div()
                     .flex()
@@ -3532,22 +3532,22 @@ impl RootView {
                             .px_2()
                             .py_1()
                             .text_xs()
-                            .text_color(rgb(0x9da0a8))
+                            .text_color(rgb(0x8c8f95))
                             .child(format!("Changes {}", self.git.status_changes.len())),
                     )
                     .child(div().flex_1().min_h_0().child(changes))
-                    .child(div().h(px(1.0)).w_full().bg(rgb(0x393b40)))
+                    .child(div().h(px(1.0)).w_full().bg(rgb(0x40434a)))
                     .child(
                         div()
                             .px_2()
                             .py_1()
                             .text_xs()
-                            .text_color(rgb(0x9da0a8))
+                            .text_color(rgb(0x8c8f95))
                             .child(format!("Unversioned Files {}", self.git.status_untracked.len())),
                     )
                     .child(div().h(px(110.0)).flex_none().min_h_0().child(untracked)),
             )
-            .child(div().h(px(1.0)).w_full().bg(rgb(0x393b40)))
+            .child(div().h(px(1.0)).w_full().bg(rgb(0x40434a)))
             .child(
                 div()
                     .flex()
@@ -3555,7 +3555,7 @@ impl RootView {
                     .px_2()
                     .py_1()
                     .text_xs()
-                    .text_color(rgb(0x9da0a8))
+                    .text_color(rgb(0x8c8f95))
                     .child("□ Amend last commit"),
             )
             .child(
@@ -3566,7 +3566,7 @@ impl RootView {
                     .h(px(72.0))
                     .p_2()
                     .border_1()
-                    .border_color(rgb(0x393b40))
+                    .border_color(rgb(0x40434a))
                     .rounded_sm()
                     .text_xs()
                     .text_color(message_color)
@@ -3591,7 +3591,7 @@ impl RootView {
                             .px_3()
                             .py_1()
                             .rounded_sm()
-                            .bg(rgb(0x3574f0))
+                            .bg(rgb(0x3871e1))
                             .text_xs()
                             .text_color(rgb(0xffffff))
                             .cursor_pointer()
@@ -3607,7 +3607,7 @@ impl RootView {
                             .px_3()
                             .py_1()
                             .rounded_sm()
-                            .bg(rgb(0x393b40))
+                            .bg(rgb(0x40434a))
                             .text_xs()
                             .cursor_pointer()
                             .child("Commit and Push…")
@@ -3633,8 +3633,8 @@ impl RootView {
             .flex_col()
             .h(px(150.0))
             .flex_none()
-            .bg(rgb(0x1e1f22))
-            .child(div().h(px(1.0)).w_full().bg(rgb(0x393b40)))
+            .bg(rgb(0x191a1c))
+            .child(div().h(px(1.0)).w_full().bg(rgb(0x40434a)))
             .child(
                 div()
                     .flex()
@@ -3643,11 +3643,11 @@ impl RootView {
                     .px_2()
                     .gap_2()
                     .text_xs()
-                    .text_color(rgb(0x9da0a8))
-                    .child(div().text_color(rgb(0x3574f0)).child("Git"))
+                    .text_color(rgb(0x8c8f95))
+                    .child(div().text_color(rgb(0x3871e1)).child("Git"))
                     .child("Local"),
             )
-            .child(div().h(px(1.0)).w_full().bg(rgb(0x393b40)))
+            .child(div().h(px(1.0)).w_full().bg(rgb(0x40434a)))
             .child(
                 div()
                     .flex()
@@ -3663,7 +3663,7 @@ impl RootView {
                         self.git.status.len(),
                         self.git.repo_path.display()
                     ))
-                    .child(div().text_color(rgb(0x9da0a8)).child(note)),
+                    .child(div().text_color(rgb(0x8c8f95)).child(note)),
             )
     }
 
@@ -3697,7 +3697,7 @@ impl RootView {
             .overflow_hidden()
             .p_1()
             .gap_1()
-            .bg(rgb(0x1e1f22));
+            .bg(rgb(0x191a1c));
         if let Some(note) = &self.startup_note {
             container = container.child(div().text_xs().text_color(rgb(0xdcdcaa)).child(note.clone()));
         }
@@ -4909,7 +4909,7 @@ impl RootView {
                             .gap_2()
                             .text_xs()
                             .cursor_pointer()
-                            .bg(if selected { rgb(0x2e436e) } else { rgb(0x1e1f22) })
+                            .bg(if selected { rgb(0x2a4371) } else { rgb(0x191a1c) })
                             .child(div().w(px(14.0)).text_color(rgb(0x6a9955)).child(if selected { "●" } else { "│" }))
                             .child(
                                 div()
@@ -4922,10 +4922,10 @@ impl RootView {
                             .child(
                                 div()
                                     .w(px(76.0))
-                                    .text_color(rgb(0x9da0a8))
+                                    .text_color(rgb(0x8c8f95))
                                     .child(clip_text(&commit.author_name, 10)),
                             )
-                            .child(div().w(px(96.0)).text_color(rgb(0x9da0a8)).child(clip_text(&date, 16)))
+                            .child(div().w(px(96.0)).text_color(rgb(0x8c8f95)).child(clip_text(&date, 16)))
                             .child(div().w(px(56.0)).text_color(rgb(0x569cd6)).child(commit.short_oid.clone()))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.git.load_commit(global);
@@ -5033,8 +5033,9 @@ impl RootView {
                             .flex_none()
                             .flex()
                             .flex_col()
+                            .bg(rgb(0x1d2336))
                             .border_1()
-                            .border_color(rgb(0x3c3c3c))
+                            .border_color(rgb(0x40434a))
                             .child(
                                 div()
                                     .flex()
@@ -5042,16 +5043,16 @@ impl RootView {
                                     .h(px(24.0))
                                     .px_2()
                                     .gap_2()
-                                    .bg(rgb(0x2b2d30))
+                                    .bg(rgb(0x26282c))
                                     .text_xs()
-                                    .text_color(rgb(0x9da0a8))
+                                    .text_color(rgb(0x8c8f95))
                                     .child(div().w(px(12.0)).flex_none().child(""))
                                     .child(div().w(px(128.0)).flex_none().child("Subject"))
                                     .child(div().w(px(58.0)).flex_none().child("Author"))
                                     .child(div().w(px(88.0)).flex_none().child("Date"))
                                     .child(div().w(px(52.0)).flex_none().child("Hash")),
                             )
-                            .child(div().h(px(1.0)).w_full().bg(rgb(0x393b40)))
+                            .child(div().h(px(1.0)).w_full().bg(rgb(0x40434a)))
                             .child(list),
                     )
                     .child(
