@@ -134,9 +134,9 @@ pub fn pull_request_text(repository: &str, number: &str) -> Result<String, Strin
             "--repo",
             repository,
             "--json",
-            "number,title,state,body,author,url,comments,reviews,mergeable,mergeStateStatus,reviewDecision,statusCheckRollup,headRefName,baseRefName",
+            "number,title,state,body,author,url,comments,reviews,files,commits,mergeable,mergeStateStatus,reviewDecision,statusCheckRollup,headRefName,baseRefName",
             "--jq",
-            r##"("#\(.number) \(.title)\nstate: \(.state) author: \(.author.login)\nhead: \(.headRefName) -> base: \(.baseRefName)\nreview: \(.reviewDecision // "-") mergeable: \(.mergeable) merge state: \(.mergeStateStatus)\nchecks: \([.statusCheckRollup[]? | "\(.name):\(.conclusion // .state)"] | join(", "))\n\(.url)\n\n\(.body)\n\nreviews: \(.reviews | length)\n" + ([.reviews[] | "--- review \(.state) by \(.author.login):\n\(.body)"] | join("\n")) + "\n\ncomments: \(.comments | length)\n" + ([.comments[] | "--- \(.author.login):\n\(.body)"] | join("\n")))"##,
+            r##"("#\(.number) \(.title)\nstate: \(.state) author: \(.author.login)\nhead: \(.headRefName) -> base: \(.baseRefName)\nreview: \(.reviewDecision // "-") mergeable: \(.mergeable) merge state: \(.mergeStateStatus)\nchecks: \([.statusCheckRollup[]? | "\(.name):\(.conclusion // .state)"] | join(", "))\n\(.url)\n\n\(.body)\n\nreviews: \(.reviews | length)\n" + ([.reviews[] | "--- review \(.state) by \(.author.login):\n\(.body)"] | join("\n")) + "\n\ncomments: \(.comments | length)\n" + ([.comments[] | "--- \(.author.login):\n\(.body)"] | join("\n")) + "\n\nfiles: \(.files | length)\n" + ([.files[] | "\(.path) +\(.additions) -\(.deletions)"] | join("\n")) + "\n\ncommits: \(.commits | length)\n" + ([.commits[] | "\(.oid[0:7]) \(.messageHeadline)"] | join("\n")))"##,
         ])
         .env("GH_PROMPT_DISABLED", "1")
         .output()

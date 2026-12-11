@@ -29,6 +29,7 @@ use std::process::Command;
 use std::time::Instant;
 
 mod github;
+mod gitlab;
 
 use gpui::{
     div, prelude::*, px, rgb, size, uniform_list, App, Application, Bounds, Context, FocusHandle, Focusable, KeyDownEvent, ScrollHandle,
@@ -64,6 +65,7 @@ enum Surface {
     Bookmarks,
     Tags,
     GitHub,
+    GitLab,
     Credentials,
     Settings,
     WriteDiff,
@@ -453,6 +455,11 @@ struct GitPanel {
     github_pending_title: Option<String>,
     github_show_diff: bool,
     github_state: String,
+    gitlab_project: Option<String>,
+    gitlab_mrs: Vec<gitlab::MergeRequest>,
+    gitlab_selected: Option<usize>,
+    gitlab_detail: String,
+    gitlab_note: Option<String>,
 }
 
 impl GitPanel {
@@ -532,6 +539,11 @@ impl GitPanel {
             github_pending_title: None,
             github_show_diff: false,
             github_state: "all".to_string(),
+            gitlab_project: None,
+            gitlab_mrs: Vec::new(),
+            gitlab_selected: None,
+            gitlab_detail: String::new(),
+            gitlab_note: None,
         }
     }
 
@@ -548,12 +560,10 @@ impl GitPanel {
                 panel.text_index = Some(repo_index_path(path));
                 panel.text_index_ready = panel.text_index.as_ref().is_some_and(|index| index.exists());
                 panel.bookmarks = Bookmarks::open(&repo_bookmarks_path(path)).ok();
-                panel.github_repo = list_remotes(path).ok().and_then(|remotes| {
-                    remotes
-                        .iter()
-                        .find(|remote| remote.direction == "fetch")
-                        .and_then(|remote| github::repository_from_remote(&remote.url))
-                });
+                let remotes = list_remotes(path).unwrap_or_default();
+                let fetch_remote = remotes.iter().find(|remote| remote.direction == "fetch");
+                panel.github_repo = fetch_remote.and_then(|remote| github::repository_from_remote(&remote.url));
+                panel.gitlab_project = fetch_remote.and_then(|remote| gitlab::project_from_remote(&remote.url));
             }
             Err(error) => panel.error = Some(error.to_string()),
         }
@@ -837,6 +847,7 @@ impl GitPanel {
             ("Blame", Surface::Blame),
             ("File history", Surface::History),
             ("GitHub", Surface::GitHub),
+            ("GitLab", Surface::GitLab),
             ("Settings", Surface::Settings),
             ("Credentials", Surface::Credentials),
             ("Editor", Surface::Editor),
@@ -1112,6 +1123,48 @@ impl GitPanel {
             }
             Err(error) => self.github_note = Some(format!("GitHub: {error}")),
         }
+    }
+
+    fn load_gitlab(&mut self) {
+        let Some(project) = self.gitlab_project.clone() else {
+            self.gitlab_mrs.clear();
+            self.gitlab_selected = None;
+            self.gitlab_detail.clear();
+            self.gitlab_note = Some("No gitlab.com remote in this repository.".to_string());
+            return;
+        };
+        match gitlab::list_merge_requests(&project) {
+            Ok(requests) => {
+                self.gitlab_mrs = requests;
+                self.gitlab_selected = if self.gitlab_mrs.is_empty() { None } else { Some(0) };
+                self.gitlab_note = None;
+                self.load_gitlab_detail();
+            }
+            Err(error) => {
+                self.gitlab_mrs.clear();
+                self.gitlab_selected = None;
+                self.gitlab_detail.clear();
+                self.gitlab_note = Some(format!("GitLab: {error}"));
+            }
+        }
+    }
+
+    fn load_gitlab_detail(&mut self) {
+        let Some(project) = self.gitlab_project.clone() else {
+            return;
+        };
+        let Some(index) = self.gitlab_selected else {
+            self.gitlab_detail.clear();
+            return;
+        };
+        let Some(request) = self.gitlab_mrs.get(index).cloned() else {
+            self.gitlab_detail.clear();
+            return;
+        };
+        self.gitlab_detail = match gitlab::merge_request_text(&project, &request.iid) {
+            Ok(text) => text,
+            Err(error) => format!("GitLab: {error}"),
+        };
     }
 
     fn review_selected_pr(&mut self, body: &str) {
@@ -2048,6 +2101,7 @@ impl RootView {
             Surface::Bookmarks => self.git.load_bookmark_preview(),
             Surface::Tags => self.git.load_tags(),
             Surface::GitHub => self.git.load_github(),
+            Surface::GitLab => self.git.load_gitlab(),
             Surface::Credentials => self.git.load_credentials(),
             _ => {}
         }
@@ -2117,6 +2171,9 @@ impl RootView {
                     self.input = Some(InputKind::GitHubReview);
                     self.input_text.clear();
                     cx.notify();
+                } else if self.surface == Surface::GitLab {
+                    self.git.load_gitlab();
+                    cx.notify();
                 } else if self.surface == Surface::CommitLog {
                     self.git.revert_selected();
                     cx.notify();
@@ -2156,7 +2213,8 @@ impl RootView {
                     Surface::Multi => Surface::Bookmarks,
                     Surface::Bookmarks => Surface::Tags,
                     Surface::Tags => Surface::GitHub,
-                    Surface::GitHub => Surface::Credentials,
+                    Surface::GitHub => Surface::GitLab,
+                    Surface::GitLab => Surface::Credentials,
                     Surface::Credentials => Surface::Settings,
                     _ => Surface::Status,
                 };
@@ -2399,6 +2457,7 @@ impl RootView {
                 | Surface::Bookmarks
                 | Surface::Tags
                 | Surface::GitHub
+                | Surface::GitLab
                 | Surface::Credentials
                 | Surface::Settings
                 | Surface::WriteDiff
@@ -2910,6 +2969,15 @@ impl RootView {
                 self.git.load_github_detail();
                 cx.notify();
             }
+            Surface::GitLab => {
+                if self.git.gitlab_mrs.is_empty() {
+                    return;
+                }
+                let current = self.git.gitlab_selected.unwrap_or(0) as isize;
+                self.git.gitlab_selected = Some((current + delta).clamp(0, self.git.gitlab_mrs.len() as isize - 1) as usize);
+                self.git.load_gitlab_detail();
+                cx.notify();
+            }
             _ => {}
         }
     }
@@ -3038,6 +3106,14 @@ impl RootView {
                 }
                 self.git.github_selected = Some(if to_end { self.git.github_prs.len() - 1 } else { 0 });
                 self.git.load_github_detail();
+                cx.notify();
+            }
+            Surface::GitLab => {
+                if self.git.gitlab_mrs.is_empty() {
+                    return;
+                }
+                self.git.gitlab_selected = Some(if to_end { self.git.gitlab_mrs.len() - 1 } else { 0 });
+                self.git.load_gitlab_detail();
                 cx.notify();
             }
             _ => {}
@@ -3231,12 +3307,15 @@ impl RootView {
                     ))
                     .child(Self::surface_button("Multi", Surface::Multi, self.surface == Surface::Multi, cx)),
             )
-            .child(div().flex().items_center().gap_2().w_full().child(Self::surface_button(
-                "GitHub",
-                Surface::GitHub,
-                self.surface == Surface::GitHub,
-                cx,
-            )))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .w_full()
+                    .child(Self::surface_button("GitHub", Surface::GitHub, self.surface == Surface::GitHub, cx))
+                    .child(Self::surface_button("GitLab", Surface::GitLab, self.surface == Surface::GitLab, cx)),
+            )
     }
 
     fn log_list(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -3380,6 +3459,9 @@ impl RootView {
             }
             Surface::GitHub => {
                 container = container.child(self.github_panel(cx));
+            }
+            Surface::GitLab => {
+                container = container.child(self.gitlab_panel(cx));
             }
             Surface::Editor => {
                 container = container.child(self.editor_panel(cx));
@@ -4358,6 +4440,97 @@ impl RootView {
                         .child(detail),
                 ),
         )
+    }
+
+    fn gitlab_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let project = self
+            .git
+            .gitlab_project
+            .clone()
+            .unwrap_or_else(|| "no gitlab.com remote".to_string());
+        let mut list = div().flex().flex_col().gap_1();
+        if self.git.gitlab_mrs.is_empty() {
+            list = list.child(
+                div()
+                    .text_sm()
+                    .text_color(rgb(0x808080))
+                    .child("No merge request. Set GITLAB_TOKEN for private projects."),
+            );
+        }
+        for (index, request) in self.git.gitlab_mrs.iter().enumerate() {
+            let selected = self.git.gitlab_selected == Some(index);
+            list = list.child(
+                div()
+                    .id(index)
+                    .px_2()
+                    .py_1()
+                    .text_xs()
+                    .bg(if selected { rgb(0x094771) } else { rgb(0x1e1e1e) })
+                    .child(format!(
+                        "!{} {} — {} ({} {}) {}→{}",
+                        request.iid, request.title, request.author, request.state, request.draft, request.source, request.target
+                    ))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.git.gitlab_selected = Some(index);
+                        this.git.load_gitlab_detail();
+                        cx.notify();
+                    })),
+            );
+        }
+        let mut detail = div().flex().flex_col();
+        for line in self.git.gitlab_detail.lines() {
+            detail = detail.child(div().px_2().text_xs().child(line.to_string()));
+        }
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .gap_2()
+            .child(
+                div()
+                    .text_sm()
+                    .child(format!("GitLab — {project} — {} merge request(s)", self.git.gitlab_mrs.len())),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(0x808080))
+                    .child("Up/Down selects · r refresh · Esc back · public API, or GITLAB_TOKEN for private projects"),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(0x808080))
+                    .child(self.git.gitlab_note.clone().unwrap_or_default()),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .flex_1()
+                    .min_h_0()
+                    .gap_2()
+                    .child(
+                        div()
+                            .id("gitlab-list")
+                            .w(px(420.0))
+                            .flex_none()
+                            .border_1()
+                            .border_color(rgb(0x3c3c3c))
+                            .child(list),
+                    )
+                    .child(
+                        div()
+                            .id("gitlab-detail")
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_y_scroll()
+                            .border_1()
+                            .border_color(rgb(0x3c3c3c))
+                            .child(detail),
+                    ),
+            )
     }
 
     fn status_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {

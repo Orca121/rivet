@@ -12,7 +12,7 @@ The original JVM application remains the default release until M6.
 - `app` renders the GPUI surfaces: welcome and clone, status, log, commit,
   diff, merge, branches, stash, shelf, blame, file history, search, rebase,
   project view, local history, bookmarks, tags, credentials, settings, multi
-  repository and GitHub pull requests.
+  repository, GitHub pull requests and read-only GitLab merge requests.
 - `app/src/github.rs` uses the `gh` CLI for pull requests. It does not store a
   token. `core/src/bin/probe.rs` measures memory and frame times.
 
@@ -35,7 +35,8 @@ Run these commands from `native/rebased/`.
 
 - `cargo test -p rebased-core --lib` runs 190 tests; one network test is
   ignored by default.
-- `cargo test -p rebased-app` runs 7 tests.
+- `cargo test -p rebased-app` runs 10 tests; the GitLab network test is
+  ignored by default.
 - `cargo fmt --check` checks the format.
 - `cargo tree -e features` prints the dependency tree.
 - `cargo deny check` checks licences, advisories and bans.
