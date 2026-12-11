@@ -1,0 +1,87 @@
+# Original UI baseline and parity matrix, 2026-12-11
+
+This report freezes the original UI at the installed Rebased 1.1.24 build and
+lists the gap to the Rust GPUI client. The product is earlier than the 1.1.25
+asset named in `BASELINE_DEBT.md`; see `original-p4-2026-12-11.md`.
+
+## Capture environment
+
+| Item | Value |
+|---|---|
+| Product | Rebased 1.1.24, build `263.7307.SNAPSHOT` |
+| Executable SHA-256 | `1b308fae4b2f2a83677666facb9a2071f88ca31144960cba25d360965c048fea` |
+| Host | Windows 11, x64, physical 2880 by 1800, Windows scale 200 percent |
+| Window capture | 2880 by 1704 physical, about 1440 by 852 logical |
+| Theme | default dark |
+| Repository | `D:\m0-baseline\fixtures\p4-repo`, except the merge captures |
+| Merge fixture | `D:\m0-baseline\fixtures\ui-merge`, conflict left unresolved |
+
+## Screenshot manifest
+
+| File | State |
+|---|---|
+| `01-welcome.png` | Welcome page, recent projects, version footer |
+| `02-status.png` | Commit tool window: Changes and Log side by side |
+| `03-log-editor.png` | Log opened in the editor area |
+| `04-log-toolwindow.png` | Log tool window, branch pane, details and Git console |
+| `05-commit-detail.png` | Log table with a commit selected and the details pane |
+| `06-commit-dialog.png` | Commit panel: changes tree, Amend, message, Commit and Push |
+| `07-branches.png` | Branch popup and context menu, Git console visible |
+| `08-diff.png` | Repository Diff editor: side-by-side with gutter |
+| `09-merge-conflict.png` | Conflicted file with the unresolved-conflict banner |
+| `09-merge-editor.png` | Merge Revisions dialog: Local, Result, Remote, conflict actions |
+| `10-search-everywhere.png` | Search Everywhere with All, Files, Symbols, Actions and Text tabs |
+| `11-settings.png` | Settings, Version Control, Log page |
+| `12-terminal.png` | Built-in Terminal tool window at the repository root |
+
+## Product shape
+
+The original is an IntelliJ shell with a Git tool window, not a set of
+full-window pages:
+
+- top bar: project selector, branch, update, run and search/settings icons
+- left tool-window stripe
+- bottom status bar
+- Git tool window: Commit pane, Log table, commit details, Git console
+- editor tabs: Repository Diff and file editors
+
+## Parity matrix
+
+Severity: **P1** blocks daily use; **P2** blocks visual parity; **P3** polish.
+
+| Area | Original | Rust now | Gap |
+|---|---|---|---|
+| Shell | IntelliJ chrome, tool-window stripe, status bar | Custom surface tab rows | P1/P2. Need a shell layer before page work |
+| Welcome | Recent projects, actions, version footer | Text list and key hints | P2 |
+| Status/Commit | Commit pane beside Log: Changes tree, checkboxes, Amend, message, Commit/Push, console | Separate Status full-window list and Commit surface | P1. Commit pane and console are absent |
+| Log | Table with graph, Author/Date/Hash columns, branch tree, filters, toolbar | Simplified list; `/` filter; no graph/columns | P1/P2. Needs table model and graph column |
+| Commit detail | Right details pane with metadata and files | Commit detail/diff surfaces | P2. Layout and metadata differ |
+| Diff | Side-by-side editor with gutter and change arrows | Unified text panel | P1/P2. Needs side-by-side viewer |
+| Merge | Three-pane Merge Revisions dialog, Apply Left/Right, Apply Changes | Stacked text with Accept ours/theirs/base | P1. Needs three panes and conflict navigation |
+| Branches | Branch tree popup with actions | Branches list surface | P2 |
+| Search Everywhere | Tabs All/Files/Symbols/Actions/Text, include non-project | Ranked single list | P2 |
+| Settings | IntelliJ settings tree and per-page controls | Three custom toggles | P2. Needs tree and Git/Log page |
+| Terminal | Built-in PTY terminal, Local tab | Absent | P1, blocked on a PTY dependency |
+| Git console | Command log inside Git tool window | Absent | P2 |
+| Editor tabs | File tabs and diff tabs | Demo editor only | P2 |
+
+**Pixel parity is not met.** The Rust client is a functional set of surfaces
+with a different shell.
+
+## Suggested order
+
+1. **Shell**: top bar, left stripe, bottom status bar, resizable content host.
+2. **Git tool window**: Commit pane + Log table + details + Git console. This
+   covers Status, Log, Commit and commit detail in one layout.
+3. **Side-by-side Diff** with shared row model and gutter.
+4. **Merge Revisions** three-pane dialog.
+5. **Branches, Settings, Search Everywhere** page parity.
+6. **Terminal** after the PTY dependency and licence review.
+7. Welcome, editor tabs and polish.
+
+## Next evidence
+
+- Extract the original icons and colour tokens from the Rebased installation
+  before shell work, so parity does not use guessed assets.
+- Capture the Rust client at the same 200 percent scale and window size for
+  side-by-side comparison.
