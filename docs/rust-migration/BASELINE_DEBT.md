@@ -1,7 +1,9 @@
 # Original baseline debt
 
 This file records the missing original measurements and their deadline.
-The guide requires the original and Rust numbers on the same machine.
+The guide requires the original and Rust numbers on the same machine. The
+installed oracle is 1.1.24; the 1.1.25 asset is a separate download and does
+not match the recorded P4 build.
 
 ## Status
 
@@ -21,9 +23,9 @@ These rows stay `blocked_original_baseline` until the original numbers exist.
 
 | Item | Value |
 |---|---|
-| Product | Rebased 1.1.25, `rebased.win.zip` |
-| Asset SHA-256 | `da3001b104e28c3a6282763a015ee1a0e6ffecfa02ea3606b59e22c2a6622a82` |
-| Release commit | `0ce83f16ff6762b74d2e46826fe069d7eed38c61` |
+| Product | Rebased **1.1.24**, build `263.7307.SNAPSHOT` (installed oracle) |
+| Executable SHA-256 | `1b308fae4b2f2a83677666facb9a2071f88ca31144960cba25d360965c048fea` |
+| 1.1.25 asset | `rebased.win.zip`, SHA-256 `da3001b104e28c3a6282763a015ee1a0e6ffecfa02ea3606b59e22c2a6622a82`; not the measured build |
 | Oracle commit | `578a2c695f5f8696fbc2da4754474493e6e918eb` |
 | Fixture | `D:/m0-baseline/fixtures/p4-repo`, 2,000 commits; manifest matches the 2026-12-11 run |
 | Fixture manifest | `p4-repo.manifest.json`, work tree SHA-256 `24e614bf66f906494dde7871868eddba79d533f452fcb08fddfec2be96f82636` |
