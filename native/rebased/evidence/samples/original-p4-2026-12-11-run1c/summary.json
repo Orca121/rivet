@@ -1,0 +1,44 @@
+{
+  "exe": "D:\\software\\detachhead\\Rebased\\bin\\rebased64.exe",
+  "repo": "D:\\m0-baseline\\fixtures\\p4-repo",
+  "seconds": 60.0,
+  "first_titled_window_ms": 9669.7,
+  "first_main_window_ms": 9669.7,
+  "first_main_title": "p4-repo",
+  "trust_accepted_ms": null,
+  "windows": [
+    {
+      "hwnd": 1246576,
+      "pid": 27344,
+      "title": "p4-repo \u2013 Log",
+      "rect": [
+        20,
+        20,
+        1420,
+        832
+      ],
+      "elapsed_ms": 8284.373300004518,
+      "title_ms": 10706.804000015836
+    }
+  ],
+  "peak_working_set_bytes": 927072256,
+  "peak_private_bytes": 735338496,
+  "samples": 3131,
+  "screenshots": [
+    {
+      "delay_s": 0.5,
+      "elapsed_ms": 9669.740500015905,
+      "path": "shot-0.5s.png"
+    },
+    {
+      "delay_s": 2.0,
+      "elapsed_ms": 9669.740500015905,
+      "path": "shot-2.0s.png"
+    },
+    {
+      "delay_s": 5.0,
+      "elapsed_ms": 9669.740500015905,
+      "path": "shot-5.0s.png"
+    }
+  ]
+}

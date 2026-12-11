@@ -8,12 +8,13 @@ The guide requires the original and Rust numbers on the same machine.
 | Item | State |
 |---|---|
 | Original P0 frame time | not measured |
-| Original P4 cold start and first screen | not measured |
+| Original P4 cold start and first screen | **measured 2026-12-11: median 10,442.0 ms**; see `native/rebased/evidence/reports/original-p4-2026-12-11.md` |
 | Original P1 to P3 | not measured; M2 needs them |
 | Fixture and probe | committed |
 | Product build | Rebased 1.1.25 downloaded and checksum verified |
 
-Do not mark M1 P4 or P6 as passed. Do not mark M2 P1, P2 or P3 as passed.
+M1 P4 now has an original number. P6 still needs its differential. Do not mark
+M1 P6 as passed. Do not mark M2 P1, P2 or P3 as passed.
 These rows stay `blocked_original_baseline` until the original numbers exist.
 
 ## Frozen inputs
@@ -24,7 +25,7 @@ These rows stay `blocked_original_baseline` until the original numbers exist.
 | Asset SHA-256 | `da3001b104e28c3a6282763a015ee1a0e6ffecfa02ea3606b59e22c2a6622a82` |
 | Release commit | `0ce83f16ff6762b74d2e46826fe069d7eed38c61` |
 | Oracle commit | `578a2c695f5f8696fbc2da4754474493e6e918eb` |
-| Fixture | `D:/m0-baseline/fixtures/p4-repo`, 2,000 commits |
+| Fixture | `D:/m0-baseline/fixtures/p4-repo`, 2,000 commits; manifest matches the 2026-12-11 run |
 | Fixture manifest | `p4-repo.manifest.json`, work tree SHA-256 `24e614bf66f906494dde7871868eddba79d533f452fcb08fddfec2be96f82636` |
 | Probe | `native/rebased/evidence/tools/probe_original.py` |
 | Builder | `native/rebased/evidence/tools/build_fixture.py` |

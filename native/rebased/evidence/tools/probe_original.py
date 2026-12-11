@@ -238,27 +238,31 @@ def main() -> None:
             for window in windows():
                 if window["pid"] not in known_pids:
                     continue
-                if window["hwnd"] not in seen_windows:
-                    window = dict(window, elapsed_ms=elapsed_ms)
-                    seen_windows[window["hwnd"]] = window
-                    if first_any is None and window["title"]:
-                        first_any = window
-                    title = window["title"].lower()
-                    if args.accept_trust and trust_accepted_ms is None and "trust and open project" in title:
-                        if ImageGrab is not None:
-                            screenshot(window["hwnd"], out / "trust-dialog.png")
-                        user32.SetForegroundWindow(window["hwnd"])
-                        time.sleep(0.2)
-                        if args.trust_click:
-                            click(*args.trust_click)
-                        else:
-                            press_enter()
-                        trust_accepted_ms = elapsed_ms
-                    if first_main is None and repo_name.lower() in title and "trust and open project" not in title:
-                        first_main = window
-                        if ImageGrab is not None:
-                            for delay in (0.5, 2.0, 5.0):
-                                shots.append({"delay_s": delay, "hwnd": window["hwnd"], "elapsed_ms": elapsed_ms})
+                entry = seen_windows.get(window["hwnd"])
+                if entry is None:
+                    entry = dict(window, elapsed_ms=elapsed_ms)
+                    seen_windows[window["hwnd"]] = entry
+                elif entry["title"] != window["title"]:
+                    entry["title"] = window["title"]
+                    entry["title_ms"] = elapsed_ms
+                if first_any is None and window["title"]:
+                    first_any = dict(window, elapsed_ms=elapsed_ms)
+                title = window["title"].lower()
+                if args.accept_trust and trust_accepted_ms is None and "trust and open project" in title:
+                    if ImageGrab is not None:
+                        screenshot(window["hwnd"], out / "trust-dialog.png")
+                    user32.SetForegroundWindow(window["hwnd"])
+                    time.sleep(0.2)
+                    if args.trust_click:
+                        click(*args.trust_click)
+                    else:
+                        press_enter()
+                    trust_accepted_ms = elapsed_ms
+                if first_main is None and repo_name.lower() in title and "trust and open project" not in title:
+                    first_main = dict(window, elapsed_ms=elapsed_ms)
+                    if ImageGrab is not None:
+                        for delay in (0.5, 2.0, 5.0):
+                            shots.append({"delay_s": delay, "hwnd": window["hwnd"], "elapsed_ms": elapsed_ms})
 
             sample = {
                 "ms": round(elapsed_ms, 1),
