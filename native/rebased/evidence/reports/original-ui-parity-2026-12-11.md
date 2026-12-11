@@ -85,3 +85,26 @@ with a different shell.
   before shell work, so parity does not use guessed assets.
 - Capture the Rust client at the same 200 percent scale and window size for
   side-by-side comparison.
+
+## First shell pass, 2026-12-11
+
+Implemented in `app/src/main.rs`:
+
+- top bar with project, branch, search, settings and GitHub entry
+- left tool-window stripe with Git, Project, Branches, Log, Search, Bookmarks and Settings
+- bottom status bar with branch, Git, change count and repository path
+- Status now renders a Git workspace: Commit pane, Log table, details and a
+  Git console in one layout
+- window starts at 1440 by 900 logical; captured at 200 percent scale as
+  2910 by 1830 physical
+
+Screenshot: `evidence/screenshots/rust-shell-2026-12-11.png`.
+
+Remaining gaps in this pass:
+
+- Commit pane has one status list; no Changes/Unversioned folder trees.
+- Log table has no graph column, column headers, branch pane or filter popups.
+- The Log header spans the whole center column instead of the table width.
+- Left stripe uses glyphs, not the original icons.
+- Git console shows only the last note, not a command history.
+- Buttons and border colours are approximations of the original theme.

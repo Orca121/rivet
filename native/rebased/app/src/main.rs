@@ -317,7 +317,7 @@ fn main() {
         let _close_subscription = cx.on_window_closed(move |_| {
             let _ = std::fs::remove_file(&closed_marker);
         });
-        let bounds = Bounds::centered(None, size(px(1280.0), px(800.0)), cx);
+        let bounds = Bounds::centered(None, size(px(2880.0), px(1704.0)), cx);
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -556,6 +556,7 @@ impl GitPanel {
             Ok(session) => {
                 panel.session = Some(session);
                 panel.refresh();
+                panel.load_branches();
                 panel.local_history = LocalHistory::open(&repo_history_dir(path)).ok();
                 panel.snapshot_local("open");
                 panel.text_index = Some(repo_index_path(path));
@@ -3216,138 +3217,390 @@ impl RootView {
         cx.notify();
     }
 
-    fn surface_button(label: &'static str, target: Surface, active: bool, cx: &Context<Self>) -> impl IntoElement {
+    fn shell_top_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let project = self
+            .git
+            .repo_path
+            .file_name()
+            .map(|name| name.to_string_lossy().to_string())
+            .unwrap_or_else(|| "Rebased".to_string());
+        let branch = self
+            .git
+            .branches
+            .iter()
+            .find(|branch| branch.current)
+            .map(|branch| branch.name.clone())
+            .unwrap_or_else(|| "no branch".to_string());
         div()
-            .id(SharedString::from(label))
-            .px_2()
-            .cursor_pointer()
+            .flex()
+            .flex_col()
+            .w_full()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .h(px(40.0))
+                    .px_3()
+                    .gap_2()
+                    .bg(rgb(0x2b2d30))
+                    .child(div().w(px(18.0)).text_color(rgb(0x3574f0)).child("◆"))
+                    .child(
+                        div()
+                            .id("shell-project")
+                            .px_2()
+                            .py_1()
+                            .rounded_sm()
+                            .text_sm()
+                            .cursor_pointer()
+                            .child(project)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.set_surface(Surface::Welcome, cx);
+                            })),
+                    )
+                    .child(
+                        div()
+                            .id("shell-branch")
+                            .px_2()
+                            .py_1()
+                            .rounded_sm()
+                            .text_sm()
+                            .text_color(rgb(0xd4d4d4))
+                            .cursor_pointer()
+                            .child(format!("⎇ {branch}"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.set_surface(Surface::Branches, cx);
+                            })),
+                    )
+                    .child(div().flex_1())
+                    .child(Self::shell_icon("⌕", Surface::Search, self.surface == Surface::Search, cx))
+                    .child(Self::shell_icon("⚙", Surface::Settings, self.surface == Surface::Settings, cx))
+                    .child(Self::shell_icon("◉", Surface::GitHub, self.surface == Surface::GitHub, cx)),
+            )
+            .child(div().h(px(1.0)).w_full().bg(rgb(0x393b40)))
+    }
+
+    fn shell_icon(label: &'static str, target: Surface, active: bool, cx: &Context<Self>) -> impl IntoElement {
+        div()
+            .id(SharedString::from(format!("shell-icon-{label}")))
+            .w(px(28.0))
+            .h(px(28.0))
+            .flex()
+            .items_center()
+            .justify_center()
             .rounded_sm()
-            .bg(if active { rgb(0x0e639c) } else { rgb(0x333337) })
+            .cursor_pointer()
             .text_sm()
+            .text_color(if active { rgb(0xffffff) } else { rgb(0x9da0a8) })
+            .bg(if active { rgb(0x3574f0) } else { rgb(0x2b2d30) })
             .child(label)
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.set_surface(target, cx);
             }))
     }
 
-    fn toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn shell_stripe(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .w(px(44.0))
+            .h_full()
+            .py_2()
+            .gap_1()
+            .bg(rgb(0x2b2d30))
+            .child(Self::shell_icon("◈", Surface::Status, self.surface == Surface::Status, cx))
+            .child(Self::shell_icon("▤", Surface::Project, self.surface == Surface::Project, cx))
+            .child(Self::shell_icon("⎇", Surface::Branches, self.surface == Surface::Branches, cx))
+            .child(Self::shell_icon("▦", Surface::CommitLog, self.surface == Surface::CommitLog, cx))
+            .child(Self::shell_icon("⌕", Surface::Search, self.surface == Surface::Search, cx))
+            .child(Self::shell_icon("☰", Surface::Bookmarks, self.surface == Surface::Bookmarks, cx))
+            .child(div().flex_1())
+            .child(Self::shell_icon("⚙", Surface::Settings, self.surface == Surface::Settings, cx))
+    }
+
+    fn shell_status_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let branch = self
+            .git
+            .branches
+            .iter()
+            .find(|branch| branch.current)
+            .map(|branch| branch.name.clone())
+            .unwrap_or_else(|| "no branch".to_string());
+        let changed = self.git.status.len();
         div()
             .flex()
             .flex_col()
             .w_full()
-            .gap_1()
-            .px_2()
-            .py_1()
-            .bg(rgb(0x252526))
+            .child(div().h(px(1.0)).w_full().bg(rgb(0x393b40)))
             .child(
                 div()
                     .flex()
                     .items_center()
+                    .h(px(24.0))
+                    .px_2()
+                    .gap_3()
+                    .bg(rgb(0x2b2d30))
+                    .text_xs()
+                    .text_color(rgb(0x9da0a8))
+                    .child(
+                        div()
+                            .id("status-bar-branch")
+                            .cursor_pointer()
+                            .child(format!("⎇ {branch}"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.set_surface(Surface::Branches, cx);
+                            })),
+                    )
+                    .child("Git")
+                    .child(div().flex_1())
+                    .child(
+                        div()
+                            .id("status-bar-changes")
+                            .cursor_pointer()
+                            .child(format!("{changed} change(s)"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.set_surface(Surface::Status, cx);
+                            })),
+                    )
+                    .child(self.git.repo_path.display().to_string()),
+            )
+    }
+
+    fn git_workspace_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .flex()
+            .flex_row()
+            .size_full()
+            .w_full()
+            .h_full()
+            .min_w_0()
+            .min_h_0()
+            .overflow_hidden()
+            .child(self.commit_pane(cx))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .min_h_0()
+                    .overflow_hidden()
+                    .child(div().flex_1().min_h_0().overflow_hidden().child(self.commit_log_panel(cx)))
+                    .child(self.git_console_panel()),
+            )
+    }
+
+    fn commit_pane(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let changed = self
+            .git
+            .status
+            .iter()
+            .filter(|entry| entry.index != '?' && entry.worktree != '?')
+            .count();
+        let untracked = self
+            .git
+            .status
+            .iter()
+            .filter(|entry| entry.index == '?' || entry.worktree == '?')
+            .count();
+        let rows = uniform_list(
+            "workspace-status-list",
+            self.git.status.len(),
+            cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
+                range
+                    .map(|index| {
+                        let entry = &this.git.status[index];
+                        let checked = entry.index != ' ' && entry.index != '?';
+                        let selected = this.git.status_selected == Some(index);
+                        let color = if entry.index == '?' {
+                            rgb(0x4ec9b0)
+                        } else if entry.index == 'D' || entry.worktree == 'D' {
+                            rgb(0xf14c4c)
+                        } else {
+                            rgb(0xd4d4d4)
+                        };
+                        div()
+                            .id(SharedString::from(format!("workspace-status-{index}")))
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .px_2()
+                            .py_1()
+                            .cursor_pointer()
+                            .bg(if selected { rgb(0x2e436e) } else { rgb(0x1e1f22) })
+                            .text_xs()
+                            .text_color(color)
+                            .child(if checked { "☑" } else { "☐" })
+                            .child(entry.path.clone())
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.git.status_selected = Some(index);
+                                cx.notify();
+                            }))
+                    })
+                    .collect::<Vec<_>>()
+            }),
+        )
+        .track_scroll(self.status_scroll.clone())
+        .h_full();
+        let message = if self.git.write_message.is_empty() {
+            "Commit Message".to_string()
+        } else {
+            self.git.write_message.clone()
+        };
+        let message_color = if self.git.write_message.is_empty() {
+            rgb(0x6f737a)
+        } else {
+            rgb(0xd4d4d4)
+        };
+        div()
+            .flex()
+            .flex_col()
+            .w(px(240.0))
+            .flex_none()
+            .h_full()
+            .bg(rgb(0x1e1f22))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .h(px(34.0))
+                    .px_2()
                     .gap_2()
-                    .w_full()
-                    .child(Self::surface_button(
-                        "Status (git)",
-                        Surface::Status,
-                        self.surface == Surface::Status,
-                        cx,
-                    ))
-                    .child(Self::surface_button(
-                        "Commit log",
-                        Surface::CommitLog,
-                        self.surface == Surface::CommitLog,
-                        cx,
-                    ))
-                    .child(Self::surface_button(
-                        "Commit diff",
-                        Surface::CommitDiff,
-                        self.surface == Surface::CommitDiff,
-                        cx,
-                    ))
-                    .child(Self::surface_button("Commit", Surface::Commit, self.surface == Surface::Commit, cx)),
+                    .text_sm()
+                    .child("Commit")
+                    .child(div().flex_1())
+                    .child(div().text_color(rgb(0x9da0a8)).child("↻"))
+                    .child(div().text_color(rgb(0x9da0a8)).child("⇅")),
+            )
+            .child(div().h(px(1.0)).w_full().bg(rgb(0x393b40)))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .px_2()
+                    .py_1()
+                    .text_xs()
+                    .text_color(rgb(0x9da0a8))
+                    .child(format!("Changes {changed}    Unversioned Files {untracked}")),
+            )
+            .child(div().flex_1().min_h_0().child(rows))
+            .child(div().h(px(1.0)).w_full().bg(rgb(0x393b40)))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .px_2()
+                    .py_1()
+                    .text_xs()
+                    .text_color(rgb(0x9da0a8))
+                    .child("□ Amend last commit"),
+            )
+            .child(
+                div()
+                    .id("workspace-commit-message")
+                    .mx_2()
+                    .mb_2()
+                    .h(px(84.0))
+                    .p_2()
+                    .border_1()
+                    .border_color(rgb(0x393b40))
+                    .rounded_sm()
+                    .text_xs()
+                    .text_color(message_color)
+                    .cursor_pointer()
+                    .child(message)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.input = Some(InputKind::CommitMessage);
+                        this.input_text = this.git.write_message.clone();
+                        cx.notify();
+                    })),
             )
             .child(
                 div()
                     .flex()
                     .items_center()
                     .gap_2()
-                    .w_full()
-                    .child(Self::surface_button(
-                        "Diff (write)",
-                        Surface::WriteDiff,
-                        self.surface == Surface::WriteDiff,
-                        cx,
-                    ))
-                    .child(Self::surface_button(
-                        "Merge (git)",
-                        Surface::WriteMerge,
-                        self.surface == Surface::WriteMerge,
-                        cx,
-                    ))
-                    .child(Self::surface_button(
-                        "Branches",
-                        Surface::Branches,
-                        self.surface == Surface::Branches,
-                        cx,
-                    ))
-                    .child(Self::surface_button(
-                        "Credentials",
-                        Surface::Credentials,
-                        self.surface == Surface::Credentials,
-                        cx,
-                    ))
-                    .child(Self::surface_button(
-                        "Settings",
-                        Surface::Settings,
-                        self.surface == Surface::Settings,
-                        cx,
-                    ))
-                    .child(Self::surface_button(
-                        "Marks",
-                        Surface::Bookmarks,
-                        self.surface == Surface::Bookmarks,
-                        cx,
-                    ))
-                    .child(Self::surface_button("Tags", Surface::Tags, self.surface == Surface::Tags, cx)),
+                    .px_2()
+                    .pb_2()
+                    .child(
+                        div()
+                            .id("workspace-commit-button")
+                            .px_3()
+                            .py_1()
+                            .rounded_sm()
+                            .bg(rgb(0x3574f0))
+                            .text_xs()
+                            .text_color(rgb(0xffffff))
+                            .cursor_pointer()
+                            .child("Commit")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.git.commit_index();
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        div()
+                            .id("workspace-commit-push")
+                            .px_3()
+                            .py_1()
+                            .rounded_sm()
+                            .bg(rgb(0x393b40))
+                            .text_xs()
+                            .cursor_pointer()
+                            .child("Commit and Push…")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.git.last_write_note = Some("push: not implemented yet".to_string());
+                                cx.notify();
+                            })),
+                    ),
             )
+    }
+
+    fn git_console_panel(&self) -> impl IntoElement {
+        let note = self.git.last_write_note.clone().unwrap_or_else(|| "no command yet".to_string());
+        let branch = self
+            .git
+            .branches
+            .iter()
+            .find(|branch| branch.current)
+            .map(|branch| branch.name.clone())
+            .unwrap_or_else(|| "no branch".to_string());
+        div()
+            .flex()
+            .flex_col()
+            .h(px(150.0))
+            .flex_none()
+            .bg(rgb(0x1e1f22))
+            .child(div().h(px(1.0)).w_full().bg(rgb(0x393b40)))
             .child(
                 div()
                     .flex()
                     .items_center()
+                    .h(px(28.0))
+                    .px_2()
                     .gap_2()
-                    .w_full()
-                    .child(Self::surface_button("Stash", Surface::Stash, self.surface == Surface::Stash, cx))
-                    .child(Self::surface_button("Blame", Surface::Blame, self.surface == Surface::Blame, cx))
-                    .child(Self::surface_button(
-                        "History",
-                        Surface::History,
-                        self.surface == Surface::History,
-                        cx,
-                    ))
-                    .child(Self::surface_button("Shelf", Surface::Shelf, self.surface == Surface::Shelf, cx))
-                    .child(Self::surface_button("Search", Surface::Search, self.surface == Surface::Search, cx))
-                    .child(Self::surface_button("Rebase", Surface::Rebase, self.surface == Surface::Rebase, cx))
-                    .child(Self::surface_button(
-                        "Project",
-                        Surface::Project,
-                        self.surface == Surface::Project,
-                        cx,
-                    ))
-                    .child(Self::surface_button(
-                        "Local",
-                        Surface::LocalHistory,
-                        self.surface == Surface::LocalHistory,
-                        cx,
-                    ))
-                    .child(Self::surface_button("Multi", Surface::Multi, self.surface == Surface::Multi, cx)),
+                    .text_xs()
+                    .text_color(rgb(0x9da0a8))
+                    .child(div().text_color(rgb(0x3574f0)).child("Git"))
+                    .child("Local"),
             )
+            .child(div().h(px(1.0)).w_full().bg(rgb(0x393b40)))
             .child(
                 div()
                     .flex()
-                    .items_center()
-                    .gap_2()
-                    .w_full()
-                    .child(Self::surface_button("GitHub", Surface::GitHub, self.surface == Surface::GitHub, cx))
-                    .child(Self::surface_button("GitLab", Surface::GitLab, self.surface == Surface::GitLab, cx)),
+                    .flex_col()
+                    .flex_1()
+                    .p_2()
+                    .gap_1()
+                    .text_xs()
+                    .text_color(rgb(0xd4d4d4))
+                    .child(format!("$ git status --porcelain  ({branch})"))
+                    .child(format!(
+                        "{} changed path(s) in {}",
+                        self.git.status.len(),
+                        self.git.repo_path.display()
+                    ))
+                    .child(div().text_color(rgb(0x9da0a8)).child(note)),
             )
     }
 
@@ -3374,17 +3627,20 @@ impl RootView {
             .flex()
             .flex_col()
             .flex_1()
+            .w_full()
+            .h_full()
             .min_w_0()
+            .min_h_0()
             .overflow_hidden()
-            .p_2()
-            .gap_2()
-            .bg(rgb(0x1e1e1e));
+            .p_1()
+            .gap_1()
+            .bg(rgb(0x1e1f22));
         if let Some(note) = &self.startup_note {
             container = container.child(div().text_xs().text_color(rgb(0xdcdcaa)).child(note.clone()));
         }
         match self.surface {
             Surface::Status => {
-                container = container.child(self.status_panel(cx));
+                container = container.child(self.git_workspace_panel(cx));
             }
             Surface::CommitLog => match self.log_layout {
                 LogLayout::EditorArea => {
@@ -4567,87 +4823,6 @@ impl RootView {
             )
     }
 
-    fn status_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut header = div().flex().flex_col().gap_1();
-        if let Some(error) = &self.git.error {
-            header = header.child(div().px_2().text_xs().text_color(rgb(0xf14c4c)).child(error.clone()));
-        }
-        if self.git.status.is_empty() {
-            header = header.child(div().px_2().text_xs().text_color(rgb(0x9cdcfe)).child("working tree clean"));
-        }
-        div()
-            .flex()
-            .flex_col()
-            .size_full()
-            .gap_2()
-            .child(div().text_sm().child(format!(
-                "Status (git) — {} entries — {} — commit message: {}{}",
-                self.git.status.len(),
-                self.git.repo_path.display(),
-                self.git.write_message,
-                self.git
-                    .last_write_note
-                    .as_deref()
-                    .map(|note| format!(" — {note}"))
-                    .unwrap_or_default()
-            )))
-            .child(
-                div()
-                    .px_2()
-                    .text_xs()
-                    .text_color(rgb(0x8a8a8a))
-                    .child("index worktree  path  (?? untracked, M modified, D deleted) — Up/Down select · s stage · u unstage · c commit"),
-            )
-            .child(header)
-            .child(
-                div()
-                    .id("status-list")
-                    .flex_1()
-                    .min_h_0()
-                    .border_1()
-                    .border_color(rgb(0x3c3c3c))
-                    .child(
-                        uniform_list(
-                            "status-virtual-list",
-                            self.git.status.len(),
-                            cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
-                                range
-                                    .map(|index| {
-                                        let entry = &this.git.status[index];
-                                        let color = if entry.index == '?' {
-                                            rgb(0x4ec9b0)
-                                        } else if entry.index == 'D' || entry.worktree == 'D' {
-                                            rgb(0xf14c4c)
-                                        } else {
-                                            rgb(0xd7ba7d)
-                                        };
-                                        let mut text = format!("{}{}  {}", entry.index, entry.worktree, entry.path);
-                                        if let Some(original) = &entry.original_path {
-                                            text.push_str(&format!("  <- {original}"));
-                                        }
-                                        let selected = this.git.status_selected == Some(index);
-                                        div()
-                                            .id(SharedString::from(format!("status-{index}")))
-                                            .px_2()
-                                            .text_xs()
-                                            .cursor_pointer()
-                                            .bg(if selected { rgb(0x094771) } else { rgb(0x1e1e1e) })
-                                            .text_color(color)
-                                            .child(text)
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                this.git.status_selected = Some(index);
-                                                cx.notify();
-                                            }))
-                                    })
-                                    .collect::<Vec<_>>()
-                            }),
-                        )
-                        .track_scroll(self.status_scroll.clone())
-                        .h_full(),
-                    ),
-            )
-    }
-
     fn commit_log_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let list = uniform_list(
             "commit-virtual-list",
@@ -4749,18 +4924,27 @@ impl RootView {
                 .unwrap_or_default()
         );
 
+        let header = if header.chars().count() > 60 {
+            format!("{}…", header.chars().take(60).collect::<String>())
+        } else {
+            header
+        };
         div()
             .flex()
             .flex_col()
             .size_full()
+            .h_full()
+            .min_w_0()
+            .min_h_0()
+            .overflow_hidden()
             .gap_2()
-            .child(div().text_sm().child(header))
+            .child(div().w_full().overflow_hidden().text_sm().child(header))
             .child(
                 div()
                     .px_2()
                     .text_xs()
                     .text_color(rgb(0x8a8a8a))
-                    .child("Up/Down or j/k select · edge loads the next page · Enter opens Commit diff · Home/End jump to history ends · / filters the subject"),
+                    .child("Up/Down select · / filter · Enter diff"),
             )
             .child(
                 div()
@@ -4771,7 +4955,8 @@ impl RootView {
                     .child(
                         div()
                             .id("commit-list")
-                            .w(px(620.0))
+                            .w(px(300.0))
+                            .min_w_0()
                             .flex_none()
                             .flex()
                             .flex_col()
@@ -4785,6 +4970,8 @@ impl RootView {
                             .flex()
                             .flex_col()
                             .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
                             .gap_1()
                             .border_1()
                             .border_color(rgb(0x3c3c3c))
@@ -5098,73 +5285,6 @@ impl RootView {
                     ),
             )
     }
-
-    fn chrome_bar(&self) -> impl IntoElement {
-        let facts = self
-            .git
-            .session
-            .as_ref()
-            .map(|session| format!(" — refs {}, objects {}", session.facts().ref_format, session.facts().object_format))
-            .unwrap_or_default();
-        div()
-            .h(px(24.0))
-            .flex_none()
-            .px_2()
-            .flex()
-            .items_center()
-            .justify_between()
-            .bg(rgb(0x007acc))
-            .text_color(rgb(0xffffff))
-            .child(div().text_xs().child(format!(
-                "Repository ({}): {}{facts}",
-                self.git.repo_source,
-                self.git.repo_path.display()
-            )))
-            .child(
-                div()
-                    .text_xs()
-                    .child("keys: 1 Status · 2 Commit log · 3 Commit diff · 4 Diff (write) · 5 Merge (git) · Tab cycles · Esc back"),
-            )
-    }
-
-    fn editor_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        match &self.editor {
-            Some(f) => {
-                let count = f.line_count();
-                let bytes = self.editor_bytes;
-                div()
-                    .flex()
-                    .flex_col()
-                    .size_full()
-                    .gap_2()
-                    .child(
-                        div()
-                            .text_sm()
-                            .child(format!("10 MB file editor — {bytes} bytes, {count} lines (virtualized)")),
-                    )
-                    .child(
-                        div().flex_1().border_1().border_color(rgb(0x3c3c3c)).child(
-                            uniform_list(
-                                "editor-virtual-list",
-                                count,
-                                cx.processor(move |this, range: std::ops::Range<usize>, _, _| {
-                                    let start = range.start;
-                                    let lines = this.editor.as_ref().map(|f| f.lines(start, range.len())).unwrap_or_default();
-                                    lines
-                                        .into_iter()
-                                        .enumerate()
-                                        .map(|(k, line)| div().id(start + k).px_2().text_xs().child(line))
-                                        .collect::<Vec<_>>()
-                                }),
-                            )
-                            .h_full(),
-                        ),
-                    )
-            }
-            None => div().text_sm().child("Could not create the 10 MB sample file"),
-        }
-    }
-
     fn diff_panel(&self) -> impl IntoElement {
         let rows = self
             .diff
@@ -5190,7 +5310,6 @@ impl RootView {
             )
             .child(div().flex_1().border_1().border_color(rgb(0x3c3c3c)).children(rows))
     }
-
     fn merge_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let status = if self.merge.is_clean() {
             "clean — no unresolved conflicts".to_string()
@@ -5251,7 +5370,43 @@ impl RootView {
             .gap_2()
             .child(div().flex_1().border_1().border_color(rgb(0x3c3c3c)).children(rows))
     }
-
+    fn editor_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        match &self.editor {
+            Some(f) => {
+                let count = f.line_count();
+                let bytes = self.editor_bytes;
+                div()
+                    .flex()
+                    .flex_col()
+                    .size_full()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_sm()
+                            .child(format!("10 MB file editor — {bytes} bytes, {count} lines (virtualized)")),
+                    )
+                    .child(
+                        div().flex_1().border_1().border_color(rgb(0x3c3c3c)).child(
+                            uniform_list(
+                                "editor-virtual-list",
+                                count,
+                                cx.processor(move |this, range: std::ops::Range<usize>, _, _| {
+                                    let start = range.start;
+                                    let lines = this.editor.as_ref().map(|f| f.lines(start, range.len())).unwrap_or_default();
+                                    lines
+                                        .into_iter()
+                                        .enumerate()
+                                        .map(|(k, line)| div().id(start + k).px_2().text_xs().child(line))
+                                        .collect::<Vec<_>>()
+                                }),
+                            )
+                            .h_full(),
+                        ),
+                    )
+            }
+            None => div().text_sm().child("Could not create the 10 MB sample file"),
+        }
+    }
     fn resolve_button(label: &'static str, index: usize, r: Resolution, cx: &Context<Self>) -> impl IntoElement {
         div()
             .id(SharedString::from(format!("{label}-{index}")))
@@ -5289,9 +5444,21 @@ impl Render for RootView {
             .text_color(rgb(0xd4d4d4))
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(|this, event, _, cx| this.handle_key(event, cx)))
-            .child(self.toolbar(cx))
-            .child(self.content(cx))
-            .child(self.chrome_bar())
+            .child(self.shell_top_bar(cx))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .flex_1()
+                    .w_full()
+                    .h_full()
+                    .min_w_0()
+                    .min_h_0()
+                    .overflow_hidden()
+                    .child(self.shell_stripe(cx))
+                    .child(self.content(cx)),
+            )
+            .child(self.shell_status_bar(cx))
     }
 }
 
