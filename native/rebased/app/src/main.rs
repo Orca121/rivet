@@ -92,6 +92,7 @@ enum InputKind {
     GitHubTitle,
     GitHubBody,
     GitHubReview,
+    GitHubMergeConfirm,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1167,6 +1168,22 @@ impl GitPanel {
         };
     }
 
+    fn merge_selected_pr(&mut self) {
+        let Some(index) = self.github_selected else {
+            return;
+        };
+        let Some(request) = self.github_prs.get(index).cloned() else {
+            return;
+        };
+        match github::merge_pull_request(&self.repo_path, &request.number) {
+            Ok(()) => {
+                self.load_github();
+                self.github_note = Some(format!("merged #{}", request.number));
+            }
+            Err(error) => self.github_note = Some(format!("GitHub: {error}")),
+        }
+    }
+
     fn review_selected_pr(&mut self, body: &str) {
         let Some(index) = self.github_selected else {
             return;
@@ -2154,7 +2171,15 @@ impl RootView {
                     self.set_surface(Surface::Diff, cx);
                 }
             }
-            "m" => self.set_surface(Surface::Merge, cx),
+            "m" => {
+                if self.surface == Surface::GitHub {
+                    self.input = Some(InputKind::GitHubMergeConfirm);
+                    self.input_text.clear();
+                    cx.notify();
+                } else {
+                    self.set_surface(Surface::Merge, cx);
+                }
+            }
             "z" => self.set_surface(Surface::Stash, cx),
             "v" => self.set_surface(Surface::Blame, cx),
             "y" => self.set_surface(Surface::History, cx),
@@ -2538,6 +2563,14 @@ impl RootView {
                     Some(InputKind::GitHubReview) => {
                         if !text.is_empty() {
                             self.git.review_selected_pr(&text);
+                        }
+                        cx.notify();
+                    }
+                    Some(InputKind::GitHubMergeConfirm) => {
+                        if text == "merge" {
+                            self.git.merge_selected_pr();
+                        } else {
+                            self.git.github_note = Some("merge cancelled; type merge to confirm".to_string());
                         }
                         cx.notify();
                     }
@@ -4391,7 +4424,7 @@ impl RootView {
                         )),
                 )
                 .child(div().text_xs().text_color(rgb(0x808080)).child(
-                    "Up/Down selects · n new PR · o checkout · r review · c comment · d diff · f state · Esc back · gh CLI credentials are used",
+                    "Up/Down selects · n new PR · o checkout · r review · c comment · d diff · m merge · f state · Esc back · gh CLI credentials are used",
                 ))
                 .child(
                     div()
@@ -4404,6 +4437,7 @@ impl RootView {
             Some(InputKind::GitHubTitle) => "Pull request title, then Enter",
             Some(InputKind::GitHubBody) => "Pull request body, then Enter (empty is allowed)",
             Some(InputKind::GitHubReview) => "Review comment, then Enter",
+            Some(InputKind::GitHubMergeConfirm) => "Type merge, then Enter to squash-merge and delete the branch",
             _ => "",
         };
         if !placeholder.is_empty() {

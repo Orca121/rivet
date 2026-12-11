@@ -35,7 +35,7 @@ Run these commands from `native/rebased/`.
 
 - `cargo test -p rebased-core --lib` runs 190 tests; one network test is
   ignored by default.
-- `cargo test -p rebased-app` runs 10 tests; the GitLab network test is
+- `cargo test -p rebased-app` runs 11 tests; the GitLab network test is
   ignored by default.
 - `cargo fmt --check` checks the format.
 - `cargo tree -e features` prints the dependency tree.

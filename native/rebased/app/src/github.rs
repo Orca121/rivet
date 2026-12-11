@@ -277,6 +277,23 @@ pub fn review_comment(cwd: &Path, number: &str, body: &str) -> Result<(), String
     Ok(())
 }
 
+/// Squash-merge one pull request and delete its branch.
+pub fn merge_pull_request(cwd: &Path, number: &str) -> Result<(), String> {
+    if number.trim().is_empty() {
+        return Err("pull request number is empty".to_string());
+    }
+    let output = Command::new("gh")
+        .args(["pr", "merge", number, "--squash", "--delete-branch"])
+        .current_dir(cwd)
+        .env("GH_PROMPT_DISABLED", "1")
+        .output()
+        .map_err(|error| format!("start gh: {error}"))?;
+    if !output.status.success() {
+        return Err(format!("`gh pr merge` failed: {}", String::from_utf8_lossy(&output.stderr).trim()));
+    }
+    Ok(())
+}
+
 /// Post a comment on one pull request.
 pub fn comment(repository: &str, number: &str, body: &str) -> Result<(), String> {
     if body.trim().is_empty() {
@@ -317,6 +334,12 @@ mod tests {
         assert_eq!(repository_from_remote("git@gitlab.com:Orca121/test.git"), None);
         assert_eq!(repository_from_remote("git@github.com:Orca121"), None);
         assert_eq!(repository_from_remote("https://github.com/Orca121/test/extra"), None);
+    }
+
+    #[test]
+    fn rejects_an_empty_merge_number() {
+        let error = merge_pull_request(Path::new("."), "").expect_err("empty number must fail");
+        assert!(error.contains("number is empty"));
     }
 
     #[test]
