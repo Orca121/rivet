@@ -96,7 +96,10 @@ fn pull_request_rows(text: &str) -> Vec<PullRequest> {
 }
 
 /// List pull requests with `gh pr list`.
-pub fn list_pull_requests(repository: &str) -> Result<Vec<PullRequest>, String> {
+pub fn list_pull_requests(repository: &str, state: &str) -> Result<Vec<PullRequest>, String> {
+    if !matches!(state, "open" | "closed" | "merged" | "all") {
+        return Err(format!("invalid pull request state: {state}"));
+    }
     let output = Command::new("gh")
         .args([
             "pr",
@@ -104,7 +107,7 @@ pub fn list_pull_requests(repository: &str) -> Result<Vec<PullRequest>, String> 
             "--repo",
             repository,
             "--state",
-            "all",
+            state,
             "--limit",
             "50",
             "--json",
@@ -314,6 +317,12 @@ mod tests {
         assert_eq!(repository_from_remote("git@gitlab.com:Orca121/test.git"), None);
         assert_eq!(repository_from_remote("git@github.com:Orca121"), None);
         assert_eq!(repository_from_remote("https://github.com/Orca121/test/extra"), None);
+    }
+
+    #[test]
+    fn rejects_unknown_pull_request_states() {
+        let error = list_pull_requests("Orca121/test", "draft").expect_err("unknown state must fail");
+        assert!(error.contains("invalid pull request state"));
     }
 
     #[test]

@@ -84,6 +84,7 @@ enum InputKind {
     SearchQuery,
     OpenPath,
     CloneUrl,
+    CloneDestination,
     TagName,
     GitHubComment,
     GitHubTitle,
@@ -347,6 +348,8 @@ struct RootView {
     settings_selected: usize,
     welcome_selected: usize,
     welcome_note: Option<String>,
+    clone_pending_url: Option<String>,
+    clone_pending_destination: Option<PathBuf>,
     input: Option<InputKind>,
     input_text: String,
     frame_log: Option<PathBuf>,
@@ -449,6 +452,7 @@ struct GitPanel {
     github_note: Option<String>,
     github_pending_title: Option<String>,
     github_show_diff: bool,
+    github_state: String,
 }
 
 impl GitPanel {
@@ -527,6 +531,7 @@ impl GitPanel {
             github_note: None,
             github_pending_title: None,
             github_show_diff: false,
+            github_state: "all".to_string(),
         }
     }
 
@@ -1002,7 +1007,7 @@ impl GitPanel {
             self.github_note = Some("No GitHub remote in this repository.".to_string());
             return;
         };
-        match github::list_pull_requests(&repository) {
+        match github::list_pull_requests(&repository, &self.github_state) {
             Ok(requests) => {
                 self.github_prs = requests;
                 self.github_selected = if self.github_prs.is_empty() { None } else { Some(0) };
@@ -1991,6 +1996,8 @@ impl RootView {
             settings_selected: 0,
             welcome_selected: 0,
             welcome_note: None,
+            clone_pending_url: None,
+            clone_pending_destination: None,
             input: None,
             input_text: String::new(),
             frame_log: std::env::var_os("REBASED_FRAME_LOG").map(PathBuf::from),
@@ -2296,6 +2303,17 @@ impl RootView {
                 self.git.load_github_detail();
                 cx.notify();
             }
+            "f" if self.surface == Surface::GitHub => {
+                self.git.github_state = match self.git.github_state.as_str() {
+                    "all" => "open",
+                    "open" => "closed",
+                    "closed" => "merged",
+                    _ => "all",
+                }
+                .to_string();
+                self.git.load_github();
+                cx.notify();
+            }
             "c" if self.surface == Surface::Search => {
                 self.git.toggle_search_case();
                 cx.notify();
@@ -2466,7 +2484,23 @@ impl RootView {
                     }
                     Some(InputKind::CloneUrl) => {
                         if !text.is_empty() {
-                            self.clone_from_url(&text, cx);
+                            let destination = Self::default_clone_destination(&text);
+                            self.clone_pending_url = Some(text);
+                            self.clone_pending_destination = Some(destination.clone());
+                            self.input = Some(InputKind::CloneDestination);
+                            self.input_text = destination.display().to_string();
+                            cx.notify();
+                        }
+                    }
+                    Some(InputKind::CloneDestination) => {
+                        let url = self.clone_pending_url.take().unwrap_or_default();
+                        let destination = if text.is_empty() {
+                            self.clone_pending_destination.take()
+                        } else {
+                            Some(PathBuf::from(text))
+                        };
+                        if let (false, Some(destination)) = (url.is_empty(), destination) {
+                            self.clone_to(&url, &destination, cx);
                         }
                     }
                     Some(InputKind::TagName) => {
@@ -2493,15 +2527,9 @@ impl RootView {
         cx.notify();
     }
 
-    /// Open the selected recent repository from the Welcome surface.
-    fn open_selected_recent(&mut self, cx: &mut Context<Self>) {
-        let Some(path) = self.settings.recent.get(self.welcome_selected).cloned() else {
-            return;
-        };
-        self.open_repository(path, cx);
-    }
-
-    fn clone_from_url(&mut self, url: &str, cx: &mut Context<Self>) {
+    /// Default destination for a clone URL: `<settings dir>/clones/<name>`, with a
+    /// numeric suffix when that directory already exists.
+    fn default_clone_destination(url: &str) -> PathBuf {
         let base = default_path().parent().unwrap_or(Path::new(".")).join("clones");
         let raw_name = url.trim_end_matches('/').rsplit(['/', ':']).next().unwrap_or("repository");
         let name = raw_name.trim_end_matches(".git");
@@ -2512,10 +2540,22 @@ impl RootView {
             destination = base.join(format!("{name}-{counter}"));
             counter += 1;
         }
-        match clone_repository(url, &destination) {
+        destination
+    }
+
+    /// Open the selected recent repository from the Welcome surface.
+    fn open_selected_recent(&mut self, cx: &mut Context<Self>) {
+        let Some(path) = self.settings.recent.get(self.welcome_selected).cloned() else {
+            return;
+        };
+        self.open_repository(path, cx);
+    }
+
+    fn clone_to(&mut self, url: &str, destination: &Path, cx: &mut Context<Self>) {
+        match clone_repository(url, destination) {
             Ok(()) => {
                 self.welcome_note = None;
-                self.open_repository(destination, cx);
+                self.open_repository(destination.to_path_buf(), cx);
             }
             Err(error) => self.welcome_note = Some(format!("clone: {error}")),
         }
@@ -3382,24 +3422,25 @@ impl RootView {
                 );
             }
         }
-        let mut panel = div()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .child(div().text_lg().child("Rebased"))
-            .child(
-                div()
-                    .text_sm()
-                    .text_color(rgb(0xcccccc))
-                    .child("Open a recent repository. Up/Down selects, Enter opens. o opens a path. c clones a URL."),
-            )
-            .child(list);
-        if matches!(self.input, Some(InputKind::OpenPath) | Some(InputKind::CloneUrl)) {
+        let mut panel =
+            div()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .child(div().text_lg().child("Rebased"))
+                .child(div().text_sm().text_color(rgb(0xcccccc)).child(
+                    "Open a recent repository. Up/Down selects, Enter opens. o opens a path. c clones a URL into a chosen directory.",
+                ))
+                .child(list);
+        if matches!(
+            self.input,
+            Some(InputKind::OpenPath) | Some(InputKind::CloneUrl) | Some(InputKind::CloneDestination)
+        ) {
             let message = if self.input_text.is_empty() {
-                if matches!(self.input, Some(InputKind::CloneUrl)) {
-                    "Type a repository URL, then press Enter".to_string()
-                } else {
-                    "Type a repository path, then press Enter".to_string()
+                match self.input {
+                    Some(InputKind::CloneUrl) => "Type a repository URL, then press Enter".to_string(),
+                    Some(InputKind::CloneDestination) => "Type a destination directory, then press Enter".to_string(),
+                    _ => "Type a repository path, then press Enter".to_string(),
                 }
             } else {
                 self.input_text.clone()
@@ -4214,12 +4255,12 @@ impl RootView {
         let repository = self.git.github_repo.clone().unwrap_or_else(|| "no GitHub remote".to_string());
         let mut list = div().flex().flex_col().gap_1();
         if self.git.github_prs.is_empty() {
-            list = list.child(
-                div()
-                    .text_sm()
-                    .text_color(rgb(0x808080))
-                    .child("No pull request. Sign in with `gh auth login`."),
-            );
+            let empty = if self.git.github_state == "all" {
+                "No pull request. Sign in with `gh auth login`.".to_string()
+            } else {
+                format!("No {} pull request.", self.git.github_state)
+            };
+            list = list.child(div().text_sm().text_color(rgb(0x808080)).child(empty));
         }
         for (index, request) in self.git.github_prs.iter().enumerate() {
             let selected = self.git.github_selected == Some(index);
@@ -4261,10 +4302,14 @@ impl RootView {
                 .child(
                     div()
                         .text_sm()
-                        .child(format!("GitHub — {repository} — {} pull request(s)", self.git.github_prs.len())),
+                        .child(format!(
+                            "GitHub — {repository} — {} pull request(s) — state: {}",
+                            self.git.github_prs.len(),
+                            self.git.github_state
+                        )),
                 )
                 .child(div().text_xs().text_color(rgb(0x808080)).child(
-                    "Up/Down selects · n new PR · o checkout · r review · c comment · d diff · Esc back · gh CLI credentials are used",
+                    "Up/Down selects · n new PR · o checkout · r review · c comment · d diff · f state · Esc back · gh CLI credentials are used",
                 ))
                 .child(
                     div()
