@@ -4899,6 +4899,7 @@ impl RootView {
                     let global = this.git.log_start + index;
                     let selected = this.git.selected == Some(global);
                     let date = commit.author_time.replace('T', " ");
+                    let date = date.split_whitespace().next().unwrap_or(&date).to_string();
                     rows.push(
                         div()
                             .id(SharedString::from(format!("commit-{global}")))
@@ -4910,23 +4911,44 @@ impl RootView {
                             .text_xs()
                             .cursor_pointer()
                             .bg(if selected { rgb(0x2a4371) } else { rgb(0x191a1c) })
-                            .child(div().w(px(14.0)).text_color(rgb(0x6a9955)).child(if selected { "●" } else { "│" }))
                             .child(
                                 div()
-                                    .flex_1()
-                                    .min_w_0()
+                                    .w(px(12.0))
+                                    .flex_none()
+                                    .text_color(rgb(0x6a9955))
+                                    .child(if selected { "●" } else { "│" }),
+                            )
+                            .child(
+                                div()
+                                    .w(px(128.0))
+                                    .flex_none()
                                     .overflow_hidden()
                                     .text_color(rgb(0xd4d4d4))
-                                    .child(clip_text(&commit.subject, 44)),
+                                    .child(clip_text(&commit.subject, 20)),
                             )
                             .child(
                                 div()
-                                    .w(px(76.0))
+                                    .w(px(58.0))
+                                    .flex_none()
+                                    .overflow_hidden()
                                     .text_color(rgb(0x8c8f95))
-                                    .child(clip_text(&commit.author_name, 10)),
+                                    .child(clip_text(&commit.author_name, 8)),
                             )
-                            .child(div().w(px(96.0)).text_color(rgb(0x8c8f95)).child(clip_text(&date, 16)))
-                            .child(div().w(px(56.0)).text_color(rgb(0x569cd6)).child(commit.short_oid.clone()))
+                            .child(
+                                div()
+                                    .w(px(88.0))
+                                    .flex_none()
+                                    .overflow_hidden()
+                                    .text_color(rgb(0x8c8f95))
+                                    .child(clip_text(&date, 11)),
+                            )
+                            .child(
+                                div()
+                                    .w(px(52.0))
+                                    .flex_none()
+                                    .text_color(rgb(0x569cd6))
+                                    .child(commit.short_oid.clone()),
+                            )
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.git.load_commit(global);
                                 this.surface = Surface::CommitLog;

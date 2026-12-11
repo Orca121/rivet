@@ -148,3 +148,13 @@ Screenshot: `evidence/screenshots/rust-shell-palette-2026-12-11.png`.
 
 The header and row columns are still not aligned; the next pass takes the
 column/box model from IntelliJ's table header and the OpenIDEA log CSS.
+
+## Log alignment fix, 2026-12-12
+
+Header and row cells now use identical widths and `flex_none`, so the Subject,
+Author, Date and Hash columns line up. The date shows `YYYY-MM-DD` without
+clipping. The Log table uses the sampled `#1d2336` background.
+
+Screenshot: `evidence/screenshots/rust-log-aligned-2026-12-12.png`.
+
+Still open: real graph lanes, column resizing, branch tree and filter popups.
