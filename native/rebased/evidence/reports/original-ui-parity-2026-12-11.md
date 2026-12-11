@@ -193,3 +193,10 @@ Screenshot: `evidence/screenshots/rust-graph-tree-2026-12-12.png`.
 Still open: lane colours do not persist through filtering, graph hit targets,
 file checkboxes are display-only, and untracked directories can arrive as one
 Git entry unless `git status -uall` is used.
+
+## Untracked files in the tree, 2026-12-12
+
+`RepositorySession::status` now passes `--untracked-files=all`, so an untracked
+directory appears as its files and the tree shows a real count. The existing
+status test compares the same command. Screenshot:
+`evidence/screenshots/rust-tree-uall-2026-12-12.png`.

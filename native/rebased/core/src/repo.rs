@@ -436,7 +436,7 @@ impl RepositorySession {
         if self.facts.bare {
             return Ok(Vec::new());
         }
-        let output = run_git(&self.path, &["status", "--porcelain=v1", "-z"])?;
+        let output = run_git(&self.path, &["status", "--porcelain=v1", "-z", "--untracked-files=all"])?;
         let text = String::from_utf8_lossy(&output).into_owned();
         parse_status(&text)
     }
@@ -1015,7 +1015,7 @@ mod tests {
         assert_eq!(entries.len(), 3, "entries: {entries:?}");
 
         let mut expected = Vec::new();
-        let null = raw_git_bytes(dir.path(), &["status", "--porcelain=v1", "-z"]);
+        let null = raw_git_bytes(dir.path(), &["status", "--porcelain=v1", "-z", "--untracked-files=all"]);
         let text = String::from_utf8_lossy(&null);
         let mut fields = text.split('\0');
         while let Some(field) = fields.next() {
