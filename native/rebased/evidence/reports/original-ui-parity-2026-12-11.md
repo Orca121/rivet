@@ -207,3 +207,15 @@ Each file row now reflects the index: a staged file is checked, an unstaged or
 untracked file is empty. Clicking the checkbox calls `stage_path` or
 `unstage_path`, records the result in the Git console note and refreshes the
 tree. Screenshot: `evidence/screenshots/rust-tree-checkboxes-2026-12-12.png`.
+
+## Side-by-side commit diff, 2026-12-12
+
+The commit diff now renders two columns with independent old/new line numbers,
+removed-line and added-line tints, and a divider. Contiguous removals and
+additions are paired by index; a one-sided hunk leaves the other side empty.
+A unit test checks pairing and line numbers.
+
+Screenshot: `evidence/screenshots/rust-side-by-side-diff-2026-12-12.png`.
+
+Hunk headers still appear as normal rows, and the write/staging diff keeps the
+single-column view.

@@ -289,6 +289,74 @@ fn graph_canvas(row: GraphRow) -> impl IntoElement {
     .h(px(24.0))
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct SideRow {
+    old_no: Option<usize>,
+    old_text: String,
+    old_changed: bool,
+    new_no: Option<usize>,
+    new_text: String,
+    new_changed: bool,
+}
+
+fn side_by_side_rows(diff: &[DiffLine]) -> Vec<SideRow> {
+    let mut rows = Vec::new();
+    let mut old_no = 1usize;
+    let mut new_no = 1usize;
+    let mut index = 0usize;
+    while index < diff.len() {
+        match &diff[index] {
+            DiffLine::Context(text) => {
+                rows.push(SideRow {
+                    old_no: Some(old_no),
+                    old_text: text.clone(),
+                    old_changed: false,
+                    new_no: Some(new_no),
+                    new_text: text.clone(),
+                    new_changed: false,
+                });
+                old_no += 1;
+                new_no += 1;
+                index += 1;
+            }
+            DiffLine::Removed(_) | DiffLine::Added(_) => {
+                let mut removed = Vec::new();
+                let mut added = Vec::new();
+                while index < diff.len() {
+                    match &diff[index] {
+                        DiffLine::Removed(text) => removed.push(text.clone()),
+                        DiffLine::Added(text) => added.push(text.clone()),
+                        DiffLine::Context(_) => break,
+                    }
+                    index += 1;
+                }
+                let count = removed.len().max(added.len());
+                for offset in 0..count {
+                    let old_text = removed.get(offset).cloned();
+                    let new_text = added.get(offset).cloned();
+                    rows.push(SideRow {
+                        old_no: old_text.as_ref().map(|_| {
+                            let number = old_no;
+                            old_no += 1;
+                            number
+                        }),
+                        old_text: old_text.unwrap_or_default(),
+                        old_changed: true,
+                        new_no: new_text.as_ref().map(|_| {
+                            let number = new_no;
+                            new_no += 1;
+                            number
+                        }),
+                        new_text: new_text.unwrap_or_default(),
+                        new_changed: true,
+                    });
+                }
+            }
+        }
+    }
+    rows
+}
+
 fn clip_text(text: &str, max: usize) -> String {
     if text.chars().count() <= max {
         return text.to_string();
@@ -5373,6 +5441,8 @@ impl RootView {
             let last = (page.first_row + DIFF_ROW_PAGE).min(page.total_rows);
             basis = format!("{basis}  —  rows {first}–{last} of {} (paged)", page.total_rows);
         }
+        let side_rows = side_by_side_rows(&self.git.diff);
+        let side_count = side_rows.len();
         div()
             .flex()
             .flex_col()
@@ -5402,13 +5472,57 @@ impl RootView {
                     .border_1()
                     .border_color(rgb(0x3c3c3c))
                     .child(
-                        uniform_list(
-                            "commit-diff-lines",
-                            self.git.diff.len(),
-                            cx.processor(|this, range: std::ops::Range<usize>, _, _| {
-                                range.map(|index| commit_diff_row(&this.git.diff[index])).collect::<Vec<_>>()
-                            }),
-                        )
+                        uniform_list("commit-diff-lines", side_count, {
+                            let rows = side_rows;
+                            cx.processor(move |_this, range: std::ops::Range<usize>, _, _| {
+                                range
+                                    .map(|index| {
+                                        let row = rows[index].clone();
+                                        div()
+                                            .flex()
+                                            .items_start()
+                                            .h(px(20.0))
+                                            .text_xs()
+                                            .font_family("Consolas")
+                                            .child(
+                                                div()
+                                                    .w(px(40.0))
+                                                    .flex_none()
+                                                    .pr_2()
+                                                    .text_color(rgb(0x8c8f95))
+                                                    .child(row.old_no.map(|number| number.to_string()).unwrap_or_default()),
+                                            )
+                                            .child(
+                                                div()
+                                                    .flex_1()
+                                                    .min_w_0()
+                                                    .overflow_hidden()
+                                                    .px_2()
+                                                    .bg(if row.old_changed { rgb(0x3a2024) } else { rgb(0x1d2336) })
+                                                    .child(row.old_text),
+                                            )
+                                            .child(div().w(px(1.0)).h_full().bg(rgb(0x40434a)))
+                                            .child(
+                                                div()
+                                                    .w(px(40.0))
+                                                    .flex_none()
+                                                    .pr_2()
+                                                    .text_color(rgb(0x8c8f95))
+                                                    .child(row.new_no.map(|number| number.to_string()).unwrap_or_default()),
+                                            )
+                                            .child(
+                                                div()
+                                                    .flex_1()
+                                                    .min_w_0()
+                                                    .overflow_hidden()
+                                                    .px_2()
+                                                    .bg(if row.new_changed { rgb(0x1f3a29) } else { rgb(0x1d2336) })
+                                                    .child(row.new_text),
+                                            )
+                                    })
+                                    .collect::<Vec<_>>()
+                            })
+                        })
                         .track_scroll(self.diff_scroll.clone())
                         .h_full(),
                     ),
@@ -5875,6 +5989,26 @@ mod tests {
             2_000
         );
     }
+    #[test]
+    fn side_by_side_pairs_removed_and_added_lines() {
+        let diff = vec![
+            DiffLine::Context("same".to_string()),
+            DiffLine::Removed("old".to_string()),
+            DiffLine::Added("new".to_string()),
+            DiffLine::Context("tail".to_string()),
+        ];
+        let rows = side_by_side_rows(&diff);
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0].old_no, Some(1));
+        assert_eq!(rows[0].new_no, Some(1));
+        assert_eq!(rows[1].old_text, "old");
+        assert_eq!(rows[1].new_text, "new");
+        assert!(rows[1].old_changed && rows[1].new_changed);
+        assert_eq!(rows[2].old_no, Some(3));
+        assert_eq!(rows[2].new_no, Some(3));
+        assert_eq!(rows[2].old_text, "tail");
+    }
+
     #[test]
     fn change_tree_groups_directories_and_respects_expansion() {
         let status = vec![
