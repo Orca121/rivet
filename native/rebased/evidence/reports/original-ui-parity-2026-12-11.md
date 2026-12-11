@@ -164,3 +164,16 @@ Still open: real graph lanes, column resizing, branch tree and filter popups.
 `CommitSummary` now carries the parent object IDs, read in the same `git log`
 record as the author fields. This is the input the OpenIDEA lane algorithm
 needs; the UI still draws a placeholder graph until the lane layout is ported.
+
+## Graph lanes, 2026-12-12
+
+`core/src/graph_lanes.rs` lays out lanes from the parent IDs in each commit.
+`GraphRow` carries the node lane, color slot and live lane count. The Log uses
+that row to draw a node and the other live lanes, so a merge shows two lanes
+until the branches join. Tests cover linear history, a merge that joins, and a
+root commit that frees its lane.
+
+Screenshot: `evidence/screenshots/rust-graph-lanes-2026-12-12.png`.
+
+The graph is still text glyphs, not curves; colors do not persist across rows
+yet. The next step is a canvas path renderer with stable lane colors.

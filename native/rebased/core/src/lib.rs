@@ -13,6 +13,7 @@ pub mod diff;
 mod escaped;
 pub mod file;
 pub mod git_compat;
+pub mod graph_lanes;
 pub mod index;
 pub mod local_history;
 pub mod log;
@@ -42,6 +43,7 @@ pub use git_compat::{
     GitVersion, GraftEntry, IndexFacts, LfsFacts, PartialCloneFacts, RacyIndexFacts, RemoteUrl, ReplaceRef, RepoGitFacts, SubmoduleInfo,
     SubmoduleStatus, UntrackedCacheFacts, WorktreeEntry,
 };
+pub use graph_lanes::{layout as layout_graph_lanes, GraphRow};
 pub use index::{IndexEntry, IndexExtension, IndexFile};
 pub use local_history::{FileRevision, HistorySnapshot, LocalHistory};
 pub use log::{VirtualLog, DEFAULT_LOG_LINES};

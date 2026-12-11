@@ -37,12 +37,12 @@ use gpui::{
 };
 use rebased_core::{
     blame_file, build_text_index, cherry_pick, clone_repository, combined_log, create_tag, default_path, delete_tag, diff_lines, init_repo,
-    interactive_rebase, list_remotes, list_tags, ls_files, merge, paged_hunks, paged_rows, reset_hard, resolve_inside, resolve_repository,
-    revert_commit, search_everywhere, search_files, search_text, shelf_apply, shelf_delete, shelf_list, shelf_save, stash_drop, stash_list,
-    stash_pop, stash_push, BlameLine, Bookmarks, BranchInfo, CombinedCommit, CommitDetail, CommitSummary, CredentialSshFacts, DiffLine,
-    FileRevision, LargeFile, LocalHistory, MergeHunk, MergeResult, MergeStatus, RebaseAction, RebaseStep, RepositorySession, Resolution,
-    SampleFile, SearchHit, Settings, ShelfEntry, StashEntry, StatusEntry, SymbolHit, TagInfo, VirtualLog, WriteMergeResult,
-    DEFAULT_LOG_LINES,
+    interactive_rebase, layout_graph_lanes, list_remotes, list_tags, ls_files, merge, paged_hunks, paged_rows, reset_hard, resolve_inside,
+    resolve_repository, revert_commit, search_everywhere, search_files, search_text, shelf_apply, shelf_delete, shelf_list, shelf_save,
+    stash_drop, stash_list, stash_pop, stash_push, BlameLine, Bookmarks, BranchInfo, CombinedCommit, CommitDetail, CommitSummary,
+    CredentialSshFacts, DiffLine, FileRevision, GraphRow, LargeFile, LocalHistory, MergeHunk, MergeResult, MergeStatus, RebaseAction,
+    RebaseStep, RepositorySession, Resolution, SampleFile, SearchHit, Settings, ShelfEntry, StashEntry, StatusEntry, SymbolHit, TagInfo,
+    VirtualLog, WriteMergeResult, DEFAULT_LOG_LINES,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -159,6 +159,21 @@ fn commit_diff_row(line: &DiffLine) -> gpui::Div {
         DiffLine::Removed(text) => ("- ", text.as_str(), rgb(0xf14c4c)),
     };
     div().px_2().text_xs().text_color(color).child(format!("{sign}{text}"))
+}
+
+fn graph_glyphs(row: Option<&GraphRow>) -> String {
+    let Some(row) = row else {
+        return "●".to_string();
+    };
+    let width = row.width.max(row.lane + 1).min(8);
+    let mut text = String::new();
+    for lane in 0..width {
+        text.push(if lane == row.lane { '●' } else { '│' });
+        if lane + 1 < width {
+            text.push(' ');
+        }
+    }
+    text
 }
 
 fn clip_text(text: &str, max: usize) -> String {
@@ -399,6 +414,7 @@ struct GitPanel {
     status_untracked: Vec<usize>,
     status_selected: Option<usize>,
     commits: Vec<CommitSummary>,
+    graph_rows: Vec<GraphRow>,
     log_total: usize,
     log_start: usize,
     selected: Option<usize>,
@@ -487,6 +503,7 @@ impl GitPanel {
             status_untracked: Vec::new(),
             status_selected: None,
             commits: Vec::new(),
+            graph_rows: Vec::new(),
             log_total: 0,
             log_start: 0,
             selected: None,
@@ -1514,6 +1531,7 @@ impl GitPanel {
         match session.log(start, limit) {
             Ok(commits) => {
                 self.commits = commits;
+                self.rebuild_graph_rows();
                 self.log_start = start;
                 true
             }
@@ -1522,6 +1540,15 @@ impl GitPanel {
                 false
             }
         }
+    }
+
+    fn rebuild_graph_rows(&mut self) {
+        let input: Vec<(&str, &[String])> = self
+            .commits
+            .iter()
+            .map(|commit| (commit.oid.as_str(), commit.parents.as_slice()))
+            .collect();
+        self.graph_rows = layout_graph_lanes(&input);
     }
 
     /// Load the page that holds the global commit index when it is absent.
@@ -4913,10 +4940,12 @@ impl RootView {
                             .bg(if selected { rgb(0x2a4371) } else { rgb(0x191a1c) })
                             .child(
                                 div()
-                                    .w(px(12.0))
+                                    .w(px(60.0))
                                     .flex_none()
+                                    .overflow_hidden()
+                                    .font_family("Consolas")
                                     .text_color(rgb(0x6a9955))
-                                    .child(if selected { "●" } else { "│" }),
+                                    .child(graph_glyphs(this.git.graph_rows.get(index))),
                             )
                             .child(
                                 div()
@@ -5050,7 +5079,7 @@ impl RootView {
                     .child(
                         div()
                             .id("commit-list")
-                            .w(px(420.0))
+                            .w(px(470.0))
                             .min_w_0()
                             .flex_none()
                             .flex()
@@ -5068,7 +5097,7 @@ impl RootView {
                                     .bg(rgb(0x26282c))
                                     .text_xs()
                                     .text_color(rgb(0x8c8f95))
-                                    .child(div().w(px(12.0)).flex_none().child(""))
+                                    .child(div().w(px(60.0)).flex_none().child(""))
                                     .child(div().w(px(128.0)).flex_none().child("Subject"))
                                     .child(div().w(px(58.0)).flex_none().child("Author"))
                                     .child(div().w(px(88.0)).flex_none().child("Date"))
