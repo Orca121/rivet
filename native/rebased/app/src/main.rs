@@ -161,6 +161,15 @@ fn commit_diff_row(line: &DiffLine) -> gpui::Div {
     div().px_2().text_xs().text_color(color).child(format!("{sign}{text}"))
 }
 
+fn clip_text(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_string();
+    }
+    let mut clipped: String = text.chars().take(max.saturating_sub(1)).collect();
+    clipped.push('…');
+    clipped
+}
+
 fn commit_diff_rows(lines: &[DiffLine]) -> Vec<gpui::Div> {
     lines.iter().map(commit_diff_row).collect()
 }
@@ -367,6 +376,7 @@ struct RootView {
     multi_note: Option<String>,
     focus_handle: FocusHandle,
     status_scroll: UniformListScrollHandle,
+    untracked_scroll: UniformListScrollHandle,
     commit_scroll: UniformListScrollHandle,
     diff_scroll: UniformListScrollHandle,
     write_diff_scroll: UniformListScrollHandle,
@@ -385,6 +395,8 @@ struct GitPanel {
     session: Option<RepositorySession>,
     error: Option<String>,
     status: Vec<StatusEntry>,
+    status_changes: Vec<usize>,
+    status_untracked: Vec<usize>,
     status_selected: Option<usize>,
     commits: Vec<CommitSummary>,
     log_total: usize,
@@ -471,6 +483,8 @@ impl GitPanel {
             session: None,
             error: None,
             status: Vec::new(),
+            status_changes: Vec::new(),
+            status_untracked: Vec::new(),
             status_selected: None,
             commits: Vec::new(),
             log_total: 0,
@@ -1442,6 +1456,18 @@ impl GitPanel {
         }
     }
 
+    fn rebuild_status_groups(&mut self) {
+        self.status_changes.clear();
+        self.status_untracked.clear();
+        for (index, entry) in self.status.iter().enumerate() {
+            if entry.index == '?' || entry.worktree == '?' {
+                self.status_untracked.push(index);
+            } else {
+                self.status_changes.push(index);
+            }
+        }
+    }
+
     fn refresh(&mut self) {
         let Some(session) = self.session.clone() else {
             return;
@@ -1451,6 +1477,7 @@ impl GitPanel {
         match session.status() {
             Ok(status) => {
                 self.status = status;
+                self.rebuild_status_groups();
                 self.status_selected = previous_path
                     .and_then(|path| self.status.iter().position(|entry| entry.path == path))
                     .or_else(|| if self.status.is_empty() { None } else { Some(0) });
@@ -2083,6 +2110,7 @@ impl RootView {
             multi_note: None,
             focus_handle: cx.focus_handle(),
             status_scroll: UniformListScrollHandle::new(),
+            untracked_scroll: UniformListScrollHandle::new(),
             commit_scroll: UniformListScrollHandle::new(),
             diff_scroll: UniformListScrollHandle::new(),
             write_diff_scroll: UniformListScrollHandle::new(),
@@ -3391,36 +3419,22 @@ impl RootView {
     }
 
     fn commit_pane(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let changed = self
-            .git
-            .status
-            .iter()
-            .filter(|entry| entry.index != '?' && entry.worktree != '?')
-            .count();
-        let untracked = self
-            .git
-            .status
-            .iter()
-            .filter(|entry| entry.index == '?' || entry.worktree == '?')
-            .count();
-        let rows = uniform_list(
-            "workspace-status-list",
-            self.git.status.len(),
+        let changes = uniform_list(
+            "workspace-changes",
+            self.git.status_changes.len(),
             cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
                 range
-                    .map(|index| {
+                    .map(|position| {
+                        let index = this.git.status_changes[position];
                         let entry = &this.git.status[index];
-                        let checked = entry.index != ' ' && entry.index != '?';
                         let selected = this.git.status_selected == Some(index);
-                        let color = if entry.index == '?' {
-                            rgb(0x4ec9b0)
-                        } else if entry.index == 'D' || entry.worktree == 'D' {
+                        let color = if entry.index == 'D' || entry.worktree == 'D' {
                             rgb(0xf14c4c)
                         } else {
                             rgb(0xd4d4d4)
                         };
                         div()
-                            .id(SharedString::from(format!("workspace-status-{index}")))
+                            .id(SharedString::from(format!("workspace-change-{index}")))
                             .flex()
                             .items_center()
                             .gap_2()
@@ -3430,7 +3444,7 @@ impl RootView {
                             .bg(if selected { rgb(0x2e436e) } else { rgb(0x1e1f22) })
                             .text_xs()
                             .text_color(color)
-                            .child(if checked { "☑" } else { "☐" })
+                            .child("☐")
                             .child(entry.path.clone())
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.git.status_selected = Some(index);
@@ -3442,6 +3456,39 @@ impl RootView {
         )
         .track_scroll(self.status_scroll.clone())
         .h_full();
+        let untracked = uniform_list(
+            "workspace-untracked",
+            self.git.status_untracked.len(),
+            cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
+                range
+                    .map(|position| {
+                        let index = this.git.status_untracked[position];
+                        let entry = &this.git.status[index];
+                        let selected = this.git.status_selected == Some(index);
+                        div()
+                            .id(SharedString::from(format!("workspace-untracked-{index}")))
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .px_2()
+                            .py_1()
+                            .cursor_pointer()
+                            .bg(if selected { rgb(0x2e436e) } else { rgb(0x1e1f22) })
+                            .text_xs()
+                            .text_color(rgb(0x4ec9b0))
+                            .child("☐")
+                            .child(entry.path.clone())
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.git.status_selected = Some(index);
+                                cx.notify();
+                            }))
+                    })
+                    .collect::<Vec<_>>()
+            }),
+        )
+        .track_scroll(self.untracked_scroll.clone())
+        .h_full();
+
         let message = if self.git.write_message.is_empty() {
             "Commit Message".to_string()
         } else {
@@ -3476,14 +3523,30 @@ impl RootView {
             .child(
                 div()
                     .flex()
-                    .items_center()
-                    .px_2()
-                    .py_1()
-                    .text_xs()
-                    .text_color(rgb(0x9da0a8))
-                    .child(format!("Changes {changed}    Unversioned Files {untracked}")),
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_hidden()
+                    .child(
+                        div()
+                            .px_2()
+                            .py_1()
+                            .text_xs()
+                            .text_color(rgb(0x9da0a8))
+                            .child(format!("Changes {}", self.git.status_changes.len())),
+                    )
+                    .child(div().flex_1().min_h_0().child(changes))
+                    .child(div().h(px(1.0)).w_full().bg(rgb(0x393b40)))
+                    .child(
+                        div()
+                            .px_2()
+                            .py_1()
+                            .text_xs()
+                            .text_color(rgb(0x9da0a8))
+                            .child(format!("Unversioned Files {}", self.git.status_untracked.len())),
+                    )
+                    .child(div().h(px(110.0)).flex_none().min_h_0().child(untracked)),
             )
-            .child(div().flex_1().min_h_0().child(rows))
             .child(div().h(px(1.0)).w_full().bg(rgb(0x393b40)))
             .child(
                 div()
@@ -3500,7 +3563,7 @@ impl RootView {
                     .id("workspace-commit-message")
                     .mx_2()
                     .mb_2()
-                    .h(px(84.0))
+                    .h(px(72.0))
                     .p_2()
                     .border_1()
                     .border_color(rgb(0x393b40))
@@ -4835,25 +4898,35 @@ impl RootView {
                     };
                     let global = this.git.log_start + index;
                     let selected = this.git.selected == Some(global);
+                    let date = commit.author_time.replace('T', " ");
                     rows.push(
                         div()
                             .id(SharedString::from(format!("commit-{global}")))
+                            .flex()
+                            .items_center()
+                            .h(px(24.0))
                             .px_2()
-                            .py_1()
+                            .gap_2()
+                            .text_xs()
                             .cursor_pointer()
-                            .bg(if selected { rgb(0x094771) } else { rgb(0x1e1e1e) })
+                            .bg(if selected { rgb(0x2e436e) } else { rgb(0x1e1f22) })
+                            .child(div().w(px(14.0)).text_color(rgb(0x6a9955)).child(if selected { "●" } else { "│" }))
                             .child(
                                 div()
-                                    .text_xs()
-                                    .text_color(rgb(0x569cd6))
-                                    .child(format!("{}  {}", commit.short_oid, commit.subject)),
+                                    .flex_1()
+                                    .min_w_0()
+                                    .overflow_hidden()
+                                    .text_color(rgb(0xd4d4d4))
+                                    .child(clip_text(&commit.subject, 44)),
                             )
                             .child(
                                 div()
-                                    .text_xs()
-                                    .text_color(rgb(0x8a8a8a))
-                                    .child(format!("{}  {}", commit.author_name, commit.author_time)),
+                                    .w(px(76.0))
+                                    .text_color(rgb(0x9da0a8))
+                                    .child(clip_text(&commit.author_name, 10)),
                             )
+                            .child(div().w(px(96.0)).text_color(rgb(0x9da0a8)).child(clip_text(&date, 16)))
+                            .child(div().w(px(56.0)).text_color(rgb(0x569cd6)).child(commit.short_oid.clone()))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.git.load_commit(global);
                                 this.surface = Surface::CommitLog;
@@ -4955,13 +5028,30 @@ impl RootView {
                     .child(
                         div()
                             .id("commit-list")
-                            .w(px(300.0))
+                            .w(px(420.0))
                             .min_w_0()
                             .flex_none()
                             .flex()
                             .flex_col()
                             .border_1()
                             .border_color(rgb(0x3c3c3c))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .h(px(24.0))
+                                    .px_2()
+                                    .gap_2()
+                                    .bg(rgb(0x2b2d30))
+                                    .text_xs()
+                                    .text_color(rgb(0x9da0a8))
+                                    .child(div().w(px(12.0)).flex_none().child(""))
+                                    .child(div().w(px(128.0)).flex_none().child("Subject"))
+                                    .child(div().w(px(58.0)).flex_none().child("Author"))
+                                    .child(div().w(px(88.0)).flex_none().child("Date"))
+                                    .child(div().w(px(52.0)).flex_none().child("Hash")),
+                            )
+                            .child(div().h(px(1.0)).w_full().bg(rgb(0x393b40)))
                             .child(list),
                     )
                     .child(

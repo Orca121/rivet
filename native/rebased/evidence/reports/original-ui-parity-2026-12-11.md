@@ -108,3 +108,22 @@ Remaining gaps in this pass:
 - Left stripe uses glyphs, not the original icons.
 - Git console shows only the last note, not a command history.
 - Buttons and border colours are approximations of the original theme.
+
+## Second pass: status groups and log columns, 2026-12-11
+
+Implemented:
+
+- Commit pane splits tracked Changes from Unversioned Files.
+- Log rows are one line with Subject, Author, Date and Hash columns and a
+  column header.
+- Subject, author and date are clipped to their column width.
+
+Screenshot: `evidence/screenshots/rust-log-table-2026-12-11.png`.
+
+Known gaps in this pass:
+
+- Header and row columns are not pixel aligned yet; the scrollbar width and
+  cell padding differ.
+- Date shows only the day, not the time.
+- The graph column is a flat marker, not the real lane graph.
+- No column resizing, sorting, branch pane or filter popups.
