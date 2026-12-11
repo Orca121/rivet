@@ -13,6 +13,12 @@ pub struct GraphRow {
     pub color: usize,
     /// Number of live lanes in this row.
     pub width: usize,
+    /// Live lanes entering the row from above.
+    pub before: Vec<usize>,
+    /// Live lanes leaving the row below.
+    pub after: Vec<usize>,
+    /// Lanes that hold this commit's parents below the row.
+    pub parents: Vec<usize>,
 }
 
 /// Lay out one page of commits.
@@ -33,10 +39,18 @@ pub fn layout(commits: &[(&str, &[String])]) -> Vec<GraphRow> {
                 lanes.push(None);
                 lanes.len() - 1
             });
+        let before: Vec<usize> = lanes
+            .iter()
+            .enumerate()
+            .filter_map(|(index, lane)| lane.is_some().then_some(index))
+            .collect();
         rows.push(GraphRow {
             lane,
             color: lane,
             width: lanes.len().max(1),
+            before,
+            after: Vec::new(),
+            parents: Vec::new(),
         });
 
         for slot in &mut lanes {
@@ -70,6 +84,21 @@ pub fn layout(commits: &[(&str, &[String])]) -> Vec<GraphRow> {
         while lanes.last().is_some_and(Option::is_none) {
             lanes.pop();
         }
+
+        if let Some(row) = rows.last_mut() {
+            row.after = lanes
+                .iter()
+                .enumerate()
+                .filter_map(|(index, lane)| lane.is_some().then_some(index))
+                .collect();
+            row.parents = parents
+                .iter()
+                .filter_map(|parent| lanes.iter().position(|lane| lane.as_deref() == Some(parent.as_str())))
+                .collect();
+            row.width = row.width.max(row.before.iter().max().map_or(0, |lane| lane + 1));
+            row.width = row.width.max(row.after.iter().max().map_or(0, |lane| lane + 1));
+            row.width = row.width.max(row.parents.iter().max().map_or(0, |lane| lane + 1));
+        }
     }
 
     rows
@@ -83,6 +112,17 @@ mod tests {
         values.iter().map(|value| value.to_string()).collect()
     }
 
+    fn row(lane: usize, width: usize, before: &[usize], after: &[usize], parent_lanes: &[usize]) -> GraphRow {
+        GraphRow {
+            lane,
+            color: lane,
+            width,
+            before: before.to_vec(),
+            after: after.to_vec(),
+            parents: parent_lanes.to_vec(),
+        }
+    }
+
     #[test]
     fn linear_history_stays_in_one_lane() {
         let a = parents(&["b"]);
@@ -91,23 +131,7 @@ mod tests {
         let rows = layout(&[("a", a.as_slice()), ("b", b.as_slice()), ("c", c.as_slice())]);
         assert_eq!(
             rows,
-            vec![
-                GraphRow {
-                    lane: 0,
-                    color: 0,
-                    width: 1
-                },
-                GraphRow {
-                    lane: 0,
-                    color: 0,
-                    width: 1
-                },
-                GraphRow {
-                    lane: 0,
-                    color: 0,
-                    width: 1
-                },
-            ]
+            vec![row(0, 1, &[], &[0], &[0]), row(0, 1, &[0], &[0], &[0]), row(0, 1, &[0], &[], &[]),]
         );
     }
 
@@ -123,45 +147,17 @@ mod tests {
             ("b", b.as_slice()),
             ("c", c.as_slice()),
         ]);
-        assert_eq!(
-            rows[0],
-            GraphRow {
-                lane: 0,
-                color: 0,
-                width: 1
-            }
-        );
-        assert_eq!(
-            rows[1],
-            GraphRow {
-                lane: 0,
-                color: 0,
-                width: 2
-            }
-        );
-        assert_eq!(
-            rows[2],
-            GraphRow {
-                lane: 1,
-                color: 1,
-                width: 2
-            }
-        );
-        assert_eq!(
-            rows[3],
-            GraphRow {
-                lane: 0,
-                color: 0,
-                width: 1
-            }
-        );
+        assert_eq!(rows[0], row(0, 2, &[], &[0, 1], &[0, 1]));
+        assert_eq!(rows[1], row(0, 2, &[0, 1], &[0, 1], &[0]));
+        assert_eq!(rows[2], row(1, 2, &[0, 1], &[0], &[0]));
+        assert_eq!(rows[3], row(0, 1, &[0], &[], &[]));
     }
 
     #[test]
     fn a_root_commit_frees_its_lane() {
         let a = parents(&[]);
         let rows = layout(&[("a", a.as_slice()), ("b", a.as_slice())]);
-        assert_eq!(rows[0].width, 1);
-        assert_eq!(rows[1].lane, 0);
+        assert_eq!(rows[0], row(0, 1, &[], &[], &[]));
+        assert_eq!(rows[1], row(0, 1, &[], &[], &[]));
     }
 }

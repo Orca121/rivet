@@ -177,3 +177,19 @@ Screenshot: `evidence/screenshots/rust-graph-lanes-2026-12-12.png`.
 
 The graph is still text glyphs, not curves; colors do not persist across rows
 yet. The next step is a canvas path renderer with stable lane colors.
+
+## Canvas graph and change tree, 2026-12-12
+
+- The graph column is a GPUI canvas: lane lines, merge curves and a lane-coloured
+  node per commit. `GraphRow` now carries the before/after lanes and parent
+  lanes needed by the painter.
+- Commit/Unversioned render as a collapsible directory tree with indentation,
+  file counts and per-file selection. Directory state is cached and rebuilt
+  after a refresh or toggle.
+- A unit test covers directory grouping and expansion.
+
+Screenshot: `evidence/screenshots/rust-graph-tree-2026-12-12.png`.
+
+Still open: lane colours do not persist through filtering, graph hit targets,
+file checkboxes are display-only, and untracked directories can arrive as one
+Git entry unless `git status -uall` is used.

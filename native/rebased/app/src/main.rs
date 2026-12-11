@@ -32,8 +32,8 @@ mod github;
 mod gitlab;
 
 use gpui::{
-    div, prelude::*, px, rgb, size, uniform_list, App, Application, Bounds, Context, FocusHandle, Focusable, KeyDownEvent, ScrollHandle,
-    ScrollStrategy, SharedString, UniformListScrollHandle, Window, WindowBounds, WindowOptions,
+    canvas, div, point, prelude::*, px, rgb, size, uniform_list, App, Application, Bounds, Context, FocusHandle, Focusable, KeyDownEvent,
+    PathBuilder, ScrollHandle, ScrollStrategy, SharedString, UniformListScrollHandle, Window, WindowBounds, WindowOptions,
 };
 use rebased_core::{
     blame_file, build_text_index, cherry_pick, clone_repository, combined_log, create_tag, default_path, delete_tag, diff_lines, init_repo,
@@ -74,6 +74,27 @@ enum Surface {
     Editor,
     Diff,
     Merge,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum ChangeRow {
+    Dir {
+        path: String,
+        name: String,
+        depth: usize,
+        count: usize,
+    },
+    File {
+        index: usize,
+        name: String,
+        depth: usize,
+    },
+}
+
+#[derive(Default)]
+struct ChangeTree {
+    dirs: BTreeMap<String, ChangeTree>,
+    files: Vec<(usize, String)>,
 }
 
 /// The text field that owns the keyboard.
@@ -161,19 +182,111 @@ fn commit_diff_row(line: &DiffLine) -> gpui::Div {
     div().px_2().text_xs().text_color(color).child(format!("{sign}{text}"))
 }
 
-fn graph_glyphs(row: Option<&GraphRow>) -> String {
-    let Some(row) = row else {
-        return "●".to_string();
-    };
-    let width = row.width.max(row.lane + 1).min(8);
-    let mut text = String::new();
-    for lane in 0..width {
-        text.push(if lane == row.lane { '●' } else { '│' });
-        if lane + 1 < width {
-            text.push(' ');
+impl ChangeTree {
+    fn file_count(&self) -> usize {
+        self.files.len() + self.dirs.values().map(ChangeTree::file_count).sum::<usize>()
+    }
+}
+
+fn build_change_rows(status: &[StatusEntry], indices: &[usize], expanded: &HashSet<String>) -> Vec<ChangeRow> {
+    let mut tree = ChangeTree::default();
+    for &index in indices {
+        let Some(entry) = status.get(index) else {
+            continue;
+        };
+        let parts: Vec<&str> = entry.path.split('/').collect();
+        let Some((file, dirs)) = parts.split_last() else {
+            continue;
+        };
+        let mut node = &mut tree;
+        for dir in dirs {
+            node = node.dirs.entry((*dir).to_string()).or_default();
+        }
+        node.files.push((index, (*file).to_string()));
+    }
+    let mut rows = Vec::new();
+    flatten_change_tree(&tree, "", 0, expanded, &mut rows);
+    rows
+}
+
+fn flatten_change_tree(tree: &ChangeTree, prefix: &str, depth: usize, expanded: &HashSet<String>, rows: &mut Vec<ChangeRow>) {
+    for (name, child) in &tree.dirs {
+        let path = if prefix.is_empty() {
+            name.clone()
+        } else {
+            format!("{prefix}/{name}")
+        };
+        rows.push(ChangeRow::Dir {
+            path: path.clone(),
+            name: name.clone(),
+            depth,
+            count: child.file_count(),
+        });
+        if expanded.contains(&path) {
+            flatten_change_tree(child, &path, depth + 1, expanded, rows);
         }
     }
-    text
+    let mut files = tree.files.clone();
+    files.sort_by(|a, b| a.1.cmp(&b.1));
+    for (index, name) in files {
+        rows.push(ChangeRow::File { index, name, depth });
+    }
+}
+
+fn graph_canvas(row: GraphRow) -> impl IntoElement {
+    const COLORS: [u32; 6] = [0x6a9955, 0x569cd6, 0xcc7832, 0xb180e0, 0x4ec9b0, 0xd7ba7d];
+    canvas(
+        |bounds, _, _| bounds,
+        move |bounds, _, window, _| {
+            let lane_step = 11.0;
+            let origin_x = f32::from(bounds.origin.x);
+            let x = |lane: usize| origin_x + lane as f32 * lane_step + 5.5;
+            let top = f32::from(bounds.origin.y);
+            let height = f32::from(bounds.size.height);
+            let mid = top + height / 2.0;
+            let bottom = top + height;
+            let color = |lane: usize| COLORS[lane % COLORS.len()];
+
+            let mut stroke = |from: (f32, f32), to: (f32, f32), color: u32, curve: bool| {
+                let mut builder = PathBuilder::stroke(px(1.4));
+                builder.move_to(point(px(from.0), px(from.1)));
+                if curve {
+                    builder.curve_to(point(px(to.0), px(to.1)), point(px(from.0), px(to.1)));
+                } else {
+                    builder.line_to(point(px(to.0), px(to.1)));
+                }
+                if let Ok(path) = builder.build() {
+                    window.paint_path(path, rgb(color));
+                }
+            };
+
+            for lane in row.before.iter().copied().filter(|lane| *lane != row.lane) {
+                stroke((x(lane), top), (x(lane), mid), color(lane), false);
+            }
+            for lane in row.after.iter().copied().filter(|lane| *lane != row.lane) {
+                let from = if row.before.contains(&lane) { mid } else { mid };
+                stroke((x(lane), from), (x(lane), bottom), color(lane), false);
+            }
+            for lane in row.parents.iter().copied() {
+                let start = (x(row.lane), mid);
+                let end = (x(lane), bottom);
+                stroke(start, end, color(lane), lane != row.lane);
+            }
+
+            let nx = x(row.lane);
+            let mut node = PathBuilder::fill();
+            node.move_to(point(px(nx), px(mid - 3.5)));
+            node.line_to(point(px(nx + 3.5), px(mid)));
+            node.line_to(point(px(nx), px(mid + 3.5)));
+            node.line_to(point(px(nx - 3.5), px(mid)));
+            node.close();
+            if let Ok(path) = node.build() {
+                window.paint_path(path, rgb(color(row.lane)));
+            }
+        },
+    )
+    .w(px(70.0))
+    .h(px(24.0))
 }
 
 fn clip_text(text: &str, max: usize) -> String {
@@ -412,6 +525,10 @@ struct GitPanel {
     status: Vec<StatusEntry>,
     status_changes: Vec<usize>,
     status_untracked: Vec<usize>,
+    change_rows: Vec<ChangeRow>,
+    untracked_rows: Vec<ChangeRow>,
+    expanded_change_dirs: HashSet<String>,
+    expanded_untracked_dirs: HashSet<String>,
     status_selected: Option<usize>,
     commits: Vec<CommitSummary>,
     graph_rows: Vec<GraphRow>,
@@ -501,6 +618,10 @@ impl GitPanel {
             status: Vec::new(),
             status_changes: Vec::new(),
             status_untracked: Vec::new(),
+            change_rows: Vec::new(),
+            untracked_rows: Vec::new(),
+            expanded_change_dirs: HashSet::new(),
+            expanded_untracked_dirs: HashSet::new(),
             status_selected: None,
             commits: Vec::new(),
             graph_rows: Vec::new(),
@@ -1483,6 +1604,24 @@ impl GitPanel {
                 self.status_changes.push(index);
             }
         }
+        self.rebuild_change_tree();
+    }
+
+    fn rebuild_change_tree(&mut self) {
+        self.change_rows = build_change_rows(&self.status, &self.status_changes, &self.expanded_change_dirs);
+        self.untracked_rows = build_change_rows(&self.status, &self.status_untracked, &self.expanded_untracked_dirs);
+    }
+
+    fn toggle_change_dir(&mut self, path: &str, untracked: bool) {
+        let set = if untracked {
+            &mut self.expanded_untracked_dirs
+        } else {
+            &mut self.expanded_change_dirs
+        };
+        if !set.remove(path) {
+            set.insert(path.to_string());
+        }
+        self.rebuild_change_tree();
     }
 
     fn refresh(&mut self) {
@@ -3448,35 +3587,61 @@ impl RootView {
     fn commit_pane(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let changes = uniform_list(
             "workspace-changes",
-            self.git.status_changes.len(),
+            self.git.change_rows.len(),
             cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
                 range
                     .map(|position| {
-                        let index = this.git.status_changes[position];
-                        let entry = &this.git.status[index];
-                        let selected = this.git.status_selected == Some(index);
-                        let color = if entry.index == 'D' || entry.worktree == 'D' {
-                            rgb(0xf14c4c)
-                        } else {
-                            rgb(0xd4d4d4)
-                        };
-                        div()
-                            .id(SharedString::from(format!("workspace-change-{index}")))
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .px_2()
-                            .py_1()
-                            .cursor_pointer()
-                            .bg(if selected { rgb(0x2a4371) } else { rgb(0x191a1c) })
-                            .text_xs()
-                            .text_color(color)
-                            .child("☐")
-                            .child(entry.path.clone())
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.git.status_selected = Some(index);
-                                cx.notify();
-                            }))
+                        let row = this.git.change_rows[position].clone();
+                        match row {
+                            ChangeRow::Dir { path, name, depth, count } => {
+                                let expanded = this.git.expanded_change_dirs.contains(&path);
+                                div()
+                                    .id(SharedString::from(format!("change-dir-{path}")))
+                                    .flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .py_1()
+                                    .pl(px(depth as f32 * 12.0 + 8.0))
+                                    .pr_2()
+                                    .cursor_pointer()
+                                    .text_xs()
+                                    .text_color(rgb(0xd1d3d9))
+                                    .child(if expanded { "▾" } else { "▸" })
+                                    .child(name)
+                                    .child(div().text_color(rgb(0x8c8f95)).child(format!("{count}")))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.git.toggle_change_dir(&path, false);
+                                        cx.notify();
+                                    }))
+                            }
+                            ChangeRow::File { index, name, depth } => {
+                                let entry = &this.git.status[index];
+                                let selected = this.git.status_selected == Some(index);
+                                let color = if entry.index == 'D' || entry.worktree == 'D' {
+                                    rgb(0xf14c4c)
+                                } else {
+                                    rgb(0xd1d3d9)
+                                };
+                                div()
+                                    .id(SharedString::from(format!("workspace-change-{index}")))
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .py_1()
+                                    .pl(px(depth as f32 * 12.0 + 8.0))
+                                    .pr_2()
+                                    .cursor_pointer()
+                                    .bg(if selected { rgb(0x2a4371) } else { rgb(0x191a1c) })
+                                    .text_xs()
+                                    .text_color(color)
+                                    .child("☐")
+                                    .child(name)
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.git.status_selected = Some(index);
+                                        cx.notify();
+                                    }))
+                            }
+                        }
                     })
                     .collect::<Vec<_>>()
             }),
@@ -3485,30 +3650,55 @@ impl RootView {
         .h_full();
         let untracked = uniform_list(
             "workspace-untracked",
-            self.git.status_untracked.len(),
+            self.git.untracked_rows.len(),
             cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
                 range
                     .map(|position| {
-                        let index = this.git.status_untracked[position];
-                        let entry = &this.git.status[index];
-                        let selected = this.git.status_selected == Some(index);
-                        div()
-                            .id(SharedString::from(format!("workspace-untracked-{index}")))
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .px_2()
-                            .py_1()
-                            .cursor_pointer()
-                            .bg(if selected { rgb(0x2a4371) } else { rgb(0x191a1c) })
-                            .text_xs()
-                            .text_color(rgb(0x4ec9b0))
-                            .child("☐")
-                            .child(entry.path.clone())
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.git.status_selected = Some(index);
-                                cx.notify();
-                            }))
+                        let row = this.git.untracked_rows[position].clone();
+                        match row {
+                            ChangeRow::Dir { path, name, depth, count } => {
+                                let expanded = this.git.expanded_untracked_dirs.contains(&path);
+                                div()
+                                    .id(SharedString::from(format!("untracked-dir-{path}")))
+                                    .flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .py_1()
+                                    .pl(px(depth as f32 * 12.0 + 8.0))
+                                    .pr_2()
+                                    .cursor_pointer()
+                                    .text_xs()
+                                    .text_color(rgb(0xd1d3d9))
+                                    .child(if expanded { "▾" } else { "▸" })
+                                    .child(name)
+                                    .child(div().text_color(rgb(0x8c8f95)).child(format!("{count}")))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.git.toggle_change_dir(&path, true);
+                                        cx.notify();
+                                    }))
+                            }
+                            ChangeRow::File { index, name, depth } => {
+                                let selected = this.git.status_selected == Some(index);
+                                div()
+                                    .id(SharedString::from(format!("workspace-untracked-{index}")))
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .py_1()
+                                    .pl(px(depth as f32 * 12.0 + 8.0))
+                                    .pr_2()
+                                    .cursor_pointer()
+                                    .bg(if selected { rgb(0x2a4371) } else { rgb(0x191a1c) })
+                                    .text_xs()
+                                    .text_color(rgb(0x4ec9b0))
+                                    .child("☐")
+                                    .child(name)
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.git.status_selected = Some(index);
+                                        cx.notify();
+                                    }))
+                            }
+                        }
                     })
                     .collect::<Vec<_>>()
             }),
@@ -4937,16 +5127,13 @@ impl RootView {
                             .gap_2()
                             .text_xs()
                             .cursor_pointer()
-                            .bg(if selected { rgb(0x2a4371) } else { rgb(0x191a1c) })
-                            .child(
-                                div()
-                                    .w(px(60.0))
-                                    .flex_none()
-                                    .overflow_hidden()
-                                    .font_family("Consolas")
-                                    .text_color(rgb(0x6a9955))
-                                    .child(graph_glyphs(this.git.graph_rows.get(index))),
-                            )
+                            .bg(if selected { rgb(0x2a4371) } else { rgb(0x1d2336) })
+                            .child(div().w(px(70.0)).h(px(24.0)).flex_none().overflow_hidden().child(
+                                match this.git.graph_rows.get(index) {
+                                    Some(row) => graph_canvas(row.clone()).into_any_element(),
+                                    None => div().into_any_element(),
+                                },
+                            ))
                             .child(
                                 div()
                                     .w(px(128.0))
@@ -5079,7 +5266,7 @@ impl RootView {
                     .child(
                         div()
                             .id("commit-list")
-                            .w(px(470.0))
+                            .w(px(480.0))
                             .min_w_0()
                             .flex_none()
                             .flex()
@@ -5097,7 +5284,7 @@ impl RootView {
                                     .bg(rgb(0x26282c))
                                     .text_xs()
                                     .text_color(rgb(0x8c8f95))
-                                    .child(div().w(px(60.0)).flex_none().child(""))
+                                    .child(div().w(px(70.0)).flex_none().child(""))
                                     .child(div().w(px(128.0)).flex_none().child("Subject"))
                                     .child(div().w(px(58.0)).flex_none().child("Author"))
                                     .child(div().w(px(88.0)).flex_none().child("Date"))
@@ -5643,6 +5830,78 @@ mod tests {
         assert_eq!(
             page_limit_for(12_000, page_start_for(11_999, COMMIT_LOG_PAGE), COMMIT_LOG_PAGE),
             2_000
+        );
+    }
+    #[test]
+    fn change_tree_groups_directories_and_respects_expansion() {
+        let status = vec![
+            StatusEntry {
+                index: ' ',
+                worktree: 'M',
+                path: "src/a.rs".to_string(),
+                original_path: None,
+            },
+            StatusEntry {
+                index: ' ',
+                worktree: 'M',
+                path: "src/sub/b.rs".to_string(),
+                original_path: None,
+            },
+            StatusEntry {
+                index: '?',
+                worktree: '?',
+                path: "README.md".to_string(),
+                original_path: None,
+            },
+        ];
+        let indices = vec![0, 1, 2];
+        let collapsed = build_change_rows(&status, &indices, &HashSet::new());
+        assert_eq!(
+            collapsed,
+            vec![
+                ChangeRow::Dir {
+                    path: "src".to_string(),
+                    name: "src".to_string(),
+                    depth: 0,
+                    count: 2
+                },
+                ChangeRow::File {
+                    index: 2,
+                    name: "README.md".to_string(),
+                    depth: 0
+                },
+            ]
+        );
+
+        let mut expanded = HashSet::new();
+        expanded.insert("src".to_string());
+        let rows = build_change_rows(&status, &indices, &expanded);
+        assert_eq!(
+            rows,
+            vec![
+                ChangeRow::Dir {
+                    path: "src".to_string(),
+                    name: "src".to_string(),
+                    depth: 0,
+                    count: 2
+                },
+                ChangeRow::Dir {
+                    path: "src/sub".to_string(),
+                    name: "sub".to_string(),
+                    depth: 1,
+                    count: 1
+                },
+                ChangeRow::File {
+                    index: 0,
+                    name: "a.rs".to_string(),
+                    depth: 1
+                },
+                ChangeRow::File {
+                    index: 2,
+                    name: "README.md".to_string(),
+                    depth: 0
+                },
+            ]
         );
     }
 }
