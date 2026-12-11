@@ -200,3 +200,10 @@ Git entry unless `git status -uall` is used.
 directory appears as its files and the tree shows a real count. The existing
 status test compares the same command. Screenshot:
 `evidence/screenshots/rust-tree-uall-2026-12-12.png`.
+
+## Functional change checkboxes, 2026-12-12
+
+Each file row now reflects the index: a staged file is checked, an unstaged or
+untracked file is empty. Clicking the checkbox calls `stage_path` or
+`unstage_path`, records the result in the Git console note and refreshes the
+tree. Screenshot: `evidence/screenshots/rust-tree-checkboxes-2026-12-12.png`.

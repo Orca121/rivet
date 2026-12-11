@@ -1624,6 +1624,27 @@ impl GitPanel {
         self.rebuild_change_tree();
     }
 
+    fn toggle_staged(&mut self, index: usize) {
+        let Some(entry) = self.status.get(index).cloned() else {
+            return;
+        };
+        let Some(session) = self.session.clone() else {
+            return;
+        };
+        let result = if entry.index == '?' || entry.worktree == '?' {
+            session.stage_path(&entry.path, false)
+        } else if entry.index != ' ' {
+            session.unstage_path(&entry.path)
+        } else {
+            session.stage_path(&entry.path, false)
+        };
+        self.last_write_note = Some(match result {
+            Ok(()) => format!("index: {}", entry.path),
+            Err(error) => format!("index {}: {error}", entry.path),
+        });
+        self.refresh();
+    }
+
     fn refresh(&mut self) {
         let Some(session) = self.session.clone() else {
             return;
@@ -3634,7 +3655,16 @@ impl RootView {
                                     .bg(if selected { rgb(0x2a4371) } else { rgb(0x191a1c) })
                                     .text_xs()
                                     .text_color(color)
-                                    .child("☐")
+                                    .child(
+                                        div()
+                                            .id(SharedString::from(format!("check-change-{index}")))
+                                            .cursor_pointer()
+                                            .child(if entry.index != ' ' && entry.index != '?' { "☑" } else { "☐" })
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.git.toggle_staged(index);
+                                                cx.notify();
+                                            })),
+                                    )
                                     .child(name)
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.git.status_selected = Some(index);
@@ -3691,7 +3721,20 @@ impl RootView {
                                     .bg(if selected { rgb(0x2a4371) } else { rgb(0x191a1c) })
                                     .text_xs()
                                     .text_color(rgb(0x4ec9b0))
-                                    .child("☐")
+                                    .child(
+                                        div()
+                                            .id(SharedString::from(format!("check-untracked-{index}")))
+                                            .cursor_pointer()
+                                            .child(if this.git.status[index].index != ' ' && this.git.status[index].index != '?' {
+                                                "☑"
+                                            } else {
+                                                "☐"
+                                            })
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.git.toggle_staged(index);
+                                                cx.notify();
+                                            })),
+                                    )
                                     .child(name)
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.git.status_selected = Some(index);
