@@ -1,0 +1,64 @@
+//! Maps the IntelliJ New UI palette onto the GPUI Kit component theme.
+//!
+//! The application keeps its own tokens for the hand-built surfaces. This
+//! module is the bridge for components taken from `gpui-kit`, so a table,
+//! menu or dialog uses the same background, text and accent as the shell.
+
+use gpui::component::{Theme, ThemeMode};
+use gpui::{px, rgb, App};
+
+use crate::ui;
+
+/// Install the IntelliJ palette for the given colour mode.
+pub fn install(cx: &mut App, dark: bool) {
+    Theme::change(if dark { ThemeMode::Dark } else { ThemeMode::Light }, None, cx);
+    let palette = if dark { ui::Palette::DARK } else { ui::Palette::LIGHT };
+    Theme::update(cx, |theme| {
+        theme.colors.background = rgb(palette.bg).into();
+        theme.colors.foreground = rgb(palette.fg).into();
+        theme.colors.border = rgb(palette.border).into();
+        theme.colors.muted = rgb(palette.panel).into();
+        theme.colors.muted_foreground = rgb(palette.muted).into();
+        theme.colors.secondary = rgb(palette.panel).into();
+        theme.colors.secondary_hover = rgb(palette.hover).into();
+        theme.colors.secondary_active = rgb(palette.selection).into();
+        theme.colors.secondary_foreground = rgb(palette.fg).into();
+        theme.colors.primary = rgb(palette.accent).into();
+        theme.colors.primary_hover = rgb(palette.accent).into();
+        theme.colors.primary_active = rgb(palette.accent).into();
+        theme.colors.primary_foreground = rgb(palette.accent_text).into();
+        theme.colors.accent = rgb(palette.accent).into();
+        theme.colors.accent_foreground = rgb(palette.accent_text).into();
+        theme.colors.selection = rgb(palette.selection).into();
+        theme.colors.list = rgb(palette.panel).into();
+        theme.colors.list_hover = rgb(palette.hover).into();
+        theme.colors.list_active = rgb(palette.selection).into();
+        theme.colors.list_head = rgb(palette.chrome).into();
+        theme.colors.table = rgb(palette.panel).into();
+        theme.colors.table_head = rgb(palette.chrome).into();
+        theme.colors.table_head_foreground = rgb(palette.muted).into();
+        theme.colors.table_hover = rgb(palette.hover).into();
+        theme.colors.table_active = rgb(palette.selection).into();
+        theme.colors.table_row_border = rgb(palette.border).into();
+        theme.colors.tab_bar = rgb(palette.chrome).into();
+        theme.colors.tab = rgb(palette.chrome).into();
+        theme.colors.tab_active = rgb(palette.panel).into();
+        theme.colors.tab_active_foreground = rgb(palette.fg).into();
+        theme.colors.tab_foreground = rgb(palette.muted).into();
+        theme.colors.title_bar = rgb(palette.chrome).into();
+        theme.colors.title_bar_border = rgb(palette.border).into();
+        theme.colors.status_bar = rgb(palette.chrome).into();
+        theme.colors.status_bar_border = rgb(palette.border).into();
+        theme.colors.sidebar = rgb(palette.chrome).into();
+        theme.colors.sidebar_foreground = rgb(palette.fg).into();
+        theme.colors.sidebar_border = rgb(palette.border).into();
+        theme.colors.danger = rgb(palette.error).into();
+        theme.colors.success = rgb(palette.success).into();
+        theme.font_family = ui::FONT_UI.into();
+        theme.font_size = px(13.0);
+        theme.mono_font_family = ui::FONT_MONO.into();
+        theme.mono_font_size = px(13.0);
+        theme.radius = px(4.0);
+        theme.radius_lg = px(6.0);
+    });
+}

@@ -30,6 +30,7 @@ use std::time::Instant;
 
 mod github;
 mod gitlab;
+mod skin;
 mod ui;
 
 use gpui::{
@@ -680,6 +681,7 @@ struct RootView {
     detail_selected: Option<String>,
     log_speed_search: String,
     log_anchor: Option<usize>,
+    kit_dark: Option<bool>,
     log_branch_width: f32,
     log_author_width: f32,
     log_date_width: f32,
@@ -2592,6 +2594,7 @@ impl RootView {
             detail_selected: None,
             log_speed_search: String::new(),
             log_anchor: None,
+            kit_dark: None,
             log_branch_width: 110.0,
             log_author_width: 130.0,
             log_date_width: 150.0,
@@ -7167,6 +7170,10 @@ impl Render for RootView {
             ThemeMode::Dark => true,
         };
         ui::set_palette(if dark { ui::Palette::DARK } else { ui::Palette::LIGHT });
+        if self.kit_dark != Some(dark) {
+            self.kit_dark = Some(dark);
+            skin::install(cx, dark);
+        }
         if self.frame_log.is_some() && !self.frame_started {
             self.frame_started = true;
             self.schedule_frame(window, cx);
