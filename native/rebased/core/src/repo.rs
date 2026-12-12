@@ -236,10 +236,10 @@ pub struct RepositorySession {
 pub struct LogQuery {
     /// Match the subject with this text.
     pub text: Option<String>,
-    /// Start from this branch instead of HEAD.
-    pub branch: Option<String>,
-    /// Restrict to this author name or email.
-    pub author: Option<String>,
+    /// Start from these branches or revisions instead of HEAD.
+    pub branches: Vec<String>,
+    /// Restrict to these author names or emails.
+    pub authors: Vec<String>,
     /// Restrict to commits younger than this many days.
     pub since_days: Option<u32>,
     /// Restrict to commits that touch these paths.
@@ -254,8 +254,8 @@ impl LogQuery {
     /// True when no filter is set.
     pub fn is_empty(&self) -> bool {
         self.text.as_deref().is_none_or(str::is_empty)
-            && self.branch.is_none()
-            && self.author.is_none()
+            && self.branches.is_empty()
+            && self.authors.is_empty()
             && self.since_days.is_none()
             && self.paths.is_empty()
     }
@@ -534,10 +534,22 @@ impl RepositorySession {
         if limit == 0 {
             return Ok(Vec::new());
         }
-        let Some(start) = query.branch.clone().or_else(|| self.head_revision().ok().flatten()) else {
-            return Ok(Vec::new());
+        let starts = if query.branches.is_empty() {
+            self.head_revision().ok().flatten().map(|head| vec![head]).unwrap_or_default()
+        } else {
+            query.branches.clone()
         };
-        let mut args = log_args(&start, skip, limit);
+        if starts.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut args = vec![
+            "log".to_string(),
+            "-z".to_string(),
+            "--format=%H%x1f%h%x1f%s%x1f%an%x1f%aI%x1f%P%x1e".to_string(),
+            format!("--skip={skip}"),
+            format!("--max-count={limit}"),
+        ];
+        args.extend(starts);
         push_log_query_args(&mut args, query);
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         let output = run_git(&self.path, &args)?;
@@ -546,10 +558,16 @@ impl RepositorySession {
 
     /// Count the commits that match `query`.
     pub fn log_query_count(&self, query: &LogQuery) -> Result<usize, RepoError> {
-        let Some(start) = query.branch.clone().or_else(|| self.head_revision().ok().flatten()) else {
-            return Ok(0);
+        let starts = if query.branches.is_empty() {
+            self.head_revision().ok().flatten().map(|head| vec![head]).unwrap_or_default()
+        } else {
+            query.branches.clone()
         };
-        let mut args = vec!["rev-list".to_string(), "--count".to_string(), start];
+        if starts.is_empty() {
+            return Ok(0);
+        }
+        let mut args = vec!["rev-list".to_string(), "--count".to_string()];
+        args.extend(starts);
         push_log_query_args(&mut args, query);
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         let output = run_git(&self.path, &args)?;
@@ -861,7 +879,7 @@ fn push_log_query_args(args: &mut Vec<String>, query: &LogQuery) {
         }
         args.push(format!("--grep={text}"));
     }
-    if let Some(author) = query.author.as_deref().filter(|author| !author.is_empty()) {
+    for author in query.authors.iter().filter(|author| !author.is_empty()) {
         args.push(format!("--author={author}"));
     }
     if let Some(days) = query.since_days {
@@ -2009,7 +2027,7 @@ mod tests {
         assert_eq!(session.log_query_count(&text).unwrap(), 1);
 
         let author = LogQuery {
-            author: Some("Maintainer".into()),
+            authors: vec!["Maintainer".into()],
             ..LogQuery::default()
         };
         assert_eq!(session.log_query(0, 10, &author).unwrap().len(), 2);
@@ -2020,6 +2038,14 @@ mod tests {
         };
         assert_eq!(session.log_query(0, 10, &path).unwrap().len(), 1);
 
+        let many = LogQuery {
+            authors: vec!["Maintainer".into(), "Nobody".into()],
+            paths: vec!["alpha.txt".into(), "beta.txt".into()],
+            ..LogQuery::default()
+        };
+        assert_eq!(session.log_query(0, 10, &many).unwrap().len(), 2);
+        assert_eq!(session.log_query_count(&many).unwrap(), 2);
+
         let recent = LogQuery {
             since_days: Some(7),
             ..LogQuery::default()
@@ -2027,7 +2053,7 @@ mod tests {
         assert_eq!(session.log_query(0, 10, &recent).unwrap().len(), 2);
 
         let branch = LogQuery {
-            branch: Some("HEAD".into()),
+            branches: vec!["HEAD".into()],
             ..LogQuery::default()
         };
         assert_eq!(session.log_query(0, 10, &branch).unwrap().len(), 2);
