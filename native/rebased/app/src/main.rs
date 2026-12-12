@@ -236,7 +236,7 @@ fn flatten_change_tree(tree: &ChangeTree, prefix: &str, depth: usize, expanded: 
 }
 
 fn graph_canvas(row: GraphRow) -> impl IntoElement {
-    const COLORS: [u32; 6] = [0x6a9955, 0x569cd6, 0xcc7832, 0xb180e0, 0x4ec9b0, 0xd7ba7d];
+    const COLORS: [u32; 6] = [0x4a88c7, 0x4a88c7, 0x4a88c7, 0xb180e0, 0x4ec9b0, 0xd7ba7d];
     canvas(
         |bounds, _, _| bounds,
         move |bounds, _, window, _| {
@@ -359,13 +359,16 @@ fn side_by_side_rows(diff: &[DiffLine]) -> Vec<SideRow> {
     rows
 }
 
-fn clip_text(text: &str, max: usize) -> String {
-    if text.chars().count() <= max {
-        return text.to_string();
+/// Format a strict ISO timestamp the way the original Log shows it.
+fn log_time(value: &str) -> String {
+    let mut parts = value.split('T');
+    let date = parts.next().unwrap_or(value).replace('-', "/");
+    let time = parts.next().map(|time| time.get(0..5).unwrap_or("")).unwrap_or("");
+    if time.is_empty() {
+        date
+    } else {
+        format!("{date} {time}")
     }
-    let mut clipped: String = text.chars().take(max.saturating_sub(1)).collect();
-    clipped.push('…');
-    clipped
 }
 
 fn commit_diff_rows(lines: &[DiffLine]) -> Vec<gpui::Div> {
@@ -574,6 +577,23 @@ enum SplitDrag {
     LogList { start_x: f32, start_width: f32 },
 }
 
+#[derive(Clone, Copy)]
+enum LogColumn {
+    Branch,
+    Author,
+    Date,
+}
+
+#[derive(Clone, Copy)]
+struct LogColumnHandle;
+
+#[derive(Clone, Copy)]
+struct LogColumnDrag {
+    column: LogColumn,
+    start_x: f32,
+    start_width: f32,
+}
+
 struct RootView {
     surface: Surface,
     session_marker: PathBuf,
@@ -591,6 +611,12 @@ struct RootView {
     commit_pane_width: f32,
     log_list_width: f32,
     drag_split: Option<SplitDrag>,
+    hovered_commit: Option<usize>,
+    log_branch_width: f32,
+    log_author_width: f32,
+    log_date_width: f32,
+    log_column_drag: Option<LogColumnDrag>,
+    console_tab: usize,
     welcome_selected: usize,
     welcome_note: Option<String>,
     clone_pending_url: Option<String>,
@@ -2366,10 +2392,12 @@ impl RootView {
         } else {
             LogLayout::ToolWindow
         };
-        let surface = if std::env::var_os("REBASED_FRAME_LOG").is_some() {
-            Surface::Log
-        } else {
-            surface
+        let surface = match std::env::var("REBASED_START").ok().as_deref() {
+            Some("log") => Surface::CommitLog,
+            Some("status") => Surface::Status,
+            Some("settings") => Surface::Settings,
+            _ if std::env::var_os("REBASED_FRAME_LOG").is_some() => Surface::Log,
+            _ => surface,
         };
 
         RootView {
@@ -2387,8 +2415,14 @@ impl RootView {
             settings_path,
             settings_selected: 0,
             commit_pane_width: 240.0,
-            log_list_width: 480.0,
+            log_list_width: 620.0,
             drag_split: None,
+            hovered_commit: None,
+            log_branch_width: 110.0,
+            log_author_width: 130.0,
+            log_date_width: 150.0,
+            log_column_drag: None,
+            console_tab: 1,
             welcome_selected: 0,
             welcome_note: None,
             clone_pending_url: None,
@@ -2450,6 +2484,33 @@ impl RootView {
         cx.notify();
     }
 
+    fn start_log_column(&mut self, column: LogColumn, event: &MouseDownEvent, cx: &mut Context<Self>) {
+        let start_width = match column {
+            LogColumn::Branch => self.log_branch_width,
+            LogColumn::Author => self.log_author_width,
+            LogColumn::Date => self.log_date_width,
+        };
+        self.log_column_drag = Some(LogColumnDrag {
+            column,
+            start_x: f32::from(event.position.x),
+            start_width,
+        });
+        cx.notify();
+    }
+
+    fn drag_log_column(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
+        let Some(drag) = self.log_column_drag else {
+            return;
+        };
+        let width = (drag.start_width + f32::from(event.position.x) - drag.start_x).clamp(40.0, 800.0);
+        match drag.column {
+            LogColumn::Branch => self.log_branch_width = width,
+            LogColumn::Author => self.log_author_width = width,
+            LogColumn::Date => self.log_date_width = width,
+        }
+        cx.notify();
+    }
+
     fn drag_split(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
         let Some(drag) = self.drag_split else {
             return;
@@ -2463,7 +2524,7 @@ impl RootView {
                 self.commit_pane_width = (start_width + delta).clamp(180.0, 420.0);
             }
             SplitDrag::LogList { start_width, .. } => {
-                self.log_list_width = (start_width + delta).clamp(300.0, 760.0);
+                self.log_list_width = (start_width + delta).clamp(300.0, 900.0);
             }
         }
         cx.notify();
@@ -3821,8 +3882,8 @@ impl RootView {
                     .min_w_0()
                     .min_h_0()
                     .overflow_hidden()
-                    .child(div().flex_1().min_h_0().overflow_hidden().child(self.commit_log_panel(cx)))
-                    .child(self.git_console_panel()),
+                    .child(div().flex_1().min_h_0().overflow_hidden().child(self.commit_log_panel(cx, false)))
+                    .child(self.git_console_panel(cx)),
             )
     }
 
@@ -4071,7 +4132,7 @@ impl RootView {
             )
     }
 
-    fn git_console_panel(&self) -> impl IntoElement {
+    fn git_console_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let note = self.git.last_write_note.clone().unwrap_or_else(|| "no command yet".to_string());
         let branch = self
             .git
@@ -4091,13 +4152,38 @@ impl RootView {
                 div()
                     .flex()
                     .items_center()
-                    .h(px(28.0))
-                    .px_2()
-                    .gap_2()
-                    .text_xs()
-                    .text_color(rgb(ui::muted()))
-                    .child(div().text_color(rgb(ui::accent())).child("Git"))
-                    .child("Local"),
+                    .h(px(32.0))
+                    .px_1()
+                    .gap_1()
+                    .bg(rgb(ui::chrome()))
+                    .child(ui::tab(
+                        "console-tab-git",
+                        "Git",
+                        self.console_tab == 0,
+                        cx.listener(|this, _, _, cx| {
+                            this.console_tab = 0;
+                            cx.notify();
+                        }),
+                    ))
+                    .child(ui::tab(
+                        "console-tab-console",
+                        "Console",
+                        self.console_tab == 1,
+                        cx.listener(|this, _, _, cx| {
+                            this.console_tab = 1;
+                            cx.notify();
+                        }),
+                    ))
+                    .child(div().flex_1())
+                    .child(ui::icon_button(
+                        "console-more",
+                        "icons/more.svg",
+                        false,
+                        cx.listener(|this, _, _, cx| {
+                            this.console_tab = (this.console_tab + 1) % 2;
+                            cx.notify();
+                        }),
+                    )),
             )
             .child(ui::separator(true))
             .child(
@@ -4109,7 +4195,11 @@ impl RootView {
                     .gap_1()
                     .text_xs()
                     .text_color(rgb(ui::fg()))
-                    .child(format!("$ git status --porcelain  ({branch})"))
+                    .child(if self.console_tab == 1 {
+                        format!("$ git status --porcelain  ({branch})")
+                    } else {
+                        format!("Git — {branch}")
+                    })
                     .child(format!(
                         "{} changed path(s) in {}",
                         self.git.status.len(),
@@ -4159,20 +4249,10 @@ impl RootView {
             }
             Surface::CommitLog => match self.log_layout {
                 LogLayout::EditorArea => {
-                    container = container.child(self.commit_log_panel(cx));
+                    container = container.child(self.commit_log_panel(cx, false));
                 }
                 LogLayout::ToolWindow => {
-                    container = container
-                        .child(div().text_sm().child("Commit diff in the editor area; the commit log is docked"))
-                        .child(div().h(px(200.0)).flex_none().overflow_hidden().child(self.commit_diff_panel(cx)))
-                        .child(
-                            div()
-                                .h(px(200.0))
-                                .flex_none()
-                                .border_1()
-                                .border_color(rgb(ui::accent()))
-                                .child(self.commit_log_panel(cx)),
-                        );
+                    container = container.child(self.commit_log_panel(cx, true)).child(self.git_console_panel(cx));
                 }
             },
             Surface::CommitDiff => {
@@ -4556,7 +4636,16 @@ impl RootView {
     }
 
     fn stash_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut list = div().flex().flex_col().gap_1();
+        let mut list = div().flex().flex_col().child(ui::table_header(&[
+            ui::TableColumn {
+                title: "Stash",
+                width: 180.0,
+            },
+            ui::TableColumn {
+                title: "Message",
+                width: 420.0,
+            },
+        ]));
         if self.git.stashes.is_empty() {
             list = list.child(
                 div()
@@ -4568,19 +4657,20 @@ impl RootView {
         for (index, entry) in self.git.stashes.iter().enumerate() {
             let selected = self.git.stash_selected == Some(index);
             list = list.child(
-                div()
-                    .id(index)
-                    .px_2()
-                    .py_1()
-                    .rounded_sm()
-                    .bg(if selected { rgb(ui::selection()) } else { rgb(ui::panel()) })
-                    .text_sm()
-                    .child(format!("{}  {}", entry.refname, entry.message))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.git.stash_selected = Some(index);
-                        this.git.pop_selected_stash();
-                        cx.notify();
-                    })),
+                ui::table_row(
+                    index,
+                    selected,
+                    false,
+                    [
+                        div().w(px(180.0)).flex_none().child(entry.refname.clone()),
+                        div().flex_1().min_w_0().overflow_hidden().child(entry.message.clone()),
+                    ],
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.git.stash_selected = Some(index);
+                    this.git.pop_selected_stash();
+                    cx.notify();
+                })),
             );
         }
         div()
@@ -5145,7 +5235,20 @@ impl RootView {
     }
 
     fn tags_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut list = div().flex().flex_col().gap_1();
+        let mut list = div().flex().flex_col().child(ui::table_header(&[
+            ui::TableColumn {
+                title: "Tag",
+                width: 180.0,
+            },
+            ui::TableColumn {
+                title: "Commit",
+                width: 90.0,
+            },
+            ui::TableColumn {
+                title: "Subject",
+                width: 420.0,
+            },
+        ]));
         if self.git.tags.is_empty() {
             list = list.child(
                 div()
@@ -5157,17 +5260,20 @@ impl RootView {
         for (index, tag) in self.git.tags.iter().enumerate() {
             let selected = self.git.tag_selected == Some(index);
             list = list.child(
-                div()
-                    .id(index)
-                    .px_2()
-                    .py_1()
-                    .text_xs()
-                    .bg(if selected { rgb(ui::selection()) } else { rgb(ui::bg()) })
-                    .child(format!("{}  {}  {}", tag.name, tag.oid, tag.subject))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.git.tag_selected = Some(index);
-                        cx.notify();
-                    })),
+                ui::table_row(
+                    index,
+                    selected,
+                    false,
+                    [
+                        div().w(px(180.0)).flex_none().child(tag.name.clone()),
+                        div().w(px(90.0)).flex_none().text_color(rgb(ui::muted())).child(tag.oid.clone()),
+                        div().flex_1().min_w_0().overflow_hidden().child(tag.subject.clone()),
+                    ],
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.git.tag_selected = Some(index);
+                    cx.notify();
+                })),
             );
         }
         let note = self.git.tag_note.clone().unwrap_or_default();
@@ -5406,11 +5512,23 @@ impl RootView {
             )
     }
 
-    fn commit_log_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn commit_log_panel(&self, cx: &mut Context<Self>, show_branches: bool) -> impl IntoElement {
+        let head_branch = self
+            .git
+            .branches
+            .iter()
+            .find(|branch| branch.current)
+            .map(|branch| branch.name.clone())
+            .unwrap_or_default();
+        let filter_text = self.git.log_filter.clone().unwrap_or_else(|| "Text or hash".to_string());
+        let has_filter = self.git.log_filter.is_some();
+        let branch_width = self.log_branch_width;
+        let author_width = self.log_author_width;
+        let date_width = self.log_date_width;
         let list = uniform_list(
             "commit-virtual-list",
             self.git.commits.len(),
-            cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
+            cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
                 let mut rows = Vec::new();
                 for index in range {
                     let Some(commit) = this.git.commits.get(index).cloned() else {
@@ -5418,8 +5536,9 @@ impl RootView {
                     };
                     let global = this.git.log_start + index;
                     let selected = this.git.selected == Some(global);
-                    let date = commit.author_time.replace('T', " ");
-                    let date = date.split_whitespace().next().unwrap_or(&date).to_string();
+                    let hovered = this.hovered_commit == Some(global);
+                    let date = log_time(&commit.author_time);
+                    let branch = if global == 0 { head_branch.clone() } else { String::new() };
                     rows.push(
                         div()
                             .id(SharedString::from(format!("commit-{global}")))
@@ -5430,7 +5549,13 @@ impl RootView {
                             .gap_2()
                             .text_xs()
                             .cursor_pointer()
-                            .bg(if selected { rgb(ui::selection()) } else { rgb(ui::panel()) })
+                            .bg(if selected {
+                                rgb(ui::selection())
+                            } else if hovered {
+                                rgb(ui::hover())
+                            } else {
+                                rgb(ui::panel())
+                            })
                             .child(div().w(px(70.0)).h(px(24.0)).flex_none().overflow_hidden().child(
                                 match this.git.graph_rows.get(index) {
                                     Some(row) => graph_canvas(row.clone()).into_any_element(),
@@ -5439,35 +5564,80 @@ impl RootView {
                             ))
                             .child(
                                 div()
-                                    .w(px(128.0))
-                                    .flex_none()
+                                    .flex_1()
+                                    .min_w_0()
                                     .overflow_hidden()
                                     .text_color(rgb(ui::fg()))
-                                    .child(clip_text(&commit.subject, 20)),
+                                    .child(commit.subject.clone()),
                             )
                             .child(
                                 div()
-                                    .w(px(58.0))
+                                    .relative()
+                                    .w(px(branch_width))
+                                    .flex_none()
+                                    .overflow_hidden()
+                                    .text_color(rgb(ui::accent()))
+                                    .child(ui::column_handle(
+                                        SharedString::from(format!("log-branch-handle-{global}")),
+                                        LogColumnHandle,
+                                        cx.listener(|this, event, _, cx| {
+                                            this.start_log_column(LogColumn::Branch, event, cx);
+                                        }),
+                                        cx.listener(|this, event: &gpui::DragMoveEvent<LogColumnHandle>, _, cx| {
+                                            this.drag_log_column(&event.event, cx);
+                                        }),
+                                    ))
+                                    .when(!branch.is_empty(), |row| {
+                                        row.flex().items_center().gap_1().child(ui::icon("icons/branch.svg")).child(branch)
+                                    }),
+                            )
+                            .child(
+                                div()
+                                    .relative()
+                                    .w(px(author_width))
                                     .flex_none()
                                     .overflow_hidden()
                                     .text_color(rgb(ui::muted()))
-                                    .child(clip_text(&commit.author_name, 8)),
+                                    .child(ui::column_handle(
+                                        SharedString::from(format!("log-author-handle-{global}")),
+                                        LogColumnHandle,
+                                        cx.listener(|this, event, _, cx| {
+                                            this.start_log_column(LogColumn::Author, event, cx);
+                                        }),
+                                        cx.listener(|this, event: &gpui::DragMoveEvent<LogColumnHandle>, _, cx| {
+                                            this.drag_log_column(&event.event, cx);
+                                        }),
+                                    ))
+                                    .child(commit.author_name.clone()),
                             )
                             .child(
                                 div()
-                                    .w(px(88.0))
+                                    .relative()
+                                    .w(px(date_width))
                                     .flex_none()
+                                    .text_right()
                                     .overflow_hidden()
                                     .text_color(rgb(ui::muted()))
-                                    .child(clip_text(&date, 11)),
+                                    .child(ui::column_handle(
+                                        SharedString::from(format!("log-date-handle-{global}")),
+                                        LogColumnHandle,
+                                        cx.listener(|this, event, _, cx| {
+                                            this.start_log_column(LogColumn::Date, event, cx);
+                                        }),
+                                        cx.listener(|this, event: &gpui::DragMoveEvent<LogColumnHandle>, _, cx| {
+                                            this.drag_log_column(&event.event, cx);
+                                        }),
+                                    ))
+                                    .child(date),
                             )
-                            .child(
-                                div()
-                                    .w(px(52.0))
-                                    .flex_none()
-                                    .text_color(rgb(0x569cd6))
-                                    .child(commit.short_oid.clone()),
-                            )
+                            .on_hover(cx.listener(move |this, hovered, _, cx| {
+                                if *hovered {
+                                    this.hovered_commit = Some(global);
+                                } else if this.hovered_commit == Some(global) {
+                                    this.hovered_commit = None;
+                                }
+                                cx.notify();
+                            }))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.git.load_commit(global);
                                 this.surface = Surface::CommitLog;
@@ -5479,7 +5649,9 @@ impl RootView {
             }),
         )
         .track_scroll(self.commit_scroll.clone())
-        .h_full();
+        .h_full()
+        .flex_1()
+        .min_h_0();
 
         let mut detail = vec![];
         match &self.git_detail() {
@@ -5500,127 +5672,246 @@ impl RootView {
                 detail.push(
                     div()
                         .px_2()
+                        .py_1()
                         .text_xs()
                         .text_color(rgb(ui::muted()))
-                        .child(format!("parents: {parents}")),
+                        .child(format!("{} file(s)", commit.changed_paths.len())),
                 );
+                for path in &commit.changed_paths {
+                    detail.push(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .px_2()
+                            .py_1()
+                            .text_xs()
+                            .child(ui::icon("icons/file.svg"))
+                            .child(path.clone()),
+                    );
+                }
                 detail.push(
                     div()
                         .px_2()
                         .text_xs()
                         .text_color(rgb(ui::muted()))
-                        .child(format!("changed paths: {}", commit.changed_paths.join(", "))),
+                        .child(format!("parents: {parents}")),
                 );
                 if !self.git.diff.is_empty() {
-                    detail.push(div().px_2().text_xs().text_color(rgb(0x569cd6)).child("patch preview:"));
+                    detail.push(div().px_2().text_xs().text_color(rgb(ui::accent())).child("patch preview:"));
                     for line in commit_diff_rows(&self.git.diff) {
                         detail.push(line);
                     }
                 }
             }
-            None => detail.push(div().text_xs().text_color(rgb(ui::error())).child("select a commit")),
+            None => detail.push(
+                div()
+                    .text_xs()
+                    .text_color(rgb(ui::muted()))
+                    .child("Select a commit to view changes"),
+            ),
         }
 
-        let (first, last) = window_labels(self.git.log_total, self.git.log_start, self.git.commits.len());
-        let residency = if self.git.log_total > self.git.commits.len() {
-            format!("window {COMMIT_LOG_PAGE}, paged")
-        } else {
-            "all commits loaded".to_string()
-        };
-        let header = format!(
-            "Commit log (git) — showing {first}–{last} of {} commits ({residency}) — {}{}",
-            self.git.log_total,
-            self.git.repo_path.display(),
-            self.git
-                .log_filter
-                .as_deref()
-                .map(|filter| format!(" — filter: {filter}"))
-                .unwrap_or_default()
-        );
+        let tabs = ui::tool_window_tabs(&[("Log", true)], "icons/commit.svg", 40.0).child(ui::icon_button(
+            "log-close",
+            "icons/close.svg",
+            false,
+            cx.listener(|this, _, _, cx| this.set_surface(Surface::Status, cx)),
+        ));
 
-        let header = if header.chars().count() > 60 {
-            format!("{}…", header.chars().take(60).collect::<String>())
-        } else {
-            header
-        };
+        let search = div()
+            .id("log-search")
+            .flex_1()
+            .min_w(px(180.0))
+            .h(px(26.0))
+            .flex()
+            .items_center()
+            .gap_2()
+            .px_2()
+            .rounded_sm()
+            .border_1()
+            .border_color(rgb(ui::border()))
+            .bg(rgb(ui::panel()))
+            .cursor_pointer()
+            .child(ui::icon("icons/search.svg"))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(if has_filter { ui::fg() } else { ui::muted() }))
+                    .child(filter_text),
+            )
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.input = Some(InputKind::LogFilter);
+                this.input_text = this.git.log_filter.clone().unwrap_or_default();
+                cx.notify();
+            }));
+
+        let (first, last) = window_labels(self.git.log_total, self.git.log_start, self.git.commits.len());
+        let toolbar = div()
+            .flex()
+            .items_center()
+            .h(px(36.0))
+            .px_2()
+            .gap_2()
+            .child(search)
+            .child(ui::chip(".*", false))
+            .child(ui::chip("Cc", false))
+            .child(ui::chip("Branch", false))
+            .child(ui::chip("User", false))
+            .child(ui::chip("Date", false))
+            .child(ui::chip("Paths", false))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(ui::muted()))
+                    .child(format!("{first}–{last} of {}", self.git.log_total)),
+            )
+            .child(div().flex_1())
+            .child(ui::icon_button(
+                "log-refresh",
+                "icons/refresh.svg",
+                false,
+                cx.listener(|this, _, _, cx| {
+                    this.git.refresh();
+                    cx.notify();
+                }),
+            ))
+            .child(ui::icon_button(
+                "log-more",
+                "icons/more.svg",
+                false,
+                cx.listener(|this, _, _, cx| this.set_surface(Surface::Settings, cx)),
+            ));
+
+        let mut log_body = div().flex().flex_row().flex_1().min_h_0().min_w_0().overflow_hidden();
+        if show_branches {
+            log_body = log_body.child(self.log_branches_panel(cx));
+        }
+        log_body = log_body
+            .child(
+                div()
+                    .id("commit-list")
+                    .w(px(self.log_list_width))
+                    .min_w_0()
+                    .h_full()
+                    .flex_none()
+                    .flex()
+                    .flex_col()
+                    .bg(rgb(ui::panel()))
+                    .child(div().flex_1().min_h_0().overflow_hidden().child(list)),
+            )
+            .child(ui::splitter(
+                "split-log-detail",
+                ui::SplitHandle,
+                cx.listener(|this, event, _, cx| {
+                    this.start_split(SplitTarget::LogList, event, cx);
+                }),
+                cx.listener(|this, event: &gpui::DragMoveEvent<ui::SplitHandle>, _, cx| {
+                    this.drag_split(&event.event, cx);
+                }),
+            ))
+            .child(
+                div()
+                    .id("commit-detail")
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .gap_1()
+                    .border_1()
+                    .border_color(rgb(ui::border()))
+                    .overflow_y_scroll()
+                    .children(detail),
+            );
         div()
             .flex()
             .flex_col()
-            .size_full()
+            .flex_1()
             .h_full()
-            .min_w_0()
             .min_h_0()
+            .min_w_0()
             .overflow_hidden()
-            .gap_2()
-            .child(div().w_full().overflow_hidden().text_sm().child(header))
+            .bg(rgb(ui::panel()))
+            .child(tabs)
+            .child(toolbar)
+            .child(ui::separator(true))
+            .child(log_body)
+    }
+
+    fn log_branches_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let current = self
+            .git
+            .branches
+            .iter()
+            .find(|branch| branch.current)
+            .map(|branch| branch.name.clone())
+            .unwrap_or_else(|| "no branch".to_string());
+        let mut rows = div().flex().flex_col().gap_1().p_1();
+        rows = rows.child(div().text_xs().text_color(rgb(ui::muted())).child("HEAD (Current Branch)"));
+        rows = rows.child(
+            div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .px_2()
+                .py_1()
+                .rounded_sm()
+                .bg(rgb(ui::selection()))
+                .text_xs()
+                .child(ui::icon("icons/branch.svg"))
+                .child(current),
+        );
+        rows = rows.child(div().text_xs().text_color(rgb(ui::muted())).child("Local"));
+        for (index, branch) in self.git.branches.iter().enumerate() {
+            if branch.current {
+                continue;
+            }
+            rows = rows.child(
+                div()
+                    .id(SharedString::from(format!("log-branch-{index}")))
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .px_2()
+                    .py_1()
+                    .rounded_sm()
+                    .cursor_pointer()
+                    .text_xs()
+                    .child(ui::icon("icons/branch.svg"))
+                    .child(branch.name.clone())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.git.merge_selected = Some(index);
+                        this.switch_selected_branch(cx);
+                    })),
+            );
+        }
+        div()
+            .w(px(280.0))
+            .flex_none()
+            .h_full()
+            .flex()
+            .flex_col()
+            .border_r_1()
+            .border_color(rgb(ui::border()))
+            .bg(rgb(ui::panel()))
             .child(
                 div()
+                    .m_2()
+                    .h(px(26.0))
                     .px_2()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .rounded_sm()
+                    .border_1()
+                    .border_color(rgb(ui::border()))
                     .text_xs()
                     .text_color(rgb(ui::muted()))
-                    .child("Up/Down select · / filter · Enter diff"),
+                    .child(ui::icon("icons/search.svg"))
+                    .child("Branch or tag"),
             )
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .flex_1()
-                    .gap_2()
-                    .child(
-                        div()
-                            .id("commit-list")
-                            .w(px(self.log_list_width))
-                            .min_w_0()
-                            .flex_none()
-                            .flex()
-                            .flex_col()
-                            .bg(rgb(ui::panel()))
-                            .border_1()
-                            .border_color(rgb(ui::border()))
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .h(px(24.0))
-                                    .px_2()
-                                    .gap_2()
-                                    .bg(rgb(ui::chrome()))
-                                    .text_xs()
-                                    .text_color(rgb(ui::muted()))
-                                    .child(div().w(px(70.0)).flex_none().child(""))
-                                    .child(div().w(px(128.0)).flex_none().child("Subject"))
-                                    .child(div().w(px(58.0)).flex_none().child("Author"))
-                                    .child(div().w(px(88.0)).flex_none().child("Date"))
-                                    .child(div().w(px(52.0)).flex_none().child("Hash")),
-                            )
-                            .child(ui::separator(true))
-                            .child(list),
-                    )
-                    .child(ui::splitter(
-                        "split-log-detail",
-                        ui::SplitHandle,
-                        cx.listener(|this, event, _, cx| {
-                            this.start_split(SplitTarget::LogList, event, cx);
-                        }),
-                        cx.listener(|this, event: &gpui::DragMoveEvent<ui::SplitHandle>, _, cx| {
-                            this.drag_split(&event.event, cx);
-                        }),
-                    ))
-                    .child(
-                        div()
-                            .id("commit-detail")
-                            .flex()
-                            .flex_col()
-                            .flex_1()
-                            .min_w_0()
-                            .overflow_hidden()
-                            .gap_1()
-                            .border_1()
-                            .border_color(rgb(ui::border()))
-                            .overflow_y_scroll()
-                            .children(detail),
-                    ),
-            )
+            .child(rows)
     }
 
     fn git_detail(&self) -> Option<&CommitDetail> {
@@ -6217,6 +6508,12 @@ impl Render for RootView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn log_time_matches_the_original_format() {
+        assert_eq!(log_time("2023-11-16T15:32:45+09:00"), "2023/11/16 15:32");
+        assert_eq!(log_time("2023-11-16"), "2023/11/16");
+    }
 
     #[test]
     fn page_start_aligns_to_the_page_size() {

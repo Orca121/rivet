@@ -155,6 +155,11 @@ pub fn selection_dim() -> u32 {
     palette().selection_dim
 }
 
+/// The current hover background.
+pub fn hover() -> u32 {
+    palette().hover
+}
+
 /// The current secondary button background.
 pub fn button_bg() -> u32 {
     palette().button
@@ -196,6 +201,10 @@ impl AssetSource for Assets {
             "icons/bookmarks.svg" => Some(include_bytes!("../assets/icons/bookmarks.svg")),
             "icons/settings.svg" => Some(include_bytes!("../assets/icons/settings.svg")),
             "icons/theme.svg" => Some(include_bytes!("../assets/icons/theme.svg")),
+            "icons/refresh.svg" => Some(include_bytes!("../assets/icons/refresh.svg")),
+            "icons/more.svg" => Some(include_bytes!("../assets/icons/more.svg")),
+            "icons/close.svg" => Some(include_bytes!("../assets/icons/close.svg")),
+            "icons/file.svg" => Some(include_bytes!("../assets/icons/file.svg")),
             _ => None,
         };
         Ok(bytes.map(Cow::Borrowed))
@@ -299,6 +308,118 @@ pub fn checkbox(checked: bool) -> impl IntoElement {
         .child(if checked { "✓" } else { "" })
 }
 
+/// One column of a table header.
+#[derive(Clone, Copy)]
+pub struct TableColumn {
+    /// Header text.
+    pub title: &'static str,
+    /// Fixed width in logical pixels.
+    pub width: f32,
+}
+
+/// A selectable tool window tab.
+pub fn tab(
+    id: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    active: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    div()
+        .id(id.into())
+        .flex()
+        .items_center()
+        .h(px(28.0))
+        .px_3()
+        .rounded_sm()
+        .cursor_pointer()
+        .bg(rgb(if active { panel() } else { chrome() }))
+        .text_sm()
+        .text_color(rgb(if active { fg() } else { muted() }))
+        .child(label.into())
+        .on_click(on_click)
+}
+
+/// A small filter or toolbar chip.
+pub fn chip(label: impl Into<SharedString>, active: bool) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .h(px(24.0))
+        .px_2()
+        .rounded_sm()
+        .text_xs()
+        .cursor_pointer()
+        .bg(rgb(if active { selection() } else { button_bg() }))
+        .text_color(rgb(if active { fg() } else { muted() }))
+        .child(label.into())
+}
+
+/// A table header row with fixed column widths.
+pub fn table_header(columns: &[TableColumn]) -> Div {
+    let mut row = div()
+        .flex()
+        .items_center()
+        .h(px(24.0))
+        .px_2()
+        .gap_2()
+        .bg(rgb(chrome()))
+        .text_xs()
+        .text_color(rgb(muted()));
+    for column in columns {
+        row = row.child(div().w(px(column.width)).flex_none().overflow_hidden().child(column.title));
+    }
+    row
+}
+
+/// A table row with the shared 24 pixel height, selection and hover colours.
+pub fn table_row(
+    id: impl Into<gpui::ElementId>,
+    selected: bool,
+    hovered: bool,
+    cells: impl IntoIterator<Item = Div>,
+) -> gpui::Stateful<Div> {
+    div()
+        .id(id.into())
+        .flex()
+        .items_center()
+        .h(px(24.0))
+        .px_2()
+        .gap_2()
+        .text_xs()
+        .cursor_pointer()
+        .bg(if selected {
+            rgb(selection())
+        } else if hovered {
+            rgb(hover())
+        } else {
+            rgb(panel())
+        })
+        .children(cells)
+}
+
+/// A tool window tab bar. The caller adds the trailing actions.
+pub fn tool_window_tabs(tabs: &[(&'static str, bool)], icon_path: &'static str, height: f32) -> Div {
+    let mut bar = div().flex().items_center().h(px(height)).px_1().gap_1().bg(rgb(chrome()));
+    for (label, active) in tabs {
+        bar = bar.child(
+            div()
+                .flex()
+                .items_center()
+                .h(px(height - 4.0))
+                .px_3()
+                .gap_1()
+                .rounded_sm()
+                .cursor_pointer()
+                .bg(if *active { rgb(panel()) } else { rgb(chrome()) })
+                .text_sm()
+                .text_color(rgb(if *active { fg() } else { muted() }))
+                .child(icon(icon_path))
+                .child(*label),
+        );
+    }
+    bar.child(div().flex_1())
+}
+
 /// A one pixel horizontal or vertical separator.
 pub fn separator(horizontal: bool) -> impl IntoElement {
     if horizontal {
@@ -340,6 +461,29 @@ pub fn splitter<T: Clone + 'static>(
         .justify_center()
         .cursor(CursorStyle::ResizeLeftRight)
         .child(div().w(px(1.0)).h_full().bg(rgb(border())))
+        .on_mouse_down(MouseButton::Left, on_drag_start)
+        .on_drag(drag_value, |_, _, _, cx| cx.new(|_| SplitPreview))
+        .on_drag_move(on_drag_move)
+}
+
+/// A full-height, eight pixel column divider that starts a drag.
+///
+/// The parent cell must be positioned. The strip is invisible until the pointer
+/// changes to the resize cursor.
+pub fn column_handle<T: Clone + 'static>(
+    id: impl Into<SharedString>,
+    drag_value: T,
+    on_drag_start: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+    on_drag_move: impl Fn(&DragMoveEvent<T>, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    div()
+        .id(id.into())
+        .absolute()
+        .left(px(-4.0))
+        .top_0()
+        .h_full()
+        .w(px(8.0))
+        .cursor(CursorStyle::ResizeLeftRight)
         .on_mouse_down(MouseButton::Left, on_drag_start)
         .on_drag(drag_value, |_, _, _, cx| cx.new(|_| SplitPreview))
         .on_drag_move(on_drag_move)
