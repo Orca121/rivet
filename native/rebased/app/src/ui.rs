@@ -340,8 +340,10 @@ pub fn tab(
 }
 
 /// A small filter or toolbar chip.
-pub fn chip(label: impl Into<SharedString>, active: bool) -> Div {
+pub fn chip(label: impl Into<SharedString>, active: bool) -> gpui::Stateful<Div> {
+    let label = label.into();
     div()
+        .id(label.clone())
         .flex()
         .items_center()
         .h(px(24.0))
@@ -351,7 +353,7 @@ pub fn chip(label: impl Into<SharedString>, active: bool) -> Div {
         .cursor_pointer()
         .bg(rgb(if active { selection() } else { button_bg() }))
         .text_color(rgb(if active { fg() } else { muted() }))
-        .child(label.into())
+        .child(label)
 }
 
 /// A table header row with fixed column widths.
