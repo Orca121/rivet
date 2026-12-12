@@ -30,6 +30,7 @@ use std::time::Instant;
 
 mod github;
 mod gitlab;
+mod ui;
 
 use gpui::{
     canvas, div, point, prelude::*, px, rgb, size, uniform_list, App, Application, Bounds, Context, FocusHandle, Focusable, KeyDownEvent,
@@ -175,7 +176,7 @@ const MERGE_THEIRS: &str = "header\nvalue = 3\nfooter";
 /// preview share this form.
 fn commit_diff_row(line: &DiffLine) -> gpui::Div {
     let (sign, text, color) = match line {
-        DiffLine::Context(text) => ("  ", text.as_str(), rgb(0xd4d4d4)),
+        DiffLine::Context(text) => ("  ", text.as_str(), rgb(ui::FG)),
         DiffLine::Added(text) => ("+ ", text.as_str(), rgb(0x4ec9b0)),
         DiffLine::Removed(text) => ("- ", text.as_str(), rgb(0xf14c4c)),
     };
@@ -373,7 +374,7 @@ fn commit_diff_rows(lines: &[DiffLine]) -> Vec<gpui::Div> {
 /// Render one Diff (write) row. The cursor row wins over a selected row.
 fn write_diff_row(line: &DiffLine, selected: bool, cursor: bool) -> gpui::Div {
     let (sign, text, color) = match line {
-        DiffLine::Context(text) => ("  ", text.as_str(), rgb(0xd4d4d4)),
+        DiffLine::Context(text) => ("  ", text.as_str(), rgb(ui::FG)),
         DiffLine::Added(text) => ("+ ", text.as_str(), rgb(0x4ec9b0)),
         DiffLine::Removed(text) => ("- ", text.as_str(), rgb(0xf14c4c)),
     };
@@ -382,7 +383,7 @@ fn write_diff_row(line: &DiffLine, selected: bool, cursor: bool) -> gpui::Div {
     } else if selected {
         rgb(0x264f78)
     } else {
-        rgb(0x1e1e1e)
+        rgb(ui::BG)
     };
     div()
         .px_2()
@@ -510,7 +511,8 @@ fn main() {
     if std::env::var_os("REBASED_PANIC_ON_START").is_some() {
         panic!("REBASED_PANIC_ON_START");
     }
-    Application::new().run(move |cx: &mut App| {
+    Application::new().with_assets(ui::Assets).run(move |cx: &mut App| {
+        ui::load_fonts(cx);
         let marker = session_marker.clone();
         let _quit_subscription = cx.on_app_quit(move |_| {
             let marker = marker.clone();
@@ -3048,7 +3050,7 @@ impl RootView {
                     .px_2()
                     .py_1()
                     .text_xs()
-                    .bg(if cursor { rgb(0x094771) } else { rgb(0x1e1e1e) })
+                    .bg(if cursor { rgb(0x094771) } else { rgb(ui::BG) })
                     .child(format!("{} {}", if selected { "[x]" } else { "[ ]" }, path.display()))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.multi_cursor = index;
@@ -3555,8 +3557,8 @@ impl RootView {
                     .h(px(40.0))
                     .px_3()
                     .gap_2()
-                    .bg(rgb(0x26282c))
-                    .child(div().w(px(18.0)).text_color(rgb(0x3871e1)).child("◆"))
+                    .bg(rgb(ui::CHROME))
+                    .child(div().w(px(18.0)).child(ui::icon_at("icons/vcs.svg", 18.0)))
                     .child(
                         div()
                             .id("shell-project")
@@ -3577,38 +3579,49 @@ impl RootView {
                             .py_1()
                             .rounded_sm()
                             .text_sm()
-                            .text_color(rgb(0xd4d4d4))
+                            .text_color(rgb(ui::FG))
                             .cursor_pointer()
-                            .child(format!("⎇ {branch}"))
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .child(ui::icon("icons/branch.svg"))
+                            .child(branch)
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.set_surface(Surface::Branches, cx);
                             })),
                     )
                     .child(div().flex_1())
-                    .child(Self::shell_icon("⌕", Surface::Search, self.surface == Surface::Search, cx))
-                    .child(Self::shell_icon("⚙", Surface::Settings, self.surface == Surface::Settings, cx))
-                    .child(Self::shell_icon("◉", Surface::GitHub, self.surface == Surface::GitHub, cx)),
+                    .child(Self::shell_icon(
+                        "icons/search.svg",
+                        Surface::Search,
+                        self.surface == Surface::Search,
+                        cx,
+                    ))
+                    .child(Self::shell_icon(
+                        "icons/settings.svg",
+                        Surface::Settings,
+                        self.surface == Surface::Settings,
+                        cx,
+                    ))
+                    .child(Self::shell_icon(
+                        "icons/vcs.svg",
+                        Surface::GitHub,
+                        self.surface == Surface::GitHub,
+                        cx,
+                    )),
             )
-            .child(div().h(px(1.0)).w_full().bg(rgb(0x40434a)))
+            .child(ui::separator(true))
     }
 
-    fn shell_icon(label: &'static str, target: Surface, active: bool, cx: &Context<Self>) -> impl IntoElement {
-        div()
-            .id(SharedString::from(format!("shell-icon-{label}")))
-            .w(px(28.0))
-            .h(px(28.0))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded_sm()
-            .cursor_pointer()
-            .text_sm()
-            .text_color(if active { rgb(0xffffff) } else { rgb(0x8c8f95) })
-            .bg(if active { rgb(0x3871e1) } else { rgb(0x26282c) })
-            .child(label)
-            .on_click(cx.listener(move |this, _, _, cx| {
+    fn shell_icon<'a>(icon: &'static str, target: Surface, active: bool, cx: &'a Context<'a, Self>) -> impl IntoElement + use<'a> {
+        ui::icon_button(
+            SharedString::from(format!("shell-icon-{icon}")),
+            icon,
+            active,
+            cx.listener(move |this, _, _, cx| {
                 this.set_surface(target, cx);
-            }))
+            }),
+        )
     }
 
     fn shell_stripe(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -3620,15 +3633,50 @@ impl RootView {
             .h_full()
             .py_2()
             .gap_1()
-            .bg(rgb(0x26282c))
-            .child(Self::shell_icon("◈", Surface::Status, self.surface == Surface::Status, cx))
-            .child(Self::shell_icon("▤", Surface::Project, self.surface == Surface::Project, cx))
-            .child(Self::shell_icon("⎇", Surface::Branches, self.surface == Surface::Branches, cx))
-            .child(Self::shell_icon("▦", Surface::CommitLog, self.surface == Surface::CommitLog, cx))
-            .child(Self::shell_icon("⌕", Surface::Search, self.surface == Surface::Search, cx))
-            .child(Self::shell_icon("☰", Surface::Bookmarks, self.surface == Surface::Bookmarks, cx))
+            .bg(rgb(ui::CHROME))
+            .child(Self::shell_icon(
+                "icons/vcs.svg",
+                Surface::Status,
+                self.surface == Surface::Status,
+                cx,
+            ))
+            .child(Self::shell_icon(
+                "icons/project.svg",
+                Surface::Project,
+                self.surface == Surface::Project,
+                cx,
+            ))
+            .child(Self::shell_icon(
+                "icons/branch.svg",
+                Surface::Branches,
+                self.surface == Surface::Branches,
+                cx,
+            ))
+            .child(Self::shell_icon(
+                "icons/commit.svg",
+                Surface::CommitLog,
+                self.surface == Surface::CommitLog,
+                cx,
+            ))
+            .child(Self::shell_icon(
+                "icons/search.svg",
+                Surface::Search,
+                self.surface == Surface::Search,
+                cx,
+            ))
+            .child(Self::shell_icon(
+                "icons/bookmarks.svg",
+                Surface::Bookmarks,
+                self.surface == Surface::Bookmarks,
+                cx,
+            ))
             .child(div().flex_1())
-            .child(Self::shell_icon("⚙", Surface::Settings, self.surface == Surface::Settings, cx))
+            .child(Self::shell_icon(
+                "icons/settings.svg",
+                Surface::Settings,
+                self.surface == Surface::Settings,
+                cx,
+            ))
     }
 
     fn shell_status_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -3640,43 +3688,42 @@ impl RootView {
             .map(|branch| branch.name.clone())
             .unwrap_or_else(|| "no branch".to_string());
         let changed = self.git.status.len();
-        div()
-            .flex()
-            .flex_col()
-            .w_full()
-            .child(div().h(px(1.0)).w_full().bg(rgb(0x40434a)))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .h(px(24.0))
-                    .px_2()
-                    .gap_3()
-                    .bg(rgb(0x26282c))
-                    .text_xs()
-                    .text_color(rgb(0x8c8f95))
-                    .child(
-                        div()
-                            .id("status-bar-branch")
-                            .cursor_pointer()
-                            .child(format!("⎇ {branch}"))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.set_surface(Surface::Branches, cx);
-                            })),
-                    )
-                    .child("Git")
-                    .child(div().flex_1())
-                    .child(
-                        div()
-                            .id("status-bar-changes")
-                            .cursor_pointer()
-                            .child(format!("{changed} change(s)"))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.set_surface(Surface::Status, cx);
-                            })),
-                    )
-                    .child(self.git.repo_path.display().to_string()),
-            )
+        div().flex().flex_col().w_full().child(ui::separator(true)).child(
+            div()
+                .flex()
+                .items_center()
+                .h(px(24.0))
+                .px_2()
+                .gap_3()
+                .bg(rgb(ui::CHROME))
+                .text_xs()
+                .text_color(rgb(ui::MUTED))
+                .child(
+                    div()
+                        .id("status-bar-branch")
+                        .cursor_pointer()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .child(ui::icon("icons/branch.svg"))
+                        .child(branch)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.set_surface(Surface::Branches, cx);
+                        })),
+                )
+                .child("Git")
+                .child(div().flex_1())
+                .child(
+                    div()
+                        .id("status-bar-changes")
+                        .cursor_pointer()
+                        .child(format!("{changed} change(s)"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.set_surface(Surface::Status, cx);
+                        })),
+                )
+                .child(self.git.repo_path.display().to_string()),
+        )
     }
 
     fn git_workspace_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -3727,7 +3774,7 @@ impl RootView {
                                     .text_color(rgb(0xd1d3d9))
                                     .child(if expanded { "▾" } else { "▸" })
                                     .child(name)
-                                    .child(div().text_color(rgb(0x8c8f95)).child(format!("{count}")))
+                                    .child(div().text_color(rgb(ui::MUTED)).child(format!("{count}")))
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.git.toggle_change_dir(&path, false);
                                         cx.notify();
@@ -3757,7 +3804,7 @@ impl RootView {
                                         div()
                                             .id(SharedString::from(format!("check-change-{index}")))
                                             .cursor_pointer()
-                                            .child(if entry.index != ' ' && entry.index != '?' { "☑" } else { "☐" })
+                                            .child(ui::checkbox(entry.index != ' ' && entry.index != '?'))
                                             .on_click(cx.listener(move |this, _, _, cx| {
                                                 this.git.toggle_staged(index);
                                                 cx.notify();
@@ -3799,7 +3846,7 @@ impl RootView {
                                     .text_color(rgb(0xd1d3d9))
                                     .child(if expanded { "▾" } else { "▸" })
                                     .child(name)
-                                    .child(div().text_color(rgb(0x8c8f95)).child(format!("{count}")))
+                                    .child(div().text_color(rgb(ui::MUTED)).child(format!("{count}")))
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.git.toggle_change_dir(&path, true);
                                         cx.notify();
@@ -3823,11 +3870,9 @@ impl RootView {
                                         div()
                                             .id(SharedString::from(format!("check-untracked-{index}")))
                                             .cursor_pointer()
-                                            .child(if this.git.status[index].index != ' ' && this.git.status[index].index != '?' {
-                                                "☑"
-                                            } else {
-                                                "☐"
-                                            })
+                                            .child(ui::checkbox(
+                                                this.git.status[index].index != ' ' && this.git.status[index].index != '?',
+                                            ))
                                             .on_click(cx.listener(move |this, _, _, cx| {
                                                 this.git.toggle_staged(index);
                                                 cx.notify();
@@ -3855,7 +3900,7 @@ impl RootView {
         let message_color = if self.git.write_message.is_empty() {
             rgb(0x6f737a)
         } else {
-            rgb(0xd4d4d4)
+            rgb(ui::FG)
         };
         div()
             .flex()
@@ -3874,10 +3919,10 @@ impl RootView {
                     .text_sm()
                     .child("Commit")
                     .child(div().flex_1())
-                    .child(div().text_color(rgb(0x8c8f95)).child("↻"))
-                    .child(div().text_color(rgb(0x8c8f95)).child("⇅")),
+                    .child(div().text_color(rgb(ui::MUTED)).child("↻"))
+                    .child(div().text_color(rgb(ui::MUTED)).child("⇅")),
             )
-            .child(div().h(px(1.0)).w_full().bg(rgb(0x40434a)))
+            .child(ui::separator(true))
             .child(
                 div()
                     .flex()
@@ -3890,22 +3935,22 @@ impl RootView {
                             .px_2()
                             .py_1()
                             .text_xs()
-                            .text_color(rgb(0x8c8f95))
+                            .text_color(rgb(ui::MUTED))
                             .child(format!("Changes {}", self.git.status_changes.len())),
                     )
                     .child(div().flex_1().min_h_0().child(changes))
-                    .child(div().h(px(1.0)).w_full().bg(rgb(0x40434a)))
+                    .child(ui::separator(true))
                     .child(
                         div()
                             .px_2()
                             .py_1()
                             .text_xs()
-                            .text_color(rgb(0x8c8f95))
+                            .text_color(rgb(ui::MUTED))
                             .child(format!("Unversioned Files {}", self.git.status_untracked.len())),
                     )
                     .child(div().h(px(110.0)).flex_none().min_h_0().child(untracked)),
             )
-            .child(div().h(px(1.0)).w_full().bg(rgb(0x40434a)))
+            .child(ui::separator(true))
             .child(
                 div()
                     .flex()
@@ -3913,7 +3958,7 @@ impl RootView {
                     .px_2()
                     .py_1()
                     .text_xs()
-                    .text_color(rgb(0x8c8f95))
+                    .text_color(rgb(ui::MUTED))
                     .child("□ Amend last commit"),
             )
             .child(
@@ -3924,7 +3969,7 @@ impl RootView {
                     .h(px(72.0))
                     .p_2()
                     .border_1()
-                    .border_color(rgb(0x40434a))
+                    .border_color(rgb(ui::BORDER))
                     .rounded_sm()
                     .text_xs()
                     .text_color(message_color)
@@ -3944,35 +3989,16 @@ impl RootView {
                     .px_2()
                     .pb_2()
                     .child(
-                        div()
-                            .id("workspace-commit-button")
-                            .px_3()
-                            .py_1()
-                            .rounded_sm()
-                            .bg(rgb(0x3871e1))
-                            .text_xs()
-                            .text_color(rgb(0xffffff))
-                            .cursor_pointer()
-                            .child("Commit")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.git.commit_index();
-                                cx.notify();
-                            })),
+                        ui::button("workspace-commit-button", "Commit", true).on_click(cx.listener(|this, _, _, cx| {
+                            this.git.commit_index();
+                            cx.notify();
+                        })),
                     )
                     .child(
-                        div()
-                            .id("workspace-commit-push")
-                            .px_3()
-                            .py_1()
-                            .rounded_sm()
-                            .bg(rgb(0x40434a))
-                            .text_xs()
-                            .cursor_pointer()
-                            .child("Commit and Push…")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.git.last_write_note = Some("push: not implemented yet".to_string());
-                                cx.notify();
-                            })),
+                        ui::button("workspace-commit-push", "Commit and Push…", false).on_click(cx.listener(|this, _, _, cx| {
+                            this.git.last_write_note = Some("push: not implemented yet".to_string());
+                            cx.notify();
+                        })),
                     ),
             )
     }
@@ -3992,7 +4018,7 @@ impl RootView {
             .h(px(150.0))
             .flex_none()
             .bg(rgb(0x191a1c))
-            .child(div().h(px(1.0)).w_full().bg(rgb(0x40434a)))
+            .child(ui::separator(true))
             .child(
                 div()
                     .flex()
@@ -4001,11 +4027,11 @@ impl RootView {
                     .px_2()
                     .gap_2()
                     .text_xs()
-                    .text_color(rgb(0x8c8f95))
-                    .child(div().text_color(rgb(0x3871e1)).child("Git"))
+                    .text_color(rgb(ui::MUTED))
+                    .child(div().text_color(rgb(ui::ACCENT)).child("Git"))
                     .child("Local"),
             )
-            .child(div().h(px(1.0)).w_full().bg(rgb(0x40434a)))
+            .child(ui::separator(true))
             .child(
                 div()
                     .flex()
@@ -4014,14 +4040,14 @@ impl RootView {
                     .p_2()
                     .gap_1()
                     .text_xs()
-                    .text_color(rgb(0xd4d4d4))
+                    .text_color(rgb(ui::FG))
                     .child(format!("$ git status --porcelain  ({branch})"))
                     .child(format!(
                         "{} changed path(s) in {}",
                         self.git.status.len(),
                         self.git.repo_path.display()
                     ))
-                    .child(div().text_color(rgb(0x8c8f95)).child(note)),
+                    .child(div().text_color(rgb(ui::MUTED)).child(note)),
             )
     }
 
@@ -4581,7 +4607,7 @@ impl RootView {
                     .id(offset + index)
                     .px_2()
                     .text_xs()
-                    .bg(if selected { rgb(0x094771) } else { rgb(0x1e1e1e) })
+                    .bg(if selected { rgb(0x094771) } else { rgb(ui::BG) })
                     .text_color(rgb(0x4ec9b0))
                     .child(format!("file: {path}"))
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -4608,7 +4634,7 @@ impl RootView {
                     .id(offset + index)
                     .px_2()
                     .text_xs()
-                    .bg(if selected { rgb(0x094771) } else { rgb(0x1e1e1e) })
+                    .bg(if selected { rgb(0x094771) } else { rgb(ui::BG) })
                     .text_color(rgb(0xdcdcaa))
                     .child(format!("{}: {}  {}:{}", symbol.kind, symbol.name, symbol.path, symbol.line))
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -4629,7 +4655,7 @@ impl RootView {
                     .id(offset + index)
                     .px_2()
                     .text_xs()
-                    .bg(if selected { rgb(0x094771) } else { rgb(0x1e1e1e) })
+                    .bg(if selected { rgb(0x094771) } else { rgb(ui::BG) })
                     .child(format!("{}:{}  {}", hit.path, hit.line, hit.text))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.git.search_selected = Some(offset + index);
@@ -4655,7 +4681,7 @@ impl RootView {
                     .id(offset + index)
                     .px_2()
                     .text_xs()
-                    .bg(if selected { rgb(0x094771) } else { rgb(0x1e1e1e) })
+                    .bg(if selected { rgb(0x094771) } else { rgb(ui::BG) })
                     .text_color(rgb(0xc586c0))
                     .child(format!("action: {name}"))
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -4784,7 +4810,7 @@ impl RootView {
                             .id(index)
                             .px_2()
                             .text_xs()
-                            .bg(if selected { rgb(0x094771) } else { rgb(0x1e1e1e) })
+                            .bg(if selected { rgb(0x094771) } else { rgb(ui::BG) })
                             .child(path)
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.git.project_selected = Some(index);
@@ -4861,7 +4887,7 @@ impl RootView {
                             .id(index)
                             .px_2()
                             .text_xs()
-                            .bg(if selected { rgb(0x094771) } else { rgb(0x1e1e1e) })
+                            .bg(if selected { rgb(0x094771) } else { rgb(ui::BG) })
                             .child(format!(
                                 "#{}  {}  {}  {} B  {}",
                                 revision.snapshot,
@@ -4934,7 +4960,7 @@ impl RootView {
                     .px_2()
                     .py_1()
                     .text_xs()
-                    .bg(if selected { rgb(0x094771) } else { rgb(0x1e1e1e) })
+                    .bg(if selected { rgb(0x094771) } else { rgb(ui::BG) })
                     .child(path.clone())
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.git.bookmark_cursor = index;
@@ -5008,7 +5034,7 @@ impl RootView {
                     .px_2()
                     .py_1()
                     .text_xs()
-                    .bg(if selected { rgb(0x094771) } else { rgb(0x1e1e1e) })
+                    .bg(if selected { rgb(0x094771) } else { rgb(ui::BG) })
                     .child(format!("{}  {}  {}", tag.name, tag.oid, tag.subject))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.git.tag_selected = Some(index);
@@ -5062,7 +5088,7 @@ impl RootView {
                     .px_2()
                     .py_1()
                     .text_xs()
-                    .bg(if selected { rgb(0x094771) } else { rgb(0x1e1e1e) })
+                    .bg(if selected { rgb(0x094771) } else { rgb(ui::BG) })
                     .child(format!(
                         "#{} {} — {} ({} {}) {}→{}",
                         request.number,
@@ -5176,7 +5202,7 @@ impl RootView {
                     .px_2()
                     .py_1()
                     .text_xs()
-                    .bg(if selected { rgb(0x094771) } else { rgb(0x1e1e1e) })
+                    .bg(if selected { rgb(0x094771) } else { rgb(ui::BG) })
                     .child(format!(
                         "!{} {} — {} ({} {}) {}→{}",
                         request.iid, request.title, request.author, request.state, request.draft, request.source, request.target
@@ -5280,7 +5306,7 @@ impl RootView {
                                     .w(px(128.0))
                                     .flex_none()
                                     .overflow_hidden()
-                                    .text_color(rgb(0xd4d4d4))
+                                    .text_color(rgb(ui::FG))
                                     .child(clip_text(&commit.subject, 20)),
                             )
                             .child(
@@ -5288,7 +5314,7 @@ impl RootView {
                                     .w(px(58.0))
                                     .flex_none()
                                     .overflow_hidden()
-                                    .text_color(rgb(0x8c8f95))
+                                    .text_color(rgb(ui::MUTED))
                                     .child(clip_text(&commit.author_name, 8)),
                             )
                             .child(
@@ -5296,7 +5322,7 @@ impl RootView {
                                     .w(px(88.0))
                                     .flex_none()
                                     .overflow_hidden()
-                                    .text_color(rgb(0x8c8f95))
+                                    .text_color(rgb(ui::MUTED))
                                     .child(clip_text(&date, 11)),
                             )
                             .child(
@@ -5328,7 +5354,7 @@ impl RootView {
                         .child(format!("{}  {}", commit.summary.short_oid, commit.summary.subject)),
                 );
                 if !commit.body.is_empty() {
-                    detail.push(div().px_2().text_xs().text_color(rgb(0xd4d4d4)).child(commit.body.clone()));
+                    detail.push(div().px_2().text_xs().text_color(rgb(ui::FG)).child(commit.body.clone()));
                 }
                 let parents = if commit.parents.is_empty() {
                     "none (root commit)".to_string()
@@ -5414,7 +5440,7 @@ impl RootView {
                             .flex_col()
                             .bg(rgb(0x1d2336))
                             .border_1()
-                            .border_color(rgb(0x40434a))
+                            .border_color(rgb(ui::BORDER))
                             .child(
                                 div()
                                     .flex()
@@ -5422,16 +5448,16 @@ impl RootView {
                                     .h(px(24.0))
                                     .px_2()
                                     .gap_2()
-                                    .bg(rgb(0x26282c))
+                                    .bg(rgb(ui::CHROME))
                                     .text_xs()
-                                    .text_color(rgb(0x8c8f95))
+                                    .text_color(rgb(ui::MUTED))
                                     .child(div().w(px(70.0)).flex_none().child(""))
                                     .child(div().w(px(128.0)).flex_none().child("Subject"))
                                     .child(div().w(px(58.0)).flex_none().child("Author"))
                                     .child(div().w(px(88.0)).flex_none().child("Date"))
                                     .child(div().w(px(52.0)).flex_none().child("Hash")),
                             )
-                            .child(div().h(px(1.0)).w_full().bg(rgb(0x40434a)))
+                            .child(ui::separator(true))
                             .child(list),
                     )
                     .child(
@@ -5513,13 +5539,13 @@ impl RootView {
                                             .items_start()
                                             .h(px(20.0))
                                             .text_xs()
-                                            .font_family("Consolas")
+                                            .font_family(ui::FONT_MONO)
                                             .child(
                                                 div()
                                                     .w(px(40.0))
                                                     .flex_none()
                                                     .pr_2()
-                                                    .text_color(rgb(0x8c8f95))
+                                                    .text_color(rgb(ui::MUTED))
                                                     .child(row.old_no.map(|number| number.to_string()).unwrap_or_default()),
                                             )
                                             .child(
@@ -5531,13 +5557,13 @@ impl RootView {
                                                     .bg(if row.old_changed { rgb(0x3a2024) } else { rgb(0x1d2336) })
                                                     .child(row.old_text),
                                             )
-                                            .child(div().w(px(1.0)).h_full().bg(rgb(0x40434a)))
+                                            .child(div().w(px(1.0)).h_full().bg(rgb(ui::BORDER)))
                                             .child(
                                                 div()
                                                     .w(px(40.0))
                                                     .flex_none()
                                                     .pr_2()
-                                                    .text_color(rgb(0x8c8f95))
+                                                    .text_color(rgb(ui::MUTED))
                                                     .child(row.new_no.map(|number| number.to_string()).unwrap_or_default()),
                                             )
                                             .child(
@@ -5647,8 +5673,8 @@ impl RootView {
                     .py_1()
                     .cursor_pointer()
                     .text_xs()
-                    .bg(if selected { rgb(0x094771) } else { rgb(0x1e1e1e) })
-                    .text_color(if branch.current { rgb(0x4ec9b0) } else { rgb(0xd4d4d4) })
+                    .bg(if selected { rgb(0x094771) } else { rgb(ui::BG) })
+                    .text_color(if branch.current { rgb(0x4ec9b0) } else { rgb(ui::FG) })
                     .child(format!("{marker} {short}  {}{head}", branch.name))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.git.merge_selected = Some(index);
@@ -5807,7 +5833,7 @@ impl RootView {
             .iter()
             .map(|d| {
                 let (sign, text, color) = match d {
-                    DiffLine::Context(s) => ("  ", s.as_str(), rgb(0xd4d4d4)),
+                    DiffLine::Context(s) => ("  ", s.as_str(), rgb(ui::FG)),
                     DiffLine::Added(s) => ("+ ", s.as_str(), rgb(0x4ec9b0)),
                     DiffLine::Removed(s) => ("- ", s.as_str(), rgb(0xf14c4c)),
                 };
@@ -5834,8 +5860,16 @@ impl RootView {
             .min_w_0()
             .gap_1()
             .border_1()
-            .border_color(rgb(0x40434a))
-            .child(div().px_2().py_1().text_xs().text_color(rgb(accent)).bg(rgb(0x26282c)).child(title))
+            .border_color(rgb(ui::BORDER))
+            .child(
+                div()
+                    .px_2()
+                    .py_1()
+                    .text_xs()
+                    .text_color(rgb(accent))
+                    .bg(rgb(ui::CHROME))
+                    .child(title),
+            )
             .child(
                 div()
                     .flex()
@@ -5843,7 +5877,7 @@ impl RootView {
                     .flex_1()
                     .p_2()
                     .gap_1()
-                    .font_family("Consolas")
+                    .font_family(ui::FONT_MONO)
                     .text_xs()
                     .children(lines.iter().map(|line| div().child(line.clone()))),
             )
@@ -5862,7 +5896,7 @@ impl RootView {
             .unwrap_or_else(|| "no conflicted path selected".to_string());
         let mut rows = vec![
             div().text_sm().child(format!("Merge Revisions — {status}")),
-            div().text_xs().text_color(rgb(0x8c8f95)).child(path),
+            div().text_xs().text_color(rgb(ui::MUTED)).child(path),
         ];
         for (i, h) in self.merge.hunks().iter().enumerate() {
             match h {
@@ -5872,7 +5906,7 @@ impl RootView {
                             div()
                                 .px_2()
                                 .text_xs()
-                                .font_family("Consolas")
+                                .font_family(ui::FONT_MONO)
                                 .text_color(rgb(0x9cdcfe))
                                 .child(line.clone()),
                         );
@@ -5936,7 +5970,7 @@ impl RootView {
                 .flex_1()
                 .overflow_y_scroll()
                 .border_1()
-                .border_color(rgb(0x40434a))
+                .border_color(rgb(ui::BORDER))
                 .children(rows),
         )
     }
@@ -5978,18 +6012,10 @@ impl RootView {
         }
     }
     fn resolve_button(label: &'static str, index: usize, r: Resolution, cx: &Context<Self>) -> impl IntoElement {
-        div()
-            .id(SharedString::from(format!("{label}-{index}")))
-            .px_2()
-            .cursor_pointer()
-            .rounded_sm()
-            .bg(rgb(0x3a3d41))
-            .text_xs()
-            .child(label)
-            .on_click(cx.listener(move |this, _, _, cx| {
-                let _ = this.merge.resolve_conflict(index, r.clone());
-                cx.notify();
-            }))
+        ui::button(SharedString::from(format!("{label}-{index}")), label, false).on_click(cx.listener(move |this, _, _, cx| {
+            let _ = this.merge.resolve_conflict(index, r.clone());
+            cx.notify();
+        }))
     }
 }
 
@@ -6010,8 +6036,9 @@ impl Render for RootView {
             .flex_col()
             .size_full()
             .overflow_hidden()
-            .bg(rgb(0x1e1e1e))
-            .text_color(rgb(0xd4d4d4))
+            .bg(rgb(ui::BG))
+            .text_color(rgb(ui::FG))
+            .font_family(ui::FONT_UI)
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(|this, event, _, cx| this.handle_key(event, cx)))
             .child(self.shell_top_bar(cx))
