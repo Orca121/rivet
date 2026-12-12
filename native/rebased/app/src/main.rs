@@ -34,9 +34,12 @@ mod skin;
 mod ui;
 
 use gpui::{
-    canvas, div, point, prelude::*, px, rgb, size, uniform_list, App, Bounds, Context, FocusHandle, Focusable, KeyDownEvent, MouseButton,
-    MouseDownEvent, MouseMoveEvent, PathBuilder, ScrollHandle, ScrollStrategy, SharedString, UniformListScrollHandle, Window,
-    WindowAppearance, WindowBounds, WindowOptions,
+    base::{Table, TableRow},
+    canvas, div, point,
+    prelude::*,
+    px, rgb, size, uniform_list, App, Bounds, Context, FocusHandle, Focusable, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
+    PathBuilder, ScrollHandle, ScrollStrategy, SharedString, UniformListScrollHandle, Window, WindowAppearance, WindowBounds,
+    WindowOptions,
 };
 use rebased_core::{
     blame_file, build_text_index, cherry_pick, clone_repository, combined_log, create_tag, default_path, delete_tag, diff_lines, init_repo,
@@ -5863,8 +5866,7 @@ impl RootView {
                     let date = log_time(&commit.author_time);
                     let branch = if global == 0 { head_branch.clone() } else { String::new() };
                     rows.push(
-                        div()
-                            .id(SharedString::from(format!("commit-{global}")))
+                        TableRow::new(SharedString::from(format!("commit-{global}")), global + 1)
                             .flex()
                             .items_center()
                             .h(px(24.0))
@@ -6245,8 +6247,9 @@ impl RootView {
         }
         log_body = log_body
             .child(
-                div()
-                    .id("commit-list")
+                Table::new("commit-list")
+                    .row_count(self.git.log_total)
+                    .column_count(5)
                     .w(px(self.log_list_width))
                     .min_w_0()
                     .h_full()
