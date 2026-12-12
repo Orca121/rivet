@@ -25,9 +25,9 @@ original GitHub tool window.
 
 ## Dependency pin
 
-`Cargo.toml` fixes `gpui` at `=0.2.2`. It disables default features. The app
-adds a frozen feature list for each platform. `Cargo.lock` pins the checksum.
-Do not run `cargo update` here.
+`Cargo.toml` fixes the `gpui` package to `gpui-kit =0.13.0` with the
+`gpui-pre`, `component` and `assets` features. `Cargo.lock` pins the checksum.
+Do not run `cargo update` here without a dependency review.
 
 ## Gates
 

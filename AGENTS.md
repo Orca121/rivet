@@ -62,7 +62,7 @@ cargo deny check
 cargo build --release -p rebased-app
 ```
 
-Do not run `cargo update`. `gpui` is pinned to `=0.2.2`, and `vendor/xattr-0.2.3` is a deliberate patch.
+Do not run `cargo update`. `gpui` is the `gpui-kit =0.13.0` facade over GPUI 0.3; the pin is exact.
 
 JVM tests require a module and an FQN:
 
