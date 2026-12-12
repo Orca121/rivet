@@ -50,9 +50,9 @@ use rebased_core::{
     interactive_rebase, layout_graph_lanes, list_remotes, list_tags, ls_files, merge, paged_hunks, paged_rows, reset_hard, resolve_inside,
     resolve_repository, revert_commit, search_everywhere, search_files, search_text, shelf_apply, shelf_delete, shelf_list, shelf_save,
     stash_drop, stash_list, stash_pop, stash_push, BlameLine, Bookmarks, BranchInfo, CombinedCommit, CommitDetail, CommitSummary,
-    CredentialSshFacts, DiffLine, FileRevision, GraphRow, LargeFile, LocalHistory, LogQuery, MergeHunk, MergeResult, MergeStatus,
-    RebaseAction, RebaseStep, RepositorySession, Resolution, SampleFile, SearchHit, Settings, ShelfEntry, StashEntry, StatusEntry,
-    SymbolHit, TagInfo, ThemeMode, VirtualLog, WriteMergeResult, DEFAULT_LOG_LINES,
+    CredentialSshFacts, DiffLine, FileRevision, GraphRow, IntelliJHistory, LargeFile, LocalHistory, LogQuery, MergeHunk, MergeResult,
+    MergeStatus, RebaseAction, RebaseStep, RepositorySession, Resolution, SampleFile, SearchHit, Settings, ShelfEntry, StashEntry,
+    StatusEntry, SymbolHit, TagInfo, ThemeMode, VirtualLog, WriteMergeResult, DEFAULT_LOG_LINES,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -124,6 +124,10 @@ enum InputKind {
     GitHubBody,
     GitHubReview,
     GitHubMergeConfirm,
+    GitLabComment,
+    GitLabTitle,
+    GitLabBody,
+    TerminalCommand,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -500,6 +504,26 @@ fn repo_index_path(repo: &Path) -> PathBuf {
 }
 
 /// Per-repository file for the bookmark list.
+fn strip_ansi(text: &str) -> String {
+    let mut result = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(character) = chars.next() {
+        if character == '\u{1b}' {
+            if chars.peek() == Some(&'[') {
+                chars.next();
+                for next in chars.by_ref() {
+                    if next.is_ascii_alphabetic() {
+                        break;
+                    }
+                }
+            }
+            continue;
+        }
+        result.push(character);
+    }
+    result
+}
+
 fn repo_bookmarks_path(repo: &Path) -> PathBuf {
     default_path()
         .parent()
@@ -813,6 +837,8 @@ struct RootView {
     workspace_skin: Option<Rc<DockSkin>>,
     log_popup: Option<LogPopup>,
     console_tab: usize,
+    terminal_output: Vec<String>,
+    terminal_history: Vec<String>,
     welcome_selected: usize,
     welcome_note: Option<String>,
     clone_pending_url: Option<String>,
@@ -916,6 +942,7 @@ struct GitPanel {
     project_selected: Option<usize>,
     project_preview: String,
     local_history: Option<LocalHistory>,
+    intellij_history: Option<IntelliJHistory>,
     local_revisions: Vec<FileRevision>,
     local_selected: Option<usize>,
     local_note: Option<String>,
@@ -942,6 +969,7 @@ struct GitPanel {
     gitlab_selected: Option<usize>,
     gitlab_detail: String,
     gitlab_note: Option<String>,
+    gitlab_pending_title: Option<String>,
 }
 
 impl GitPanel {
@@ -1016,6 +1044,7 @@ impl GitPanel {
             project_selected: None,
             project_preview: String::new(),
             local_history: None,
+            intellij_history: None,
             local_revisions: Vec::new(),
             local_selected: None,
             local_note: None,
@@ -1042,6 +1071,7 @@ impl GitPanel {
             gitlab_selected: None,
             gitlab_detail: String::new(),
             gitlab_note: None,
+            gitlab_pending_title: None,
         }
     }
 
@@ -1055,6 +1085,9 @@ impl GitPanel {
                 panel.refresh();
                 panel.load_branches();
                 panel.local_history = LocalHistory::open(&repo_history_dir(path)).ok();
+                panel.intellij_history = std::env::var_os("REBASED_INTELLIJ_HISTORY")
+                    .map(PathBuf::from)
+                    .and_then(|dir| IntelliJHistory::open(&dir).ok());
                 panel.snapshot_local("open");
                 panel.text_index = Some(repo_index_path(path));
                 panel.text_index_ready = panel.text_index.as_ref().is_some_and(|index| index.exists());
@@ -1691,6 +1724,65 @@ impl GitPanel {
             Ok(text) => text,
             Err(error) => format!("GitLab: {error}"),
         };
+    }
+
+    fn selected_gitlab(&self) -> Option<(String, String)> {
+        let project = self.gitlab_project.clone()?;
+        let request = self.gitlab_mrs.get(self.gitlab_selected?)?;
+        Some((project, request.iid.clone()))
+    }
+
+    fn comment_selected_mr(&mut self, text: &str) {
+        let Some((project, iid)) = self.selected_gitlab() else {
+            self.gitlab_note = Some("No merge request selected".to_string());
+            return;
+        };
+        self.gitlab_note = Some(match gitlab::comment_merge_request(&project, &iid, text) {
+            Ok(_) => format!("comment added to !{iid}"),
+            Err(error) => format!("GitLab: {error}"),
+        });
+        self.load_gitlab_detail();
+    }
+
+    fn create_mr(&mut self, title: &str, body: &str) {
+        let Some(project) = self.gitlab_project.clone() else {
+            return;
+        };
+        let source = match gitlab::current_branch(&self.repo_path) {
+            Ok(branch) => branch,
+            Err(error) => {
+                self.gitlab_note = Some(format!("GitLab: {error}"));
+                return;
+            }
+        };
+        let target = gitlab::default_branch(&self.repo_path).unwrap_or_else(|| "main".to_string());
+        self.gitlab_note = Some(match gitlab::create_merge_request(&project, &source, &target, title, body) {
+            Ok(text) => text,
+            Err(error) => format!("GitLab: {error}"),
+        });
+        self.load_gitlab();
+    }
+
+    fn approve_selected_mr(&mut self) {
+        let Some((project, iid)) = self.selected_gitlab() else {
+            return;
+        };
+        self.gitlab_note = Some(match gitlab::approve_merge_request(&project, &iid) {
+            Ok(text) => text,
+            Err(error) => format!("GitLab: {error}"),
+        });
+        self.load_gitlab_detail();
+    }
+
+    fn merge_selected_mr(&mut self) {
+        let Some((project, iid)) = self.selected_gitlab() else {
+            return;
+        };
+        self.gitlab_note = Some(match gitlab::merge_merge_request(&project, &iid) {
+            Ok(text) => text,
+            Err(error) => format!("GitLab: {error}"),
+        });
+        self.load_gitlab();
     }
 
     fn merge_selected_pr(&mut self) {
@@ -2654,6 +2746,40 @@ fn fixture_git(dir: &Path, args: &[&str]) -> Result<(), String> {
 }
 
 impl RootView {
+    fn run_terminal(&mut self, command: &str) {
+        let command = command.trim();
+        if command.is_empty() {
+            return;
+        }
+        self.terminal_output.push(format!("$ {command}"));
+        self.terminal_history.push(command.to_string());
+        #[cfg(windows)]
+        let child = Command::new("cmd").args(["/C", command]).current_dir(&self.git.repo_path).output();
+        #[cfg(not(windows))]
+        let child = Command::new("sh").args(["-lc", command]).current_dir(&self.git.repo_path).output();
+        match child {
+            Ok(output) => {
+                let text = format!(
+                    "{}{}",
+                    String::from_utf8_lossy(&output.stdout),
+                    String::from_utf8_lossy(&output.stderr)
+                );
+                for line in strip_ansi(&text).lines().take(200) {
+                    self.terminal_output.push(line.to_string());
+                }
+                if !output.status.success() {
+                    self.terminal_output.push(format!("exit: {}", output.status));
+                }
+            }
+            Err(error) => self.terminal_output.push(format!("terminal: {error}")),
+        }
+        if self.terminal_output.len() > 400 {
+            let excess = self.terminal_output.len() - 400;
+            self.terminal_output.drain(0..excess);
+        }
+        self.console_tab = 2;
+    }
+
     fn new(session_marker: PathBuf, startup_note: Option<String>, restore_recent: bool, cx: &mut Context<Self>) -> Self {
         let path = std::env::temp_dir().join("m0_gpui_10mb.txt");
         let (editor, editor_bytes) = match SampleFile::write_10mb(&path).and_then(|n| LargeFile::open(&path).map(|f| (f, n))) {
@@ -2697,7 +2823,7 @@ impl RootView {
             _ => surface,
         };
 
-        RootView {
+        let mut view = RootView {
             surface,
             session_marker,
             startup_note,
@@ -2726,6 +2852,8 @@ impl RootView {
             workspace_skin: None,
             log_popup: None,
             console_tab: 1,
+            terminal_output: vec!["Terminal — click the Terminal tab, then type a command".to_string()],
+            terminal_history: Vec::new(),
             welcome_selected: 0,
             welcome_note: None,
             clone_pending_url: None,
@@ -2749,7 +2877,11 @@ impl RootView {
             diff_scroll: UniformListScrollHandle::new(),
             write_diff_scroll: UniformListScrollHandle::new(),
             merge_scroll: ScrollHandle::new(),
+        };
+        if let Some(command) = std::env::var_os("REBASED_TERMINAL_COMMAND") {
+            view.run_terminal(&command.to_string_lossy());
         }
+        view
     }
 
     fn load_merge_view(&mut self, cx: &mut Context<Self>) {
@@ -2853,6 +2985,13 @@ impl RootView {
     /// Escape returns to the parent surface.
     fn handle_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
         let modifiers = event.keystroke.modifiers;
+        if event.keystroke.key == "f2" || (modifiers.control && event.keystroke.key == "t") {
+            self.console_tab = 2;
+            self.input = Some(InputKind::TerminalCommand);
+            self.input_text.clear();
+            cx.notify();
+            return;
+        }
         if modifiers.control && self.surface == Surface::CommitLog && event.keystroke.key == "a" {
             self.select_all_log(cx);
             return;
@@ -3143,6 +3282,24 @@ impl RootView {
                 self.git.load_github_detail();
                 cx.notify();
             }
+            "c" if self.surface == Surface::GitLab => {
+                self.input = Some(InputKind::GitLabComment);
+                self.input_text.clear();
+                cx.notify();
+            }
+            "n" if self.surface == Surface::GitLab => {
+                self.input = Some(InputKind::GitLabTitle);
+                self.input_text.clear();
+                cx.notify();
+            }
+            "a" if self.surface == Surface::GitLab => {
+                self.git.approve_selected_mr();
+                cx.notify();
+            }
+            "p" if self.surface == Surface::GitLab => {
+                self.git.merge_selected_mr();
+                cx.notify();
+            }
             "f" if self.surface == Surface::GitHub => {
                 self.git.github_state = match self.git.github_state.as_str() {
                     "all" => "open",
@@ -3328,6 +3485,35 @@ impl RootView {
                             self.git.merge_selected_pr();
                         } else {
                             self.git.github_note = Some("merge cancelled; type merge to confirm".to_string());
+                        }
+                        cx.notify();
+                    }
+                    Some(InputKind::TerminalCommand) => {
+                        if !text.is_empty() {
+                            self.run_terminal(&text);
+                        }
+                        cx.notify();
+                    }
+                    Some(InputKind::GitLabComment) => {
+                        if !text.is_empty() {
+                            self.git.comment_selected_mr(&text);
+                        }
+                        cx.notify();
+                    }
+                    Some(InputKind::GitLabTitle) => {
+                        if text.is_empty() {
+                            self.set_surface(Surface::GitLab, cx);
+                        } else {
+                            self.git.gitlab_pending_title = Some(text);
+                            self.input = Some(InputKind::GitLabBody);
+                            self.input_text.clear();
+                            cx.notify();
+                        }
+                    }
+                    Some(InputKind::GitLabBody) => {
+                        let title = self.git.gitlab_pending_title.take().unwrap_or_default();
+                        if !title.is_empty() {
+                            self.git.create_mr(&title, &text);
                         }
                         cx.notify();
                     }
@@ -4580,13 +4766,24 @@ impl RootView {
                             cx.notify();
                         }),
                     ))
+                    .child(ui::tab(
+                        "console-tab-terminal",
+                        "Terminal",
+                        self.console_tab == 2,
+                        cx.listener(|this, _, _, cx| {
+                            this.console_tab = 2;
+                            this.input = Some(InputKind::TerminalCommand);
+                            this.input_text.clear();
+                            cx.notify();
+                        }),
+                    ))
                     .child(div().flex_1())
                     .child(ui::icon_button(
                         "console-more",
                         "icons/more.svg",
                         false,
                         cx.listener(|this, _, _, cx| {
-                            this.console_tab = (this.console_tab + 1) % 2;
+                            this.console_tab = (this.console_tab + 1) % 3;
                             cx.notify();
                         }),
                     )),
@@ -4601,17 +4798,33 @@ impl RootView {
                     .gap_1()
                     .text_xs()
                     .text_color(rgb(ui::fg()))
-                    .child(if self.console_tab == 1 {
-                        format!("$ git status --porcelain  ({branch})")
+                    .child(if self.console_tab == 2 {
+                        let mut body = div().flex().flex_col().gap_1();
+                        for line in &self.terminal_output {
+                            body = body.child(line.clone());
+                        }
+                        body.into_any_element()
+                    } else if self.console_tab == 1 {
+                        div()
+                            .child(format!("$ git status --porcelain  ({branch})"))
+                            .child(format!(
+                                "{} changed path(s) in {}",
+                                self.git.status.len(),
+                                self.git.repo_path.display()
+                            ))
+                            .child(div().text_color(rgb(ui::muted())).child(note))
+                            .into_any_element()
                     } else {
-                        format!("Git — {branch}")
-                    })
-                    .child(format!(
-                        "{} changed path(s) in {}",
-                        self.git.status.len(),
-                        self.git.repo_path.display()
-                    ))
-                    .child(div().text_color(rgb(ui::muted())).child(note)),
+                        div()
+                            .child(format!("Git — {branch}"))
+                            .child(format!(
+                                "{} changed path(s) in {}",
+                                self.git.status.len(),
+                                self.git.repo_path.display()
+                            ))
+                            .child(div().text_color(rgb(ui::muted())).child(note))
+                            .into_any_element()
+                    }),
             )
     }
 
@@ -5548,6 +5761,21 @@ impl RootView {
                     .child("Up/Down selects · Enter reverts · s snapshots current changes · Esc back"),
             )
             .child(div().text_xs().text_color(rgb(ui::muted())).child(note))
+            .child(div().text_xs().text_color(rgb(ui::muted())).child({
+                match &self.git.intellij_history {
+                    Some(history) => {
+                        let latest = history.entries().last();
+                        format!(
+                            "IntelliJ store — {} change set(s){}",
+                            history.entries().len(),
+                            latest
+                                .map(|entry| format!(", latest {} at {}", entry.label, format_time(entry.timestamp_ms)))
+                                .unwrap_or_default()
+                        )
+                    }
+                    None => "IntelliJ store — set REBASED_INTELLIJ_HISTORY to a LocalHistory directory".to_string(),
+                }
+            }))
             .child(
                 div()
                     .id("local-history-list")
@@ -5776,6 +6004,10 @@ impl RootView {
                         .child(self.git.github_note.clone().unwrap_or_default()),
                 );
         let placeholder = match self.input {
+            Some(InputKind::TerminalCommand) => "Terminal command, then Enter",
+            Some(InputKind::GitLabComment) => "Type a merge request comment, then Enter",
+            Some(InputKind::GitLabTitle) => "Merge request title, then Enter",
+            Some(InputKind::GitLabBody) => "Merge request body, then Enter (empty is allowed)",
             Some(InputKind::GitHubComment) => "Type a comment, then press Enter",
             Some(InputKind::GitHubTitle) => "Pull request title, then Enter",
             Some(InputKind::GitHubBody) => "Pull request body, then Enter (empty is allowed)",
@@ -5881,7 +6113,7 @@ impl RootView {
                 div()
                     .text_xs()
                     .text_color(rgb(ui::muted()))
-                    .child("Up/Down selects · r refresh · Esc back · public API, or GITLAB_TOKEN for private projects"),
+                    .child("Up/Down selects · r refresh · c comment · n new · a approve · p merge · Esc back"),
             )
             .child(
                 div()
@@ -7196,6 +7428,12 @@ impl Render for RootView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn strips_terminal_escape_sequences() {
+        assert_eq!(strip_ansi("\u{1b}[31mred\u{1b}[0m plain"), "red plain");
+        assert_eq!(strip_ansi("no escapes"), "no escapes");
+    }
 
     #[test]
     fn detail_tree_groups_paths_into_folders() {

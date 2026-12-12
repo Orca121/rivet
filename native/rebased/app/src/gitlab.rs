@@ -1,8 +1,8 @@
 //! GitLab merge requests over the public GitLab API.
 //!
 //! Reads use `curl` and `jq`. A token from `GITLAB_TOKEN` is sent when set;
-//! public projects work without one. The module is read-only: creation,
-//! comments and reviews are not implemented.
+//! public projects work without one. Writes need the token and use the same
+//! API through `curl`: comment, create, approve and merge.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -27,6 +27,40 @@ pub struct MergeRequest {
     pub target: String,
     /// Draft flag as `true` or `false`.
     pub draft: String,
+}
+
+/// Return the checked-out branch name.
+pub fn current_branch(cwd: &Path) -> Result<String, String> {
+    let output = Command::new("git")
+        .args(["rev-parse", "--abbrev-ref", "HEAD"])
+        .current_dir(cwd)
+        .output()
+        .map_err(|error| format!("start git: {error}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "`git rev-parse` failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    let branch = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    if branch.is_empty() || branch == "HEAD" {
+        return Err("detached HEAD; check out a branch first".to_string());
+    }
+    Ok(branch)
+}
+
+/// Return the remote default branch, falling back to `main`.
+pub fn default_branch(cwd: &Path) -> Option<String> {
+    let output = Command::new("git")
+        .args(["symbolic-ref", "--short", "refs/remotes/origin/HEAD"])
+        .current_dir(cwd)
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    Some(text.strip_prefix("origin/").unwrap_or(&text).to_string())
 }
 
 /// Return the project path for a gitlab.com remote URL, or `None`.
@@ -179,6 +213,96 @@ pub fn merge_request_text(project: &str, iid: &str) -> Result<String, String> {
     Ok(text.lines().take(300).collect::<Vec<_>>().join("\n"))
 }
 
+fn token() -> Result<String, String> {
+    let token = std::env::var("GITLAB_TOKEN").map_err(|_| "GITLAB_TOKEN is not set".to_string())?;
+    if token.trim().is_empty() {
+        return Err("GITLAB_TOKEN is empty".to_string());
+    }
+    Ok(token)
+}
+
+fn write_request(method: &str, url: &str, fields: &[(&str, &str)]) -> Result<String, String> {
+    let token = token()?;
+    let mut command = Command::new("curl");
+    command.args(["-fsSL", "--max-time", "30", "-X", method, "-H", &format!("PRIVATE-TOKEN: {token}")]);
+    for (name, value) in fields {
+        command.args(["--data-urlencode", &format!("{name}={value}")]);
+    }
+    let output = command.arg(url).output().map_err(|error| format!("start curl: {error}"))?;
+    if !output.status.success() {
+        return Err(format!("curl failed: {}", String::from_utf8_lossy(&output.stderr).trim()));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).to_string())
+}
+
+fn validate_iid(iid: &str) -> Result<(), String> {
+    if iid.trim().is_empty() || !iid.chars().all(|character| character.is_ascii_digit()) {
+        return Err(format!("invalid merge request iid: {iid}"));
+    }
+    Ok(())
+}
+
+/// Add a comment to one merge request. The token must have `api` scope.
+pub fn comment_merge_request(project: &str, iid: &str, body: &str) -> Result<String, String> {
+    validate_iid(iid)?;
+    if body.trim().is_empty() {
+        return Err("comment body is empty".to_string());
+    }
+    let url = format!(
+        "https://gitlab.com/api/v4/projects/{}/merge_requests/{}/notes",
+        encoded(project),
+        iid
+    );
+    let response = write_request("POST", &url, &[("body", body)])?;
+    json_filter(response.as_bytes(), ".id")
+}
+
+/// Approve one merge request.
+pub fn approve_merge_request(project: &str, iid: &str) -> Result<String, String> {
+    validate_iid(iid)?;
+    let url = format!(
+        "https://gitlab.com/api/v4/projects/{}/merge_requests/{}/approve",
+        encoded(project),
+        iid
+    );
+    let response = write_request("POST", &url, &[])?;
+    json_filter(response.as_bytes(), "\"approved \\(.merge_request_iid)\"")
+}
+
+/// Merge one merge request immediately.
+pub fn merge_merge_request(project: &str, iid: &str) -> Result<String, String> {
+    validate_iid(iid)?;
+    let url = format!(
+        "https://gitlab.com/api/v4/projects/{}/merge_requests/{}/merge",
+        encoded(project),
+        iid
+    );
+    let response = write_request("PUT", &url, &[("merge_when_pipeline_succeeds", "false")])?;
+    json_filter(response.as_bytes(), "\"merged \\(.iid) \\(.state)\"")
+}
+
+/// Create a merge request from `source` into `target`.
+pub fn create_merge_request(project: &str, source: &str, target: &str, title: &str, body: &str) -> Result<String, String> {
+    if source.trim().is_empty() || target.trim().is_empty() {
+        return Err("source or target branch is empty".to_string());
+    }
+    if title.trim().is_empty() {
+        return Err("merge request title is empty".to_string());
+    }
+    let url = format!("https://gitlab.com/api/v4/projects/{}/merge_requests", encoded(project));
+    let response = write_request(
+        "POST",
+        &url,
+        &[
+            ("source_branch", source),
+            ("target_branch", target),
+            ("title", title),
+            ("description", body),
+        ],
+    )?;
+    json_filter(response.as_bytes(), "\"!\\(.iid) \\(.web_url)\"")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -200,6 +324,13 @@ mod tests {
         assert_eq!(project_from_remote("git@gitlab.com:onlyowner"), None);
         assert_eq!(project_from_remote("git@github.com:owner/name.git"), None);
         assert_eq!(project_from_remote("https://gitlab.com/owner/name/extra?x=1"), None);
+    }
+
+    #[test]
+    fn rejects_write_calls_without_a_valid_target() {
+        assert_eq!(validate_iid("7"), Ok(()));
+        assert!(validate_iid("../7").is_err());
+        assert!(validate_iid("").is_err());
     }
 
     #[test]

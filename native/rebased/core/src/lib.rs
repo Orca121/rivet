@@ -15,6 +15,7 @@ pub mod file;
 pub mod git_compat;
 pub mod graph_lanes;
 pub mod index;
+pub mod intellij_history;
 pub mod local_history;
 pub mod log;
 pub mod merge;
@@ -45,6 +46,7 @@ pub use git_compat::{
 };
 pub use graph_lanes::{layout as layout_graph_lanes, GraphRow};
 pub use index::{IndexEntry, IndexExtension, IndexFile};
+pub use intellij_history::{IntelliJEntry, IntelliJHistory};
 pub use local_history::{FileRevision, HistorySnapshot, LocalHistory};
 pub use log::{VirtualLog, DEFAULT_LOG_LINES};
 pub use merge::{merge, MergeError, MergeHunk, MergeResult, Resolution};
