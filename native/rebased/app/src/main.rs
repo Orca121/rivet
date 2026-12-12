@@ -33,8 +33,8 @@ mod gitlab;
 mod ui;
 
 use gpui::{
-    canvas, div, point, prelude::*, px, rgb, size, uniform_list, App, Application, Bounds, Context, FocusHandle, Focusable, KeyDownEvent,
-    MouseButton, MouseDownEvent, MouseMoveEvent, PathBuilder, ScrollHandle, ScrollStrategy, SharedString, UniformListScrollHandle, Window,
+    canvas, div, point, prelude::*, px, rgb, size, uniform_list, App, Bounds, Context, FocusHandle, Focusable, KeyDownEvent, MouseButton,
+    MouseDownEvent, MouseMoveEvent, PathBuilder, ScrollHandle, ScrollStrategy, SharedString, UniformListScrollHandle, Window,
     WindowAppearance, WindowBounds, WindowOptions,
 };
 use rebased_core::{
@@ -570,7 +570,8 @@ fn main() {
     if std::env::var_os("REBASED_PANIC_ON_START").is_some() {
         panic!("REBASED_PANIC_ON_START");
     }
-    Application::new().with_assets(ui::Assets).run(move |cx: &mut App| {
+    gpui::application().with_assets(ui::Assets).run(move |cx: &mut App| {
+        gpui::init(cx);
         ui::load_fonts(cx);
         let marker = session_marker.clone();
         let _quit_subscription = cx.on_app_quit(move |_| {
@@ -580,7 +581,7 @@ fn main() {
             }
         });
         let closed_marker = session_marker.clone();
-        let _close_subscription = cx.on_window_closed(move |_| {
+        let _close_subscription = cx.on_window_closed(move |_, _| {
             let _ = std::fs::remove_file(&closed_marker);
         });
         let window_size = cx
@@ -608,14 +609,14 @@ fn main() {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 ..Default::default()
             },
-            |window, cx| {
+            move |window, cx| {
                 let view = cx.new(|cx| RootView::new(session_marker.clone(), startup_note, restore_recent, cx));
                 let focus = view.read(cx).focus_handle.clone();
-                window.focus(&focus);
+                window.focus(&focus, cx);
                 view
             },
         )
-        .unwrap();
+        .detach_and_log_err(cx);
         cx.activate(true);
     });
 }
@@ -4277,7 +4278,7 @@ impl RootView {
                     .collect::<Vec<_>>()
             }),
         )
-        .track_scroll(self.status_scroll.clone())
+        .track_scroll(&self.status_scroll)
         .h_full();
         let untracked = uniform_list(
             "workspace-untracked",
@@ -4345,7 +4346,7 @@ impl RootView {
                     .collect::<Vec<_>>()
             }),
         )
-        .track_scroll(self.untracked_scroll.clone())
+        .track_scroll(&self.untracked_scroll)
         .h_full();
 
         let message = if self.git.write_message.is_empty() {
@@ -4542,7 +4543,7 @@ impl RootView {
                     .collect::<Vec<_>>()
             }),
         )
-        .track_scroll(self.log_scroll.clone())
+        .track_scroll(&self.log_scroll)
         .h_full()
     }
 
@@ -5966,7 +5967,7 @@ impl RootView {
                 rows
             }),
         )
-        .track_scroll(self.commit_scroll.clone())
+        .track_scroll(&self.commit_scroll)
         .h_full()
         .flex_1()
         .min_h_0();
@@ -6712,7 +6713,7 @@ impl RootView {
                                     .collect::<Vec<_>>()
                             })
                         })
-                        .track_scroll(self.diff_scroll.clone())
+                        .track_scroll(&self.diff_scroll)
                         .h_full(),
                     ),
             )
@@ -6786,7 +6787,7 @@ impl RootView {
                                 .collect::<Vec<_>>()
                         }),
                     )
-                    .track_scroll(self.write_diff_scroll.clone())
+                    .track_scroll(&self.write_diff_scroll)
                     .h_full(),
                 ),
         )
