@@ -56,3 +56,36 @@ component kit. The window is also 80 percent of the display, so the interface
 scale is larger than the original 1440x900 capture.
 
 Screenshot: `evidence/screenshots/rust-ui-foundation-2026-12-12.png`.
+
+## Splitters
+
+`ui::splitter` is an eight pixel handle. `on_drag_start` records the pointer
+and the current width. `on_drag_move` is GPUI's resize callback: it receives
+every move until the button is released, including moves outside the handle.
+The commit pane stays between 180 and 420 logical pixels. The Log list stays
+between 300 and 760.
+
+## Tool window header
+
+`ui::tool_window_header` draws the 34 pixel header with a 16 pixel icon, the
+title and a flexible action area. The Commit pane uses it.
+
+## Logo
+
+`ui::logo` draws an accent rounded square with the branch mark. It appears in
+the top bar and on the welcome page. `assets/logo.svg` holds the full mark for
+the future window icon.
+
+## Themes
+
+`rebased_core::ThemeMode` stores `system`, `light` or `dark`. The app resolves
+`system` from `Window::appearance` on every render. Settings row four cycles the
+mode; the top bar theme button cycles it without opening Settings. The palette
+follows the IntelliJ New UI light and dark values, not the VS Code colours that
+the first shell used.
+
+Screenshots:
+
+- `evidence/screenshots/rust-ui-light-status-2026-12-12.png`
+- `evidence/screenshots/rust-ui-dark-status-2026-12-12.png`
+- `evidence/screenshots/rust-ui-light-merge-2026-12-12.png`

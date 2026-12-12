@@ -1,14 +1,15 @@
-//! Shared UI assets and metrics for the GPUI surfaces.
+//! Shared UI assets, theme palette and primitives for the GPUI surfaces.
 //!
 //! The fonts and the SVG icons come from the original Rebased runtime and the
 //! IntelliJ Community icon set. They are embedded so the release does not
 //! depend on the original installation.
 
 use std::borrow::Cow;
+use std::sync::RwLock;
 
 use gpui::{
-    div, px, rgb, svg, App, AssetSource, ClickEvent, InteractiveElement, IntoElement, ParentElement, Result, SharedString,
-    StatefulInteractiveElement, Styled, Window,
+    div, px, rgb, svg, App, AppContext, AssetSource, ClickEvent, Context, CursorStyle, Div, DragMoveEvent, FontWeight, InteractiveElement,
+    IntoElement, MouseButton, MouseDownEvent, ParentElement, Render, Result, SharedString, StatefulInteractiveElement, Styled, Window,
 };
 
 /// The UI font used by the original New UI.
@@ -16,25 +17,177 @@ pub const FONT_UI: &str = "Inter";
 /// The monospace font used for diffs, logs and commit bodies.
 pub const FONT_MONO: &str = "JetBrains Mono";
 
-/// Background of the editor area and the tool windows.
-pub const BG: u32 = 0x1e1e1e;
-/// Background of the top bar, the stripe and the status bar.
-pub const CHROME: u32 = 0x26282c;
-/// Default foreground text.
-pub const FG: u32 = 0xd4d4d4;
-/// Secondary text and inactive icons.
-pub const MUTED: u32 = 0x8c8f95;
-/// Separator lines.
-pub const BORDER: u32 = 0x40434a;
-/// Selection and focus accent.
-pub const ACCENT: u32 = 0x3871e1;
+/// The colours of one theme.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Palette {
+    /// Editor and content background.
+    pub bg: u32,
+    /// Top bar, tool window header and status bar.
+    pub chrome: u32,
+    /// Tool window and table background.
+    pub panel: u32,
+    /// Default foreground text.
+    pub fg: u32,
+    /// Secondary text and inactive icons.
+    pub muted: u32,
+    /// Separator lines and panel borders.
+    pub border: u32,
+    /// Selection and focus accent.
+    pub accent: u32,
+    /// Text on the accent colour.
+    pub accent_text: u32,
+    /// Selected row or tab background.
+    pub selection: u32,
+    /// A softer selection background.
+    pub selection_dim: u32,
+    /// Secondary button background.
+    pub button: u32,
+    /// Hover background.
+    pub hover: u32,
+    /// Error and deleted line foreground.
+    pub error: u32,
+    /// Success and added line foreground.
+    pub success: u32,
+    /// Added line background.
+    pub add_bg: u32,
+    /// Deleted line background.
+    pub remove_bg: u32,
+}
 
-/// Embedded assets for `gpui::svg`.
+impl Palette {
+    /// The IntelliJ New UI dark palette.
+    pub const DARK: Self = Self {
+        bg: 0x1e1f22,
+        chrome: 0x2b2d30,
+        panel: 0x1e1f22,
+        fg: 0xdfe1e5,
+        muted: 0x868a91,
+        border: 0x393b40,
+        accent: 0x3574f0,
+        accent_text: 0xffffff,
+        selection: 0x2e436e,
+        selection_dim: 0x253a5e,
+        button: 0x393b40,
+        hover: 0x2e3035,
+        error: 0xe55a5a,
+        success: 0x62b543,
+        add_bg: 0x1f3a29,
+        remove_bg: 0x3a2024,
+    };
+
+    /// The IntelliJ New UI light palette.
+    pub const LIGHT: Self = Self {
+        bg: 0xffffff,
+        chrome: 0xf2f3f5,
+        panel: 0xf7f8fa,
+        fg: 0x1e1f22,
+        muted: 0x6c707e,
+        border: 0xd1d3d9,
+        accent: 0x3574f0,
+        accent_text: 0xffffff,
+        selection: 0xd4e2ff,
+        selection_dim: 0xbcd7ff,
+        button: 0xe8eaed,
+        hover: 0xe9ecf0,
+        error: 0xd13b3b,
+        success: 0x1a7f37,
+        add_bg: 0xe6f4ea,
+        remove_bg: 0xfdecec,
+    };
+}
+
+static PALETTE: RwLock<Palette> = RwLock::new(Palette::DARK);
+
+/// Switch the process palette. The next render uses it.
+pub fn set_palette(palette: Palette) {
+    if let Ok(mut current) = PALETTE.write() {
+        *current = palette;
+    }
+}
+
+/// The current palette.
+pub fn palette() -> Palette {
+    PALETTE.read().map(|palette| *palette).unwrap_or(Palette::DARK)
+}
+
+/// The current content background.
+pub fn bg() -> u32 {
+    palette().bg
+}
+
+/// The current chrome background.
+pub fn chrome() -> u32 {
+    palette().chrome
+}
+
+/// The current panel background.
+pub fn panel() -> u32 {
+    palette().panel
+}
+
+/// The current foreground text.
+pub fn fg() -> u32 {
+    palette().fg
+}
+
+/// The current secondary text.
+pub fn muted() -> u32 {
+    palette().muted
+}
+
+/// The current border colour.
+pub fn border() -> u32 {
+    palette().border
+}
+
+/// The current accent colour.
+pub fn accent() -> u32 {
+    palette().accent
+}
+
+/// The current selected row background.
+pub fn selection() -> u32 {
+    palette().selection
+}
+
+/// The current softer selection background.
+pub fn selection_dim() -> u32 {
+    palette().selection_dim
+}
+
+/// The current secondary button background.
+pub fn button_bg() -> u32 {
+    palette().button
+}
+
+/// The current error foreground.
+pub fn error() -> u32 {
+    palette().error
+}
+
+/// The current success foreground.
+pub fn success() -> u32 {
+    palette().success
+}
+
+/// The current added line background.
+pub fn add_bg() -> u32 {
+    palette().add_bg
+}
+
+/// The current deleted line background.
+pub fn remove_bg() -> u32 {
+    palette().remove_bg
+}
+
+/// Embedded assets for `gpui::svg` and `gpui::img`.
 pub struct Assets;
 
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
         let bytes: Option<&'static [u8]> = match path {
+            "logo.svg" => Some(include_bytes!("../assets/logo.svg")),
+            "icons/logo-mark.svg" => Some(include_bytes!("../assets/icons/logo-mark.svg")),
             "icons/vcs.svg" => Some(include_bytes!("../assets/icons/vcs.svg")),
             "icons/project.svg" => Some(include_bytes!("../assets/icons/project.svg")),
             "icons/branch.svg" => Some(include_bytes!("../assets/icons/branch.svg")),
@@ -42,6 +195,7 @@ impl AssetSource for Assets {
             "icons/search.svg" => Some(include_bytes!("../assets/icons/search.svg")),
             "icons/bookmarks.svg" => Some(include_bytes!("../assets/icons/bookmarks.svg")),
             "icons/settings.svg" => Some(include_bytes!("../assets/icons/settings.svg")),
+            "icons/theme.svg" => Some(include_bytes!("../assets/icons/theme.svg")),
             _ => None,
         };
         Ok(bytes.map(Cow::Borrowed))
@@ -65,17 +219,32 @@ pub fn load_fonts(cx: &mut App) {
     ]);
 }
 
+/// The product mark: an accent square with the branch glyph.
+pub fn logo(size: f32) -> impl IntoElement {
+    div()
+        .w(px(size))
+        .h(px(size))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(size * 0.22))
+        .bg(rgb(accent()))
+        .child(
+            svg()
+                .path("icons/logo-mark.svg")
+                .w(px(size * 0.62))
+                .h(px(size * 0.62))
+                .text_color(rgb(0xffffff)),
+        )
+}
+
 /// A 16 px icon from the embedded IntelliJ New UI set.
 pub fn icon(path: &'static str) -> impl IntoElement {
-    svg().path(path).w(px(16.0)).h(px(16.0)).text_color(rgb(FG))
+    svg().path(path).w(px(16.0)).h(px(16.0)).text_color(rgb(fg()))
 }
 
-/// An icon at the given size.
-pub fn icon_at(path: &'static str, size: f32) -> impl IntoElement {
-    svg().path(path).w(px(size)).h(px(size)).text_color(rgb(FG))
-}
-
-/// A 28 px tool-window button that holds an embedded icon.
+/// A 32 px tool-window button that holds an embedded icon.
 pub fn icon_button(
     id: impl Into<SharedString>,
     icon_path: &'static str,
@@ -91,7 +260,7 @@ pub fn icon_button(
         .justify_center()
         .rounded_sm()
         .cursor_pointer()
-        .bg(if active { rgb(ACCENT) } else { rgb(CHROME) })
+        .bg(if active { rgb(accent()) } else { rgb(chrome()) })
         .child(icon(icon_path))
         .on_click(on_click)
 }
@@ -100,7 +269,7 @@ pub fn icon_button(
 ///
 /// The caller attaches the click handler, so the primitive stays free of view
 /// specific state.
-pub fn button(id: impl Into<SharedString>, label: impl Into<SharedString>, primary: bool) -> gpui::Stateful<gpui::Div> {
+pub fn button(id: impl Into<SharedString>, label: impl Into<SharedString>, primary: bool) -> gpui::Stateful<Div> {
     div()
         .id(id.into())
         .px_3()
@@ -108,8 +277,8 @@ pub fn button(id: impl Into<SharedString>, label: impl Into<SharedString>, prima
         .rounded_sm()
         .text_xs()
         .cursor_pointer()
-        .bg(rgb(if primary { ACCENT } else { 0x3a3d41 }))
-        .text_color(rgb(0xffffff))
+        .bg(rgb(if primary { accent() } else { button_bg() }))
+        .text_color(rgb(if primary { palette().accent_text } else { fg() }))
         .child(label.into())
 }
 
@@ -123,8 +292,8 @@ pub fn checkbox(checked: bool) -> impl IntoElement {
         .justify_center()
         .rounded(px(3.0))
         .border_1()
-        .border_color(rgb(if checked { ACCENT } else { MUTED }))
-        .bg(rgb(if checked { ACCENT } else { BG }))
+        .border_color(rgb(if checked { accent() } else { muted() }))
+        .bg(rgb(if checked { accent() } else { bg() }))
         .text_size(px(10.0))
         .text_color(rgb(0xffffff))
         .child(if checked { "✓" } else { "" })
@@ -133,8 +302,61 @@ pub fn checkbox(checked: bool) -> impl IntoElement {
 /// A one pixel horizontal or vertical separator.
 pub fn separator(horizontal: bool) -> impl IntoElement {
     if horizontal {
-        div().h(px(1.0)).w_full().bg(rgb(BORDER))
+        div().h(px(1.0)).w_full().bg(rgb(border()))
     } else {
-        div().w(px(1.0)).h_full().bg(rgb(BORDER))
+        div().w(px(1.0)).h_full().bg(rgb(border()))
     }
+}
+
+/// The empty payload that GPUI carries while a splitter is dragged.
+#[derive(Clone, Copy)]
+pub struct SplitHandle;
+
+struct SplitPreview;
+
+impl Render for SplitPreview {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+    }
+}
+
+/// A vertical splitter handle.
+///
+/// `on_drag_start` records the pointer and the current width. `on_drag_move`
+/// receives every move until the button is released, including moves outside
+/// the eight pixel handle.
+pub fn splitter<T: Clone + 'static>(
+    id: impl Into<SharedString>,
+    drag_value: T,
+    on_drag_start: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+    on_drag_move: impl Fn(&DragMoveEvent<T>, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    div()
+        .id(id.into())
+        .w(px(8.0))
+        .h_full()
+        .flex_none()
+        .flex()
+        .justify_center()
+        .cursor(CursorStyle::ResizeLeftRight)
+        .child(div().w(px(1.0)).h_full().bg(rgb(border())))
+        .on_mouse_down(MouseButton::Left, on_drag_start)
+        .on_drag(drag_value, |_, _, _, cx| cx.new(|_| SplitPreview))
+        .on_drag_move(on_drag_move)
+}
+
+/// The header of a tool window: icon, title and room for actions.
+pub fn tool_window_header(title: impl Into<SharedString>, icon_path: &'static str) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .h(px(34.0))
+        .px_2()
+        .gap_2()
+        .bg(rgb(chrome()))
+        .text_sm()
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(icon(icon_path))
+        .child(title.into())
+        .child(div().flex_1())
 }

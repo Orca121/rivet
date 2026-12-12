@@ -34,7 +34,8 @@ mod ui;
 
 use gpui::{
     canvas, div, point, prelude::*, px, rgb, size, uniform_list, App, Application, Bounds, Context, FocusHandle, Focusable, KeyDownEvent,
-    PathBuilder, ScrollHandle, ScrollStrategy, SharedString, UniformListScrollHandle, Window, WindowBounds, WindowOptions,
+    MouseDownEvent, MouseMoveEvent, PathBuilder, ScrollHandle, ScrollStrategy, SharedString, UniformListScrollHandle, Window,
+    WindowAppearance, WindowBounds, WindowOptions,
 };
 use rebased_core::{
     blame_file, build_text_index, cherry_pick, clone_repository, combined_log, create_tag, default_path, delete_tag, diff_lines, init_repo,
@@ -43,7 +44,7 @@ use rebased_core::{
     stash_drop, stash_list, stash_pop, stash_push, BlameLine, Bookmarks, BranchInfo, CombinedCommit, CommitDetail, CommitSummary,
     CredentialSshFacts, DiffLine, FileRevision, GraphRow, LargeFile, LocalHistory, MergeHunk, MergeResult, MergeStatus, RebaseAction,
     RebaseStep, RepositorySession, Resolution, SampleFile, SearchHit, Settings, ShelfEntry, StashEntry, StatusEntry, SymbolHit, TagInfo,
-    VirtualLog, WriteMergeResult, DEFAULT_LOG_LINES,
+    ThemeMode, VirtualLog, WriteMergeResult, DEFAULT_LOG_LINES,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -176,9 +177,9 @@ const MERGE_THEIRS: &str = "header\nvalue = 3\nfooter";
 /// preview share this form.
 fn commit_diff_row(line: &DiffLine) -> gpui::Div {
     let (sign, text, color) = match line {
-        DiffLine::Context(text) => ("  ", text.as_str(), rgb(ui::FG)),
-        DiffLine::Added(text) => ("+ ", text.as_str(), rgb(0x4ec9b0)),
-        DiffLine::Removed(text) => ("- ", text.as_str(), rgb(0xf14c4c)),
+        DiffLine::Context(text) => ("  ", text.as_str(), rgb(ui::fg())),
+        DiffLine::Added(text) => ("+ ", text.as_str(), rgb(ui::success())),
+        DiffLine::Removed(text) => ("- ", text.as_str(), rgb(ui::error())),
     };
     div().px_2().text_xs().text_color(color).child(format!("{sign}{text}"))
 }
@@ -374,16 +375,16 @@ fn commit_diff_rows(lines: &[DiffLine]) -> Vec<gpui::Div> {
 /// Render one Diff (write) row. The cursor row wins over a selected row.
 fn write_diff_row(line: &DiffLine, selected: bool, cursor: bool) -> gpui::Div {
     let (sign, text, color) = match line {
-        DiffLine::Context(text) => ("  ", text.as_str(), rgb(ui::FG)),
-        DiffLine::Added(text) => ("+ ", text.as_str(), rgb(0x4ec9b0)),
-        DiffLine::Removed(text) => ("- ", text.as_str(), rgb(0xf14c4c)),
+        DiffLine::Context(text) => ("  ", text.as_str(), rgb(ui::fg())),
+        DiffLine::Added(text) => ("+ ", text.as_str(), rgb(ui::success())),
+        DiffLine::Removed(text) => ("- ", text.as_str(), rgb(ui::error())),
     };
     let background = if cursor {
-        rgb(0x094771)
+        rgb(ui::selection())
     } else if selected {
-        rgb(0x264f78)
+        rgb(ui::selection_dim())
     } else {
-        rgb(ui::BG)
+        rgb(ui::bg())
     };
     div()
         .px_2()
@@ -528,10 +529,22 @@ fn main() {
             .primary_display()
             .map(|display| {
                 let display = display.bounds().size;
-                size(px(f32::from(display.width) * 0.8), px(f32::from(display.height) * 0.8))
+                size(
+                    px((f32::from(display.width) * 0.8).min(1160.0)),
+                    px((f32::from(display.height) * 0.8).min(760.0)),
+                )
             })
             .unwrap_or_else(|| size(px(1280.0), px(800.0)));
         let bounds = Bounds::centered(None, window_size, cx);
+        let _ = std::fs::write(
+            std::env::temp_dir().join("rivet-window.log"),
+            format!(
+                "display={:?} window={:?} bounds={:?}",
+                cx.primary_display().map(|d| d.bounds()),
+                window_size,
+                bounds
+            ),
+        );
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -549,6 +562,18 @@ fn main() {
     });
 }
 
+#[derive(Clone, Copy)]
+enum SplitTarget {
+    CommitPane,
+    LogList,
+}
+
+#[derive(Clone, Copy)]
+enum SplitDrag {
+    CommitPane { start_x: f32, start_width: f32 },
+    LogList { start_x: f32, start_width: f32 },
+}
+
 struct RootView {
     surface: Surface,
     session_marker: PathBuf,
@@ -563,6 +588,9 @@ struct RootView {
     settings: Settings,
     settings_path: PathBuf,
     settings_selected: usize,
+    commit_pane_width: f32,
+    log_list_width: f32,
+    drag_split: Option<SplitDrag>,
     welcome_selected: usize,
     welcome_note: Option<String>,
     clone_pending_url: Option<String>,
@@ -2358,6 +2386,9 @@ impl RootView {
             settings,
             settings_path,
             settings_selected: 0,
+            commit_pane_width: 240.0,
+            log_list_width: 480.0,
+            drag_split: None,
             welcome_selected: 0,
             welcome_note: None,
             clone_pending_url: None,
@@ -2400,6 +2431,40 @@ impl RootView {
                 self.git.merge_path = Some(path);
             }
             Err(error) => self.git.merge_result_note = Some(format!("merge {path}: {error}")),
+        }
+        cx.notify();
+    }
+
+    fn start_split(&mut self, target: SplitTarget, event: &MouseDownEvent, cx: &mut Context<Self>) {
+        let start_x = f32::from(event.position.x);
+        self.drag_split = Some(match target {
+            SplitTarget::CommitPane => SplitDrag::CommitPane {
+                start_x,
+                start_width: self.commit_pane_width,
+            },
+            SplitTarget::LogList => SplitDrag::LogList {
+                start_x,
+                start_width: self.log_list_width,
+            },
+        });
+        cx.notify();
+    }
+
+    fn drag_split(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
+        let Some(drag) = self.drag_split else {
+            return;
+        };
+        let delta = f32::from(event.position.x)
+            - match drag {
+                SplitDrag::CommitPane { start_x, .. } | SplitDrag::LogList { start_x, .. } => start_x,
+            };
+        match drag {
+            SplitDrag::CommitPane { start_width, .. } => {
+                self.commit_pane_width = (start_width + delta).clamp(180.0, 420.0);
+            }
+            SplitDrag::LogList { start_width, .. } => {
+                self.log_list_width = (start_width + delta).clamp(300.0, 760.0);
+            }
         }
         cx.notify();
     }
@@ -3039,7 +3104,7 @@ impl RootView {
     fn multi_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let mut repos = div().flex().flex_col().gap_1();
         if self.settings.recent.is_empty() {
-            repos = repos.child(div().text_sm().text_color(rgb(0x808080)).child("No recent repository."));
+            repos = repos.child(div().text_sm().text_color(rgb(ui::muted())).child("No recent repository."));
         }
         for (index, path) in self.settings.recent.iter().enumerate() {
             let cursor = self.multi_cursor == index;
@@ -3050,7 +3115,7 @@ impl RootView {
                     .px_2()
                     .py_1()
                     .text_xs()
-                    .bg(if cursor { rgb(0x094771) } else { rgb(ui::BG) })
+                    .bg(if cursor { rgb(ui::selection()) } else { rgb(ui::bg()) })
                     .child(format!("{} {}", if selected { "[x]" } else { "[ ]" }, path.display()))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.multi_cursor = index;
@@ -3063,7 +3128,7 @@ impl RootView {
             commits = commits.child(
                 div()
                     .text_sm()
-                    .text_color(rgb(0x808080))
+                    .text_color(rgb(ui::muted()))
                     .child("Select repositories, then press Enter."),
             );
         }
@@ -3096,10 +3161,10 @@ impl RootView {
             .child(
                 div()
                     .text_xs()
-                    .text_color(rgb(0x808080))
+                    .text_color(rgb(ui::muted()))
                     .child("Up/Down selects a repository · Space toggles it · Enter reads the combined log · Esc back"),
             )
-            .child(div().text_xs().text_color(rgb(0x808080)).child(note))
+            .child(div().text_xs().text_color(rgb(ui::muted())).child(note))
             .child(
                 div()
                     .flex()
@@ -3113,7 +3178,7 @@ impl RootView {
                             .w(px(420.0))
                             .flex_none()
                             .border_1()
-                            .border_color(rgb(0x3c3c3c))
+                            .border_color(rgb(ui::border()))
                             .child(repos),
                     )
                     .child(
@@ -3122,7 +3187,7 @@ impl RootView {
                             .flex_1()
                             .overflow_y_scroll()
                             .border_1()
-                            .border_color(rgb(0x3c3c3c))
+                            .border_color(rgb(ui::border()))
                             .child(commits),
                     ),
             )
@@ -3141,6 +3206,7 @@ impl RootView {
             }
             1 => self.settings.store_project_settings = !self.settings.store_project_settings,
             2 => self.settings.enable_indexing = !self.settings.enable_indexing,
+            3 => self.settings.theme = self.settings.theme.next(),
             _ => {}
         }
         let _ = self.settings.save(&self.settings_path);
@@ -3227,7 +3293,7 @@ impl RootView {
             }
             Surface::Settings => {
                 let current = self.settings_selected as isize;
-                self.settings_selected = (current + delta).clamp(0, 2) as usize;
+                self.settings_selected = (current + delta).clamp(0, 3) as usize;
                 cx.notify();
             }
             Surface::Stash => {
@@ -3376,7 +3442,7 @@ impl RootView {
                 cx.notify();
             }
             Surface::Settings => {
-                self.settings_selected = if to_end { 2 } else { 0 };
+                self.settings_selected = if to_end { 3 } else { 0 };
                 cx.notify();
             }
             Surface::Stash => {
@@ -3557,8 +3623,8 @@ impl RootView {
                     .h(px(40.0))
                     .px_3()
                     .gap_2()
-                    .bg(rgb(ui::CHROME))
-                    .child(div().w(px(18.0)).child(ui::icon_at("icons/vcs.svg", 18.0)))
+                    .bg(rgb(ui::chrome()))
+                    .child(ui::logo(20.0))
                     .child(
                         div()
                             .id("shell-project")
@@ -3579,7 +3645,7 @@ impl RootView {
                             .py_1()
                             .rounded_sm()
                             .text_sm()
-                            .text_color(rgb(ui::FG))
+                            .text_color(rgb(ui::fg()))
                             .cursor_pointer()
                             .flex()
                             .items_center()
@@ -3633,7 +3699,7 @@ impl RootView {
             .h_full()
             .py_2()
             .gap_1()
-            .bg(rgb(ui::CHROME))
+            .bg(rgb(ui::chrome()))
             .child(Self::shell_icon(
                 "icons/vcs.svg",
                 Surface::Status,
@@ -3695,9 +3761,9 @@ impl RootView {
                 .h(px(24.0))
                 .px_2()
                 .gap_3()
-                .bg(rgb(ui::CHROME))
+                .bg(rgb(ui::chrome()))
                 .text_xs()
-                .text_color(rgb(ui::MUTED))
+                .text_color(rgb(ui::muted()))
                 .child(
                     div()
                         .id("status-bar-branch")
@@ -3737,6 +3803,16 @@ impl RootView {
             .min_h_0()
             .overflow_hidden()
             .child(self.commit_pane(cx))
+            .child(ui::splitter(
+                "split-commit-pane",
+                ui::SplitHandle,
+                cx.listener(|this, event, _, cx| {
+                    this.start_split(SplitTarget::CommitPane, event, cx);
+                }),
+                cx.listener(|this, event: &gpui::DragMoveEvent<ui::SplitHandle>, _, cx| {
+                    this.drag_split(&event.event, cx);
+                }),
+            ))
             .child(
                 div()
                     .flex()
@@ -3771,10 +3847,10 @@ impl RootView {
                                     .pr_2()
                                     .cursor_pointer()
                                     .text_xs()
-                                    .text_color(rgb(0xd1d3d9))
+                                    .text_color(rgb(ui::fg()))
                                     .child(if expanded { "▾" } else { "▸" })
                                     .child(name)
-                                    .child(div().text_color(rgb(ui::MUTED)).child(format!("{count}")))
+                                    .child(div().text_color(rgb(ui::muted())).child(format!("{count}")))
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.git.toggle_change_dir(&path, false);
                                         cx.notify();
@@ -3784,9 +3860,9 @@ impl RootView {
                                 let entry = &this.git.status[index];
                                 let selected = this.git.status_selected == Some(index);
                                 let color = if entry.index == 'D' || entry.worktree == 'D' {
-                                    rgb(0xf14c4c)
+                                    rgb(ui::error())
                                 } else {
-                                    rgb(0xd1d3d9)
+                                    rgb(ui::fg())
                                 };
                                 div()
                                     .id(SharedString::from(format!("workspace-change-{index}")))
@@ -3797,7 +3873,7 @@ impl RootView {
                                     .pl(px(depth as f32 * 12.0 + 8.0))
                                     .pr_2()
                                     .cursor_pointer()
-                                    .bg(if selected { rgb(0x2a4371) } else { rgb(0x191a1c) })
+                                    .bg(if selected { rgb(ui::selection()) } else { rgb(ui::panel()) })
                                     .text_xs()
                                     .text_color(color)
                                     .child(
@@ -3843,10 +3919,10 @@ impl RootView {
                                     .pr_2()
                                     .cursor_pointer()
                                     .text_xs()
-                                    .text_color(rgb(0xd1d3d9))
+                                    .text_color(rgb(ui::fg()))
                                     .child(if expanded { "▾" } else { "▸" })
                                     .child(name)
-                                    .child(div().text_color(rgb(ui::MUTED)).child(format!("{count}")))
+                                    .child(div().text_color(rgb(ui::muted())).child(format!("{count}")))
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.git.toggle_change_dir(&path, true);
                                         cx.notify();
@@ -3863,9 +3939,9 @@ impl RootView {
                                     .pl(px(depth as f32 * 12.0 + 8.0))
                                     .pr_2()
                                     .cursor_pointer()
-                                    .bg(if selected { rgb(0x2a4371) } else { rgb(0x191a1c) })
+                                    .bg(if selected { rgb(ui::selection()) } else { rgb(ui::panel()) })
                                     .text_xs()
-                                    .text_color(rgb(0x4ec9b0))
+                                    .text_color(rgb(ui::success()))
                                     .child(
                                         div()
                                             .id(SharedString::from(format!("check-untracked-{index}")))
@@ -3898,29 +3974,21 @@ impl RootView {
             self.git.write_message.clone()
         };
         let message_color = if self.git.write_message.is_empty() {
-            rgb(0x6f737a)
+            rgb(ui::muted())
         } else {
-            rgb(ui::FG)
+            rgb(ui::fg())
         };
         div()
             .flex()
             .flex_col()
-            .w(px(240.0))
+            .w(px(self.commit_pane_width))
             .flex_none()
             .h_full()
-            .bg(rgb(0x191a1c))
+            .bg(rgb(ui::panel()))
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .h(px(34.0))
-                    .px_2()
-                    .gap_2()
-                    .text_sm()
-                    .child("Commit")
-                    .child(div().flex_1())
-                    .child(div().text_color(rgb(ui::MUTED)).child("↻"))
-                    .child(div().text_color(rgb(ui::MUTED)).child("⇅")),
+                ui::tool_window_header("Commit", "icons/commit.svg")
+                    .child(div().text_color(rgb(ui::muted())).child("↻"))
+                    .child(div().text_color(rgb(ui::muted())).child("⇅")),
             )
             .child(ui::separator(true))
             .child(
@@ -3935,7 +4003,7 @@ impl RootView {
                             .px_2()
                             .py_1()
                             .text_xs()
-                            .text_color(rgb(ui::MUTED))
+                            .text_color(rgb(ui::muted()))
                             .child(format!("Changes {}", self.git.status_changes.len())),
                     )
                     .child(div().flex_1().min_h_0().child(changes))
@@ -3945,7 +4013,7 @@ impl RootView {
                             .px_2()
                             .py_1()
                             .text_xs()
-                            .text_color(rgb(ui::MUTED))
+                            .text_color(rgb(ui::muted()))
                             .child(format!("Unversioned Files {}", self.git.status_untracked.len())),
                     )
                     .child(div().h(px(110.0)).flex_none().min_h_0().child(untracked)),
@@ -3958,7 +4026,7 @@ impl RootView {
                     .px_2()
                     .py_1()
                     .text_xs()
-                    .text_color(rgb(ui::MUTED))
+                    .text_color(rgb(ui::muted()))
                     .child("□ Amend last commit"),
             )
             .child(
@@ -3969,7 +4037,7 @@ impl RootView {
                     .h(px(72.0))
                     .p_2()
                     .border_1()
-                    .border_color(rgb(ui::BORDER))
+                    .border_color(rgb(ui::border()))
                     .rounded_sm()
                     .text_xs()
                     .text_color(message_color)
@@ -4017,7 +4085,7 @@ impl RootView {
             .flex_col()
             .h(px(150.0))
             .flex_none()
-            .bg(rgb(0x191a1c))
+            .bg(rgb(ui::panel()))
             .child(ui::separator(true))
             .child(
                 div()
@@ -4027,8 +4095,8 @@ impl RootView {
                     .px_2()
                     .gap_2()
                     .text_xs()
-                    .text_color(rgb(ui::MUTED))
-                    .child(div().text_color(rgb(ui::ACCENT)).child("Git"))
+                    .text_color(rgb(ui::muted()))
+                    .child(div().text_color(rgb(ui::accent())).child("Git"))
                     .child("Local"),
             )
             .child(ui::separator(true))
@@ -4040,14 +4108,14 @@ impl RootView {
                     .p_2()
                     .gap_1()
                     .text_xs()
-                    .text_color(rgb(ui::FG))
+                    .text_color(rgb(ui::fg()))
                     .child(format!("$ git status --porcelain  ({branch})"))
                     .child(format!(
                         "{} changed path(s) in {}",
                         self.git.status.len(),
                         self.git.repo_path.display()
                     ))
-                    .child(div().text_color(rgb(ui::MUTED)).child(note)),
+                    .child(div().text_color(rgb(ui::muted())).child(note)),
             )
     }
 
@@ -4061,7 +4129,7 @@ impl RootView {
                     .window(start, range.len())
                     .into_iter()
                     .enumerate()
-                    .map(|(k, line)| div().id(range.start + k).px_2().text_xs().text_color(rgb(0x9cdcfe)).child(line))
+                    .map(|(k, line)| div().id(range.start + k).px_2().text_xs().text_color(rgb(ui::fg())).child(line))
                     .collect::<Vec<_>>()
             }),
         )
@@ -4081,9 +4149,9 @@ impl RootView {
             .overflow_hidden()
             .p_1()
             .gap_1()
-            .bg(rgb(0x191a1c));
+            .bg(rgb(ui::panel()));
         if let Some(note) = &self.startup_note {
-            container = container.child(div().text_xs().text_color(rgb(0xdcdcaa)).child(note.clone()));
+            container = container.child(div().text_xs().text_color(rgb(ui::muted())).child(note.clone()));
         }
         match self.surface {
             Surface::Status => {
@@ -4102,7 +4170,7 @@ impl RootView {
                                 .h(px(200.0))
                                 .flex_none()
                                 .border_1()
-                                .border_color(rgb(0x0e639c))
+                                .border_color(rgb(ui::accent()))
                                 .child(self.commit_log_panel(cx)),
                         );
                 }
@@ -4124,7 +4192,7 @@ impl RootView {
                                 .text_sm()
                                 .child("Synthetic log (M0) — editor area layout (1,000,000 virtual lines)"),
                         )
-                        .child(div().flex_1().border_1().border_color(rgb(0x3c3c3c)).child(self.log_list(cx)));
+                        .child(div().flex_1().border_1().border_color(rgb(ui::border())).child(self.log_list(cx)));
                 }
                 LogLayout::ToolWindow => {
                     container = container
@@ -4133,13 +4201,13 @@ impl RootView {
                                 .text_sm()
                                 .child("Editor area shows the diff while the Log sits in a docked tool window"),
                         )
-                        .child(div().flex_1().border_1().border_color(rgb(0x3c3c3c)).child(self.diff_panel()))
+                        .child(div().flex_1().border_1().border_color(rgb(ui::border())).child(self.diff_panel()))
                         .child(
                             div()
                                 .h(px(240.0))
                                 .flex_none()
                                 .border_1()
-                                .border_color(rgb(0x0e639c))
+                                .border_color(rgb(ui::accent()))
                                 .child(div().px_2().text_sm().child("Synthetic log (M0) — tool window layout (docked)"))
                                 .child(self.log_list(cx)),
                         );
@@ -4218,7 +4286,7 @@ impl RootView {
             list = list.child(
                 div()
                     .text_sm()
-                    .text_color(rgb(0x808080))
+                    .text_color(rgb(ui::muted()))
                     .child("No recent repository. Pass a repository path on the command line."),
             );
         } else {
@@ -4230,7 +4298,7 @@ impl RootView {
                         .px_2()
                         .py_1()
                         .rounded_sm()
-                        .bg(if selected { rgb(0x094771) } else { rgb(0x252526) })
+                        .bg(if selected { rgb(ui::selection()) } else { rgb(ui::panel()) })
                         .text_sm()
                         .child(path.display().to_string())
                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -4245,8 +4313,15 @@ impl RootView {
                 .flex()
                 .flex_col()
                 .gap_3()
-                .child(div().text_lg().child("Rebased"))
-                .child(div().text_sm().text_color(rgb(0xcccccc)).child(
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(ui::logo(32.0))
+                        .child(div().text_lg().child("Rebased")),
+                )
+                .child(div().text_sm().text_color(rgb(ui::fg())).child(
                     "Open a recent repository. Up/Down selects, Enter opens. o opens a path. c clones a URL into a chosen directory.",
                 ))
                 .child(list);
@@ -4263,10 +4338,18 @@ impl RootView {
             } else {
                 self.input_text.clone()
             };
-            panel = panel.child(div().px_2().py_2().border_1().border_color(rgb(0x0e639c)).text_sm().child(message));
+            panel = panel.child(
+                div()
+                    .px_2()
+                    .py_2()
+                    .border_1()
+                    .border_color(rgb(ui::accent()))
+                    .text_sm()
+                    .child(message),
+            );
         }
         if let Some(note) = &self.welcome_note {
-            panel = panel.child(div().text_xs().text_color(rgb(0xdcdcaa)).child(note.clone()));
+            panel = panel.child(div().text_xs().text_color(rgb(ui::muted())).child(note.clone()));
         }
         panel
     }
@@ -4294,10 +4377,18 @@ impl RootView {
             .child(
                 div()
                     .text_xs()
-                    .text_color(rgb(0x808080))
+                    .text_color(rgb(ui::muted()))
                     .child("Type a message · Enter commits the index · Esc cancels"),
             )
-            .child(div().px_2().py_2().border_1().border_color(rgb(0x3c3c3c)).text_sm().child(message))
+            .child(
+                div()
+                    .px_2()
+                    .py_2()
+                    .border_1()
+                    .border_color(rgb(ui::border()))
+                    .text_sm()
+                    .child(message),
+            )
             .child(
                 div()
                     .text_xs()
@@ -4312,7 +4403,7 @@ impl RootView {
             list = list.child(
                 div()
                     .text_sm()
-                    .text_color(rgb(0x808080))
+                    .text_color(rgb(ui::muted()))
                     .child("No local branch. Open a repository first."),
             );
         }
@@ -4326,7 +4417,7 @@ impl RootView {
                     .px_2()
                     .py_1()
                     .rounded_sm()
-                    .bg(if selected { rgb(0x094771) } else { rgb(0x252526) })
+                    .bg(if selected { rgb(ui::selection()) } else { rgb(ui::panel()) })
                     .text_sm()
                     .child(format!("{marker} {:<24} {}", branch.name, short))
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -4343,7 +4434,7 @@ impl RootView {
             .child(
                 div()
                     .text_xs()
-                    .text_color(rgb(0x808080))
+                    .text_color(rgb(ui::muted()))
                     .child("Up/Down selects · Enter switches · n creates a branch · Esc returns"),
             )
             .child(list)
@@ -4414,15 +4505,41 @@ impl RootView {
                     .px_2()
                     .py_1()
                     .rounded_sm()
-                    .bg(if selected { rgb(0x094771) } else { rgb(0x252526) })
+                    .cursor_pointer()
+                    .bg(if selected { rgb(ui::selection()) } else { rgb(ui::panel()) })
                     .text_sm()
-                    .child(format!("[{}] {label}", if *value { "x" } else { " " }))
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(ui::checkbox(*value))
+                    .child(*label)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.settings_selected = index;
                         this.toggle_setting(index, cx);
                     })),
             );
         }
+        let theme_selected = self.settings_selected == 3;
+        let theme_label = match self.settings.theme {
+            ThemeMode::System => "Theme: System",
+            ThemeMode::Light => "Theme: Light",
+            ThemeMode::Dark => "Theme: Dark",
+        };
+        list = list.child(
+            div()
+                .id(3usize)
+                .px_2()
+                .py_1()
+                .rounded_sm()
+                .cursor_pointer()
+                .bg(if theme_selected { rgb(ui::selection()) } else { rgb(ui::panel()) })
+                .text_sm()
+                .child(theme_label)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.settings_selected = 3;
+                    this.toggle_setting(3, cx);
+                })),
+        );
         div()
             .flex()
             .flex_col()
@@ -4431,7 +4548,7 @@ impl RootView {
             .child(
                 div()
                     .text_xs()
-                    .text_color(rgb(0x808080))
+                    .text_color(rgb(ui::muted()))
                     .child("Up/Down selects · Space toggles · Esc returns"),
             )
             .child(list)
@@ -4444,7 +4561,7 @@ impl RootView {
             list = list.child(
                 div()
                     .text_sm()
-                    .text_color(rgb(0x808080))
+                    .text_color(rgb(ui::muted()))
                     .child("No stash entry. Press p to stash the current changes."),
             );
         }
@@ -4456,7 +4573,7 @@ impl RootView {
                     .px_2()
                     .py_1()
                     .rounded_sm()
-                    .bg(if selected { rgb(0x094771) } else { rgb(0x252526) })
+                    .bg(if selected { rgb(ui::selection()) } else { rgb(ui::panel()) })
                     .text_sm()
                     .child(format!("{}  {}", entry.refname, entry.message))
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -4474,7 +4591,7 @@ impl RootView {
             .child(
                 div()
                     .text_xs()
-                    .text_color(rgb(0x808080))
+                    .text_color(rgb(ui::muted()))
                     .child("Up/Down selects · p pushes the work tree · a or Enter pops · d drops · Esc back"),
             )
             .child(list)
@@ -4487,7 +4604,7 @@ impl RootView {
             rows = rows.child(
                 div()
                     .text_sm()
-                    .text_color(rgb(0x808080))
+                    .text_color(rgb(ui::muted()))
                     .child("Select a status path, then open Blame (v)."),
             );
         }
@@ -4512,7 +4629,7 @@ impl RootView {
             rows = rows.child(
                 div()
                     .text_sm()
-                    .text_color(rgb(0x808080))
+                    .text_color(rgb(ui::muted()))
                     .child("Select a status path, then open History (y)."),
             );
         }
@@ -4541,7 +4658,7 @@ impl RootView {
             list = list.child(
                 div()
                     .text_sm()
-                    .text_color(rgb(0x808080))
+                    .text_color(rgb(ui::muted()))
                     .child("No shelf patch. Press p to save the current work tree and index diff."),
             );
         }
@@ -4553,7 +4670,7 @@ impl RootView {
                     .px_2()
                     .py_1()
                     .rounded_sm()
-                    .bg(if selected { rgb(0x094771) } else { rgb(0x252526) })
+                    .bg(if selected { rgb(ui::selection()) } else { rgb(ui::panel()) })
                     .text_sm()
                     .child(format!("{}  ({} bytes)", entry.name, entry.bytes))
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -4570,7 +4687,7 @@ impl RootView {
             .child(
                 div()
                     .text_xs()
-                    .text_color(rgb(0x808080))
+                    .text_color(rgb(ui::muted()))
                     .child("Up/Down selects · p saves the current changes · a or Enter applies · d deletes · Esc back"),
             )
             .child(list)
@@ -4586,9 +4703,14 @@ impl RootView {
         let total = files_len + symbols_len + text_len + actions_len;
         let mut rows = div().flex().flex_col().gap_1();
         if self.git.search_query.is_empty() {
-            rows = rows.child(div().text_sm().text_color(rgb(0x808080)).child("Press g and type a search string."));
+            rows = rows.child(
+                div()
+                    .text_sm()
+                    .text_color(rgb(ui::muted()))
+                    .child("Press g and type a search string."),
+            );
         } else if total == 0 {
-            rows = rows.child(div().text_sm().text_color(rgb(0x808080)).child("No match."));
+            rows = rows.child(div().text_sm().text_color(rgb(ui::muted())).child("No match."));
         }
         let mut offset = 0;
         if files_len > 0 {
@@ -4596,7 +4718,7 @@ impl RootView {
                 div()
                     .px_2()
                     .text_xs()
-                    .text_color(rgb(0x808080))
+                    .text_color(rgb(ui::muted()))
                     .child(format!("Files ({files_len})")),
             );
         }
@@ -4607,8 +4729,8 @@ impl RootView {
                     .id(offset + index)
                     .px_2()
                     .text_xs()
-                    .bg(if selected { rgb(0x094771) } else { rgb(ui::BG) })
-                    .text_color(rgb(0x4ec9b0))
+                    .bg(if selected { rgb(ui::selection()) } else { rgb(ui::bg()) })
+                    .text_color(rgb(ui::success()))
                     .child(format!("file: {path}"))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.git.search_selected = Some(offset + index);
@@ -4623,7 +4745,7 @@ impl RootView {
                 div()
                     .px_2()
                     .text_xs()
-                    .text_color(rgb(0x808080))
+                    .text_color(rgb(ui::muted()))
                     .child(format!("Symbols ({symbols_len})")),
             );
         }
@@ -4634,8 +4756,8 @@ impl RootView {
                     .id(offset + index)
                     .px_2()
                     .text_xs()
-                    .bg(if selected { rgb(0x094771) } else { rgb(ui::BG) })
-                    .text_color(rgb(0xdcdcaa))
+                    .bg(if selected { rgb(ui::selection()) } else { rgb(ui::bg()) })
+                    .text_color(rgb(ui::muted()))
                     .child(format!("{}: {}  {}:{}", symbol.kind, symbol.name, symbol.path, symbol.line))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.git.search_selected = Some(offset + index);
@@ -4646,7 +4768,13 @@ impl RootView {
         }
         offset += symbols_len;
         if text_len > 0 {
-            rows = rows.child(div().px_2().text_xs().text_color(rgb(0x808080)).child(format!("Text ({text_len})")));
+            rows = rows.child(
+                div()
+                    .px_2()
+                    .text_xs()
+                    .text_color(rgb(ui::muted()))
+                    .child(format!("Text ({text_len})")),
+            );
         }
         for (index, hit) in self.git.search_text_hits.iter().enumerate() {
             let selected = self.git.search_selected == Some(offset + index);
@@ -4655,7 +4783,7 @@ impl RootView {
                     .id(offset + index)
                     .px_2()
                     .text_xs()
-                    .bg(if selected { rgb(0x094771) } else { rgb(ui::BG) })
+                    .bg(if selected { rgb(ui::selection()) } else { rgb(ui::bg()) })
                     .child(format!("{}:{}  {}", hit.path, hit.line, hit.text))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.git.search_selected = Some(offset + index);
@@ -4670,7 +4798,7 @@ impl RootView {
                 div()
                     .px_2()
                     .text_xs()
-                    .text_color(rgb(0x808080))
+                    .text_color(rgb(ui::muted()))
                     .child(format!("Actions ({actions_len})")),
             );
         }
@@ -4681,8 +4809,8 @@ impl RootView {
                     .id(offset + index)
                     .px_2()
                     .text_xs()
-                    .bg(if selected { rgb(0x094771) } else { rgb(ui::BG) })
-                    .text_color(rgb(0xc586c0))
+                    .bg(if selected { rgb(ui::selection()) } else { rgb(ui::bg()) })
+                    .text_color(rgb(ui::accent()))
                     .child(format!("action: {name}"))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.git.search_selected = Some(offset + index);
@@ -4710,13 +4838,13 @@ impl RootView {
             .child(
                 div()
                     .text_xs()
-                    .text_color(rgb(0x808080))
+                    .text_color(rgb(ui::muted()))
                     .child("g query · Enter run/activate · Esc leave · i index · c case · Up/Down select"),
             )
             .child(
                 div()
                     .text_xs()
-                    .text_color(rgb(0x808080))
+                    .text_color(rgb(ui::muted()))
                     .child(self.git.text_index_note.clone().unwrap_or_default()),
             )
             .child(
@@ -4733,7 +4861,7 @@ impl RootView {
                             .flex_none()
                             .overflow_y_scroll()
                             .border_1()
-                            .border_color(rgb(0x3c3c3c))
+                            .border_color(rgb(ui::border()))
                             .child(preview),
                     )
                     .child(
@@ -4751,7 +4879,7 @@ impl RootView {
     fn rebase_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let mut list = div().flex().flex_col().gap_1();
         if self.git.rebase_commits.is_empty() {
-            list = list.child(div().text_sm().text_color(rgb(0x808080)).child("No commit to rebase."));
+            list = list.child(div().text_sm().text_color(rgb(ui::muted())).child("No commit to rebase."));
         }
         for (index, commit) in self.git.rebase_commits.iter().enumerate() {
             let action = self.git.rebase_actions.get(index).copied().unwrap_or(RebaseAction::Pick);
@@ -4769,7 +4897,7 @@ impl RootView {
                     .px_2()
                     .py_1()
                     .rounded_sm()
-                    .bg(if selected { rgb(0x094771) } else { rgb(0x252526) })
+                    .bg(if selected { rgb(ui::selection()) } else { rgb(ui::panel()) })
                     .text_sm()
                     .child(format!("{label:<7} {}  {}", commit.short_oid, commit.subject))
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -4790,7 +4918,7 @@ impl RootView {
             .child(
                 div()
                     .text_xs()
-                    .text_color(rgb(0x808080))
+                    .text_color(rgb(ui::muted()))
                     .child("Up/Down selects · d drop/pick · f fixup · s squash · p pick · [ ] move · a runs (rewrites history) · Esc back"),
             )
             .child(list)
@@ -4810,7 +4938,7 @@ impl RootView {
                             .id(index)
                             .px_2()
                             .text_xs()
-                            .bg(if selected { rgb(0x094771) } else { rgb(ui::BG) })
+                            .bg(if selected { rgb(ui::selection()) } else { rgb(ui::bg()) })
                             .child(path)
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.git.project_selected = Some(index);
@@ -4840,7 +4968,7 @@ impl RootView {
             .child(
                 div()
                     .text_xs()
-                    .text_color(rgb(0x808080))
+                    .text_color(rgb(ui::muted()))
                     .child("Up/Down selects · the preview shows up to 200 lines · Esc back"),
             )
             .child(
@@ -4856,7 +4984,7 @@ impl RootView {
                             .w(px(420.0))
                             .flex_none()
                             .border_1()
-                            .border_color(rgb(0x3c3c3c))
+                            .border_color(rgb(ui::border()))
                             .child(files),
                     )
                     .child(
@@ -4865,7 +4993,7 @@ impl RootView {
                             .flex_1()
                             .overflow_y_scroll()
                             .border_1()
-                            .border_color(rgb(0x3c3c3c))
+                            .border_color(rgb(ui::border()))
                             .child(preview),
                     ),
             )
@@ -4887,7 +5015,7 @@ impl RootView {
                             .id(index)
                             .px_2()
                             .text_xs()
-                            .bg(if selected { rgb(0x094771) } else { rgb(ui::BG) })
+                            .bg(if selected { rgb(ui::selection()) } else { rgb(ui::bg()) })
                             .child(format!(
                                 "#{}  {}  {}  {} B  {}",
                                 revision.snapshot,
@@ -4920,17 +5048,17 @@ impl RootView {
             .child(
                 div()
                     .text_xs()
-                    .text_color(rgb(0x808080))
+                    .text_color(rgb(ui::muted()))
                     .child("Up/Down selects · Enter reverts · s snapshots current changes · Esc back"),
             )
-            .child(div().text_xs().text_color(rgb(0x808080)).child(note))
+            .child(div().text_xs().text_color(rgb(ui::muted())).child(note))
             .child(
                 div()
                     .id("local-history-list")
                     .flex_1()
                     .min_h_0()
                     .border_1()
-                    .border_color(rgb(0x3c3c3c))
+                    .border_color(rgb(ui::border()))
                     .child(list),
             )
     }
@@ -4947,7 +5075,7 @@ impl RootView {
             list = list.child(
                 div()
                     .text_sm()
-                    .text_color(rgb(0x808080))
+                    .text_color(rgb(ui::muted()))
                     .child("No bookmark. Select a Status path, then press a."),
             );
         }
@@ -4960,7 +5088,7 @@ impl RootView {
                     .px_2()
                     .py_1()
                     .text_xs()
-                    .bg(if selected { rgb(0x094771) } else { rgb(ui::BG) })
+                    .bg(if selected { rgb(ui::selection()) } else { rgb(ui::bg()) })
                     .child(path.clone())
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.git.bookmark_cursor = index;
@@ -4984,10 +5112,10 @@ impl RootView {
             .child(
                 div()
                     .text_xs()
-                    .text_color(rgb(0x808080))
+                    .text_color(rgb(ui::muted()))
                     .child("a bookmarks the selected Status path · d removes it · Up/Down selects · Enter previews · Esc back"),
             )
-            .child(div().text_xs().text_color(rgb(0x808080)).child(note))
+            .child(div().text_xs().text_color(rgb(ui::muted())).child(note))
             .child(
                 div()
                     .flex()
@@ -5001,7 +5129,7 @@ impl RootView {
                             .w(px(420.0))
                             .flex_none()
                             .border_1()
-                            .border_color(rgb(0x3c3c3c))
+                            .border_color(rgb(ui::border()))
                             .child(list),
                     )
                     .child(
@@ -5010,7 +5138,7 @@ impl RootView {
                             .flex_1()
                             .overflow_y_scroll()
                             .border_1()
-                            .border_color(rgb(0x3c3c3c))
+                            .border_color(rgb(ui::border()))
                             .child(preview),
                     ),
             )
@@ -5022,7 +5150,7 @@ impl RootView {
             list = list.child(
                 div()
                     .text_sm()
-                    .text_color(rgb(0x808080))
+                    .text_color(rgb(ui::muted()))
                     .child("No tag. Press n to create one at HEAD."),
             );
         }
@@ -5034,7 +5162,7 @@ impl RootView {
                     .px_2()
                     .py_1()
                     .text_xs()
-                    .bg(if selected { rgb(0x094771) } else { rgb(ui::BG) })
+                    .bg(if selected { rgb(ui::selection()) } else { rgb(ui::bg()) })
                     .child(format!("{}  {}  {}", tag.name, tag.oid, tag.subject))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.git.tag_selected = Some(index);
@@ -5053,10 +5181,10 @@ impl RootView {
             .child(
                 div()
                     .text_xs()
-                    .text_color(rgb(0x808080))
+                    .text_color(rgb(ui::muted()))
                     .child("n creates a tag at HEAD · d deletes the selected tag · Up/Down · Esc back"),
             )
-            .child(div().text_xs().text_color(rgb(0x808080)).child(note))
+            .child(div().text_xs().text_color(rgb(ui::muted())).child(note))
             .child(
                 div()
                     .id("tag-list")
@@ -5064,7 +5192,7 @@ impl RootView {
                     .min_h_0()
                     .overflow_y_scroll()
                     .border_1()
-                    .border_color(rgb(0x3c3c3c))
+                    .border_color(rgb(ui::border()))
                     .child(list),
             )
     }
@@ -5078,7 +5206,7 @@ impl RootView {
             } else {
                 format!("No {} pull request.", self.git.github_state)
             };
-            list = list.child(div().text_sm().text_color(rgb(0x808080)).child(empty));
+            list = list.child(div().text_sm().text_color(rgb(ui::muted())).child(empty));
         }
         for (index, request) in self.git.github_prs.iter().enumerate() {
             let selected = self.git.github_selected == Some(index);
@@ -5088,7 +5216,7 @@ impl RootView {
                     .px_2()
                     .py_1()
                     .text_xs()
-                    .bg(if selected { rgb(0x094771) } else { rgb(ui::BG) })
+                    .bg(if selected { rgb(ui::selection()) } else { rgb(ui::bg()) })
                     .child(format!(
                         "#{} {} — {} ({} {}) {}→{}",
                         request.number,
@@ -5126,13 +5254,13 @@ impl RootView {
                             self.git.github_state
                         )),
                 )
-                .child(div().text_xs().text_color(rgb(0x808080)).child(
+                .child(div().text_xs().text_color(rgb(ui::muted())).child(
                     "Up/Down selects · n new PR · o checkout · r review · c comment · d diff · m merge · f state · Esc back · gh CLI credentials are used",
                 ))
                 .child(
                     div()
                         .text_xs()
-                        .text_color(rgb(0x808080))
+                        .text_color(rgb(ui::muted()))
                         .child(self.git.github_note.clone().unwrap_or_default()),
                 );
         let placeholder = match self.input {
@@ -5149,7 +5277,15 @@ impl RootView {
             } else {
                 self.input_text.clone()
             };
-            panel = panel.child(div().px_2().py_2().border_1().border_color(rgb(0x0e639c)).text_sm().child(message));
+            panel = panel.child(
+                div()
+                    .px_2()
+                    .py_2()
+                    .border_1()
+                    .border_color(rgb(ui::accent()))
+                    .text_sm()
+                    .child(message),
+            );
         }
         panel.child(
             div()
@@ -5164,7 +5300,7 @@ impl RootView {
                         .w(px(420.0))
                         .flex_none()
                         .border_1()
-                        .border_color(rgb(0x3c3c3c))
+                        .border_color(rgb(ui::border()))
                         .child(list),
                 )
                 .child(
@@ -5173,7 +5309,7 @@ impl RootView {
                         .flex_1()
                         .overflow_y_scroll()
                         .border_1()
-                        .border_color(rgb(0x3c3c3c))
+                        .border_color(rgb(ui::border()))
                         .child(detail),
                 ),
         )
@@ -5190,7 +5326,7 @@ impl RootView {
             list = list.child(
                 div()
                     .text_sm()
-                    .text_color(rgb(0x808080))
+                    .text_color(rgb(ui::muted()))
                     .child("No merge request. Set GITLAB_TOKEN for private projects."),
             );
         }
@@ -5202,7 +5338,7 @@ impl RootView {
                     .px_2()
                     .py_1()
                     .text_xs()
-                    .bg(if selected { rgb(0x094771) } else { rgb(ui::BG) })
+                    .bg(if selected { rgb(ui::selection()) } else { rgb(ui::bg()) })
                     .child(format!(
                         "!{} {} — {} ({} {}) {}→{}",
                         request.iid, request.title, request.author, request.state, request.draft, request.source, request.target
@@ -5232,13 +5368,13 @@ impl RootView {
             .child(
                 div()
                     .text_xs()
-                    .text_color(rgb(0x808080))
+                    .text_color(rgb(ui::muted()))
                     .child("Up/Down selects · r refresh · Esc back · public API, or GITLAB_TOKEN for private projects"),
             )
             .child(
                 div()
                     .text_xs()
-                    .text_color(rgb(0x808080))
+                    .text_color(rgb(ui::muted()))
                     .child(self.git.gitlab_note.clone().unwrap_or_default()),
             )
             .child(
@@ -5254,7 +5390,7 @@ impl RootView {
                             .w(px(420.0))
                             .flex_none()
                             .border_1()
-                            .border_color(rgb(0x3c3c3c))
+                            .border_color(rgb(ui::border()))
                             .child(list),
                     )
                     .child(
@@ -5264,7 +5400,7 @@ impl RootView {
                             .min_w_0()
                             .overflow_y_scroll()
                             .border_1()
-                            .border_color(rgb(0x3c3c3c))
+                            .border_color(rgb(ui::border()))
                             .child(detail),
                     ),
             )
@@ -5294,7 +5430,7 @@ impl RootView {
                             .gap_2()
                             .text_xs()
                             .cursor_pointer()
-                            .bg(if selected { rgb(0x2a4371) } else { rgb(0x1d2336) })
+                            .bg(if selected { rgb(ui::selection()) } else { rgb(ui::panel()) })
                             .child(div().w(px(70.0)).h(px(24.0)).flex_none().overflow_hidden().child(
                                 match this.git.graph_rows.get(index) {
                                     Some(row) => graph_canvas(row.clone()).into_any_element(),
@@ -5306,7 +5442,7 @@ impl RootView {
                                     .w(px(128.0))
                                     .flex_none()
                                     .overflow_hidden()
-                                    .text_color(rgb(ui::FG))
+                                    .text_color(rgb(ui::fg()))
                                     .child(clip_text(&commit.subject, 20)),
                             )
                             .child(
@@ -5314,7 +5450,7 @@ impl RootView {
                                     .w(px(58.0))
                                     .flex_none()
                                     .overflow_hidden()
-                                    .text_color(rgb(ui::MUTED))
+                                    .text_color(rgb(ui::muted()))
                                     .child(clip_text(&commit.author_name, 8)),
                             )
                             .child(
@@ -5322,7 +5458,7 @@ impl RootView {
                                     .w(px(88.0))
                                     .flex_none()
                                     .overflow_hidden()
-                                    .text_color(rgb(ui::MUTED))
+                                    .text_color(rgb(ui::muted()))
                                     .child(clip_text(&date, 11)),
                             )
                             .child(
@@ -5354,7 +5490,7 @@ impl RootView {
                         .child(format!("{}  {}", commit.summary.short_oid, commit.summary.subject)),
                 );
                 if !commit.body.is_empty() {
-                    detail.push(div().px_2().text_xs().text_color(rgb(ui::FG)).child(commit.body.clone()));
+                    detail.push(div().px_2().text_xs().text_color(rgb(ui::fg())).child(commit.body.clone()));
                 }
                 let parents = if commit.parents.is_empty() {
                     "none (root commit)".to_string()
@@ -5365,14 +5501,14 @@ impl RootView {
                     div()
                         .px_2()
                         .text_xs()
-                        .text_color(rgb(0x8a8a8a))
+                        .text_color(rgb(ui::muted()))
                         .child(format!("parents: {parents}")),
                 );
                 detail.push(
                     div()
                         .px_2()
                         .text_xs()
-                        .text_color(rgb(0x8a8a8a))
+                        .text_color(rgb(ui::muted()))
                         .child(format!("changed paths: {}", commit.changed_paths.join(", "))),
                 );
                 if !self.git.diff.is_empty() {
@@ -5382,7 +5518,7 @@ impl RootView {
                     }
                 }
             }
-            None => detail.push(div().text_xs().text_color(rgb(0xf14c4c)).child("select a commit")),
+            None => detail.push(div().text_xs().text_color(rgb(ui::error())).child("select a commit")),
         }
 
         let (first, last) = window_labels(self.git.log_total, self.git.log_start, self.git.commits.len());
@@ -5421,7 +5557,7 @@ impl RootView {
                 div()
                     .px_2()
                     .text_xs()
-                    .text_color(rgb(0x8a8a8a))
+                    .text_color(rgb(ui::muted()))
                     .child("Up/Down select · / filter · Enter diff"),
             )
             .child(
@@ -5433,14 +5569,14 @@ impl RootView {
                     .child(
                         div()
                             .id("commit-list")
-                            .w(px(480.0))
+                            .w(px(self.log_list_width))
                             .min_w_0()
                             .flex_none()
                             .flex()
                             .flex_col()
-                            .bg(rgb(0x1d2336))
+                            .bg(rgb(ui::panel()))
                             .border_1()
-                            .border_color(rgb(ui::BORDER))
+                            .border_color(rgb(ui::border()))
                             .child(
                                 div()
                                     .flex()
@@ -5448,9 +5584,9 @@ impl RootView {
                                     .h(px(24.0))
                                     .px_2()
                                     .gap_2()
-                                    .bg(rgb(ui::CHROME))
+                                    .bg(rgb(ui::chrome()))
                                     .text_xs()
-                                    .text_color(rgb(ui::MUTED))
+                                    .text_color(rgb(ui::muted()))
                                     .child(div().w(px(70.0)).flex_none().child(""))
                                     .child(div().w(px(128.0)).flex_none().child("Subject"))
                                     .child(div().w(px(58.0)).flex_none().child("Author"))
@@ -5460,6 +5596,16 @@ impl RootView {
                             .child(ui::separator(true))
                             .child(list),
                     )
+                    .child(ui::splitter(
+                        "split-log-detail",
+                        ui::SplitHandle,
+                        cx.listener(|this, event, _, cx| {
+                            this.start_split(SplitTarget::LogList, event, cx);
+                        }),
+                        cx.listener(|this, event: &gpui::DragMoveEvent<ui::SplitHandle>, _, cx| {
+                            this.drag_split(&event.event, cx);
+                        }),
+                    ))
                     .child(
                         div()
                             .id("commit-detail")
@@ -5470,7 +5616,7 @@ impl RootView {
                             .overflow_hidden()
                             .gap_1()
                             .border_1()
-                            .border_color(rgb(0x3c3c3c))
+                            .border_color(rgb(ui::border()))
                             .overflow_y_scroll()
                             .children(detail),
                     ),
@@ -5508,14 +5654,14 @@ impl RootView {
             .child(
                 div()
                     .text_xs()
-                    .text_color(rgb(0x8a8a8a))
+                    .text_color(rgb(ui::muted()))
                     .child(format!("{basis}  —  {}", self.git.repo_path.display())),
             )
             .child(
                 div()
                     .px_2()
                     .text_xs()
-                    .text_color(rgb(0x8a8a8a))
+                    .text_color(rgb(ui::muted()))
                     .child("PageUp/PageDown or Up/Down scroll · Esc returns to Commit log"),
             )
             .child(
@@ -5526,7 +5672,7 @@ impl RootView {
                     .flex_1()
                     .min_h(px(0.0))
                     .border_1()
-                    .border_color(rgb(0x3c3c3c))
+                    .border_color(rgb(ui::border()))
                     .child(
                         uniform_list("commit-diff-lines", side_count, {
                             let rows = side_rows;
@@ -5545,7 +5691,7 @@ impl RootView {
                                                     .w(px(40.0))
                                                     .flex_none()
                                                     .pr_2()
-                                                    .text_color(rgb(ui::MUTED))
+                                                    .text_color(rgb(ui::muted()))
                                                     .child(row.old_no.map(|number| number.to_string()).unwrap_or_default()),
                                             )
                                             .child(
@@ -5554,16 +5700,16 @@ impl RootView {
                                                     .min_w_0()
                                                     .overflow_hidden()
                                                     .px_2()
-                                                    .bg(if row.old_changed { rgb(0x3a2024) } else { rgb(0x1d2336) })
+                                                    .bg(if row.old_changed { rgb(ui::remove_bg()) } else { rgb(ui::panel()) })
                                                     .child(row.old_text),
                                             )
-                                            .child(div().w(px(1.0)).h_full().bg(rgb(ui::BORDER)))
+                                            .child(div().w(px(1.0)).h_full().bg(rgb(ui::border())))
                                             .child(
                                                 div()
                                                     .w(px(40.0))
                                                     .flex_none()
                                                     .pr_2()
-                                                    .text_color(rgb(ui::MUTED))
+                                                    .text_color(rgb(ui::muted()))
                                                     .child(row.new_no.map(|number| number.to_string()).unwrap_or_default()),
                                             )
                                             .child(
@@ -5572,7 +5718,7 @@ impl RootView {
                                                     .min_w_0()
                                                     .overflow_hidden()
                                                     .px_2()
-                                                    .bg(if row.new_changed { rgb(0x1f3a29) } else { rgb(0x1d2336) })
+                                                    .bg(if row.new_changed { rgb(ui::add_bg()) } else { rgb(ui::panel()) })
                                                     .child(row.new_text),
                                             )
                                     })
@@ -5621,10 +5767,10 @@ impl RootView {
             .child(
                 div()
                     .text_xs()
-                    .text_color(rgb(0x8a8a8a))
+                    .text_color(rgb(ui::muted()))
                     .child(format!("{}  —  {rows} diff rows", self.git.repo_path.display())),
             )
-            .child(div().px_2().text_xs().text_color(rgb(0x8a8a8a)).child(keys));
+            .child(div().px_2().text_xs().text_color(rgb(ui::muted())).child(keys));
         if let Some(hint) = hint {
             panel = panel.child(div().px_2().text_xs().text_color(rgb(0xcca700)).child(hint));
         }
@@ -5636,7 +5782,7 @@ impl RootView {
                 .flex_1()
                 .min_h(px(0.0))
                 .border_1()
-                .border_color(rgb(0x3c3c3c))
+                .border_color(rgb(ui::border()))
                 .child(
                     uniform_list(
                         "write-diff-lines",
@@ -5673,8 +5819,8 @@ impl RootView {
                     .py_1()
                     .cursor_pointer()
                     .text_xs()
-                    .bg(if selected { rgb(0x094771) } else { rgb(ui::BG) })
-                    .text_color(if branch.current { rgb(0x4ec9b0) } else { rgb(ui::FG) })
+                    .bg(if selected { rgb(ui::selection()) } else { rgb(ui::bg()) })
+                    .text_color(if branch.current { rgb(ui::success()) } else { rgb(ui::fg()) })
                     .child(format!("{marker} {short}  {}{head}", branch.name))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.git.merge_selected = Some(index);
@@ -5701,9 +5847,9 @@ impl RootView {
                     .px_2()
                     .text_sm()
                     .text_color(if self.git.conflicted.is_empty() {
-                        rgb(0x4ec9b0)
+                        rgb(ui::success())
                     } else {
-                        rgb(0xf14c4c)
+                        rgb(ui::error())
                     })
                     .child(note.clone())
                     .into_any_element(),
@@ -5712,7 +5858,7 @@ impl RootView {
                 div()
                     .px_2()
                     .text_xs()
-                    .text_color(rgb(0x8a8a8a))
+                    .text_color(rgb(ui::muted()))
                     .child("select a branch and press Enter to merge")
                     .into_any_element(),
             ),
@@ -5722,7 +5868,7 @@ impl RootView {
                 div()
                     .px_2()
                     .text_xs()
-                    .text_color(rgb(0x8a8a8a))
+                    .text_color(rgb(ui::muted()))
                     .child("no unmerged paths")
                     .into_any_element(),
             );
@@ -5731,7 +5877,7 @@ impl RootView {
                 div()
                     .px_2()
                     .text_xs()
-                    .text_color(rgb(0xf14c4c))
+                    .text_color(rgb(ui::error()))
                     .child("conflicted paths:")
                     .into_any_element(),
             );
@@ -5740,7 +5886,7 @@ impl RootView {
                     div()
                         .px_2()
                         .text_xs()
-                        .text_color(rgb(0xf14c4c))
+                        .text_color(rgb(ui::error()))
                         .child(path.clone())
                         .into_any_element(),
                 );
@@ -5757,7 +5903,7 @@ impl RootView {
                 self.git.branches.len(),
                 self.git.repo_path.display()
             )))
-            .child(div().px_2().text_xs().text_color(rgb(0x8a8a8a)).child(
+            .child(div().px_2().text_xs().text_color(rgb(ui::muted())).child(
                 "Up/Down select · Enter merges into HEAD with message \"m3 merge\" · a aborts · Esc returns to Status · local refs only",
             ))
             .child(
@@ -5774,7 +5920,7 @@ impl RootView {
                             .flex_none()
                             .overflow_y_scroll()
                             .border_1()
-                            .border_color(rgb(0x3c3c3c))
+                            .border_color(rgb(ui::border()))
                             .track_scroll(&self.merge_scroll)
                             .children(branch_rows),
                     )
@@ -5786,7 +5932,7 @@ impl RootView {
                             .flex_1()
                             .gap_1()
                             .border_1()
-                            .border_color(rgb(0x3c3c3c))
+                            .border_color(rgb(ui::border()))
                             .children(detail),
                     ),
             )
@@ -5802,7 +5948,7 @@ impl RootView {
                             .py_1()
                             .cursor_pointer()
                             .rounded_sm()
-                            .bg(rgb(0x0e639c))
+                            .bg(rgb(ui::accent()))
                             .text_xs()
                             .child("Merge selected (Enter)")
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -5817,7 +5963,7 @@ impl RootView {
                             .py_1()
                             .cursor_pointer()
                             .rounded_sm()
-                            .bg(rgb(0x3a3d41))
+                            .bg(rgb(ui::button_bg()))
                             .text_xs()
                             .child("Abort merge (a)")
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -5833,9 +5979,9 @@ impl RootView {
             .iter()
             .map(|d| {
                 let (sign, text, color) = match d {
-                    DiffLine::Context(s) => ("  ", s.as_str(), rgb(ui::FG)),
-                    DiffLine::Added(s) => ("+ ", s.as_str(), rgb(0x4ec9b0)),
-                    DiffLine::Removed(s) => ("- ", s.as_str(), rgb(0xf14c4c)),
+                    DiffLine::Context(s) => ("  ", s.as_str(), rgb(ui::fg())),
+                    DiffLine::Added(s) => ("+ ", s.as_str(), rgb(ui::success())),
+                    DiffLine::Removed(s) => ("- ", s.as_str(), rgb(ui::error())),
                 };
                 div().px_2().text_sm().text_color(color).child(format!("{sign}{text}"))
             })
@@ -5850,7 +5996,7 @@ impl RootView {
                     .text_sm()
                     .child("Plain text diff (M0 sample with a CJK line — not from a repository)"),
             )
-            .child(div().flex_1().border_1().border_color(rgb(0x3c3c3c)).children(rows))
+            .child(div().flex_1().border_1().border_color(rgb(ui::border())).children(rows))
     }
     fn merge_column(title: &'static str, lines: &[String], accent: u32) -> impl IntoElement {
         div()
@@ -5860,14 +6006,14 @@ impl RootView {
             .min_w_0()
             .gap_1()
             .border_1()
-            .border_color(rgb(ui::BORDER))
+            .border_color(rgb(ui::border()))
             .child(
                 div()
                     .px_2()
                     .py_1()
                     .text_xs()
                     .text_color(rgb(accent))
-                    .bg(rgb(ui::CHROME))
+                    .bg(rgb(ui::chrome()))
                     .child(title),
             )
             .child(
@@ -5896,7 +6042,7 @@ impl RootView {
             .unwrap_or_else(|| "no conflicted path selected".to_string());
         let mut rows = vec![
             div().text_sm().child(format!("Merge Revisions — {status}")),
-            div().text_xs().text_color(rgb(ui::MUTED)).child(path),
+            div().text_xs().text_color(rgb(ui::muted())).child(path),
         ];
         for (i, h) in self.merge.hunks().iter().enumerate() {
             match h {
@@ -5907,7 +6053,7 @@ impl RootView {
                                 .px_2()
                                 .text_xs()
                                 .font_family(ui::FONT_MONO)
-                                .text_color(rgb(0x9cdcfe))
+                                .text_color(rgb(ui::fg()))
                                 .child(line.clone()),
                         );
                     }
@@ -5935,7 +6081,7 @@ impl RootView {
                             .gap_2()
                             .border_1()
                             .border_color(rgb(0xcca700))
-                            .child(div().text_xs().text_color(rgb(0xd7ba7d)).child(format!("Conflict #{i} — {chosen}")))
+                            .child(div().text_xs().text_color(rgb(ui::fg())).child(format!("Conflict #{i} — {chosen}")))
                             .child(
                                 div()
                                     .flex()
@@ -5970,7 +6116,7 @@ impl RootView {
                 .flex_1()
                 .overflow_y_scroll()
                 .border_1()
-                .border_color(rgb(ui::BORDER))
+                .border_color(rgb(ui::border()))
                 .children(rows),
         )
     }
@@ -5990,7 +6136,7 @@ impl RootView {
                             .child(format!("10 MB file editor — {bytes} bytes, {count} lines (virtualized)")),
                     )
                     .child(
-                        div().flex_1().border_1().border_color(rgb(0x3c3c3c)).child(
+                        div().flex_1().border_1().border_color(rgb(ui::border())).child(
                             uniform_list(
                                 "editor-virtual-list",
                                 count,
@@ -6027,17 +6173,23 @@ impl Focusable for RootView {
 
 impl Render for RootView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let dark = match self.settings.theme {
+            ThemeMode::System => matches!(window.appearance(), WindowAppearance::Dark | WindowAppearance::VibrantDark),
+            ThemeMode::Light => false,
+            ThemeMode::Dark => true,
+        };
+        ui::set_palette(if dark { ui::Palette::DARK } else { ui::Palette::LIGHT });
         if self.frame_log.is_some() && !self.frame_started {
             self.frame_started = true;
             self.schedule_frame(window, cx);
         }
-        div()
+        let root = div()
             .flex()
             .flex_col()
             .size_full()
             .overflow_hidden()
-            .bg(rgb(ui::BG))
-            .text_color(rgb(ui::FG))
+            .bg(rgb(ui::bg()))
+            .text_color(rgb(ui::fg()))
             .font_family(ui::FONT_UI)
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(|this, event, _, cx| this.handle_key(event, cx)))
@@ -6055,7 +6207,8 @@ impl Render for RootView {
                     .child(self.shell_stripe(cx))
                     .child(self.content(cx)),
             )
-            .child(self.shell_status_bar(cx))
+            .child(self.shell_status_bar(cx));
+        root
     }
 }
 

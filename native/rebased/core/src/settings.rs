@@ -10,6 +10,47 @@ use std::path::{Path, PathBuf};
 /// Current settings schema version.
 pub const SCHEMA_VERSION: u32 = 1;
 
+/// The colour mode of the application.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ThemeMode {
+    /// Follow the operating system appearance.
+    #[default]
+    System,
+    /// Always use the light palette.
+    Light,
+    /// Always use the dark palette.
+    Dark,
+}
+
+impl ThemeMode {
+    /// The value stored in the settings file.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::System => "system",
+            Self::Light => "light",
+            Self::Dark => "dark",
+        }
+    }
+
+    /// Parse a stored value. Unknown values fall back to the system mode.
+    pub fn parse(value: &str) -> Self {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "light" => Self::Light,
+            "dark" => Self::Dark,
+            _ => Self::System,
+        }
+    }
+
+    /// The next mode in the System, Light, Dark cycle.
+    pub const fn next(self) -> Self {
+        match self {
+            Self::System => Self::Light,
+            Self::Light => Self::Dark,
+            Self::Dark => Self::System,
+        }
+    }
+}
+
 /// Settings that the MVP exposes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Settings {
@@ -21,6 +62,8 @@ pub struct Settings {
     pub store_project_settings: bool,
     /// Index project files for search.
     pub enable_indexing: bool,
+    /// The colour mode.
+    pub theme: ThemeMode,
     /// Recently opened repositories, most recent first.
     pub recent: Vec<PathBuf>,
 }
@@ -32,6 +75,7 @@ impl Default for Settings {
             log_in_editor: true,
             store_project_settings: true,
             enable_indexing: true,
+            theme: ThemeMode::System,
             recent: Vec::new(),
         }
     }
@@ -101,6 +145,7 @@ impl Settings {
                 "log_in_editor" => settings.log_in_editor = parse_bool(value),
                 "store_project_settings" => settings.store_project_settings = parse_bool(value),
                 "enable_indexing" => settings.enable_indexing = parse_bool(value),
+                "theme" => settings.theme = ThemeMode::parse(value),
                 "recent" => {
                     let path = PathBuf::from(value.trim());
                     if !path.as_os_str().is_empty() && !recent.contains(&path) {
@@ -121,6 +166,7 @@ impl Settings {
         text.push_str(&format!("log_in_editor={}\n", self.log_in_editor));
         text.push_str(&format!("store_project_settings={}\n", self.store_project_settings));
         text.push_str(&format!("enable_indexing={}\n", self.enable_indexing));
+        text.push_str(&format!("theme={}\n", self.theme.as_str()));
         for path in &self.recent {
             text.push_str(&format!("recent={}\n", path.display()));
         }
@@ -231,6 +277,18 @@ mod tests {
         assert!(!path.with_extension("bak").exists());
         assert_eq!(fs::read_to_string(&path).unwrap(), "schema_version=1\nlog_in_editor=false\n");
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn theme_round_trips_and_cycles() {
+        let mut settings = Settings::default();
+        assert_eq!(settings.theme, ThemeMode::System);
+        settings.theme = ThemeMode::Dark;
+        let parsed = Settings::parse(&settings.render());
+        assert_eq!(parsed.theme, ThemeMode::Dark);
+        assert_eq!(ThemeMode::Dark.next(), ThemeMode::System);
+        assert_eq!(ThemeMode::parse("light"), ThemeMode::Light);
+        assert_eq!(ThemeMode::parse("unknown"), ThemeMode::System);
     }
 
     #[test]

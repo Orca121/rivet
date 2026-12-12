@@ -53,7 +53,7 @@ pub use paths::resolve_inside;
 pub use query_index::{IndexRecord, IndexStats, QueryFilter, QueryIndex, QueryPage};
 pub use refresh::{refresh_plan, snapshot, RefTip, RefreshPlan, RepoSnapshot};
 pub use repo::{CommitDetail, CommitSummary, RepoDiff, RepoDiffLine, RepoError, RepositorySession, StatusEntry};
-pub use settings::{default_path, resolve_repository, Settings};
+pub use settings::{default_path, resolve_repository, Settings, ThemeMode};
 pub use text_index::{build_text_index, search_everywhere, search_text_index, IndexSearch, SymbolHit, TextHit, TextIndexStats};
 pub use topology::{disk_topology, DiskTopology, PackInfo};
 pub use write_ops::{
