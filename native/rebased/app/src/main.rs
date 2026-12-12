@@ -522,7 +522,14 @@ fn main() {
         let _close_subscription = cx.on_window_closed(move |_| {
             let _ = std::fs::remove_file(&closed_marker);
         });
-        let bounds = Bounds::centered(None, size(px(2880.0), px(1704.0)), cx);
+        let window_size = cx
+            .primary_display()
+            .map(|display| {
+                let display = display.bounds().size;
+                size(px(f32::from(display.width) * 0.8), px(f32::from(display.height) * 0.8))
+            })
+            .unwrap_or_else(|| size(px(1280.0), px(800.0)));
+        let bounds = Bounds::centered(None, window_size, cx);
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),

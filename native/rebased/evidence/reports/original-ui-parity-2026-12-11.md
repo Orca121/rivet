@@ -231,3 +231,12 @@ Screenshot: `evidence/screenshots/rust-merge-revisions-2026-12-12.png`.
 
 Still open: applying a resolution writes only the in-memory model; the merge
 dialog is an in-page panel, not a modal; no per-hunk conflict navigation.
+
+## Window sizing, 2026-12-12
+
+The window starts at 80 percent of the primary display and is centred, instead
+of filling the screen. GPUI's Windows backend does not implement
+`start_window_move`, so dragging uses the native Windows title bar. The 80
+percent size leaves margins on all sides for that drag.
+
+Screenshot: `evidence/screenshots/rust-windowed-2026-12-12.png`.
