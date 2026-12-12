@@ -468,29 +468,6 @@ pub fn splitter<T: Clone + 'static>(
         .on_drag_move(on_drag_move)
 }
 
-/// A full-height, eight pixel column divider that starts a drag.
-///
-/// The parent cell must be positioned. The strip is invisible until the pointer
-/// changes to the resize cursor.
-pub fn column_handle<T: Clone + 'static>(
-    id: impl Into<SharedString>,
-    drag_value: T,
-    on_drag_start: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
-    on_drag_move: impl Fn(&DragMoveEvent<T>, &mut Window, &mut App) + 'static,
-) -> impl IntoElement {
-    div()
-        .id(id.into())
-        .absolute()
-        .left(px(-4.0))
-        .top_0()
-        .h_full()
-        .w(px(8.0))
-        .cursor(CursorStyle::ResizeLeftRight)
-        .on_mouse_down(MouseButton::Left, on_drag_start)
-        .on_drag(drag_value, |_, _, _, cx| cx.new(|_| SplitPreview))
-        .on_drag_move(on_drag_move)
-}
-
 /// The header of a tool window: icon, title and room for actions.
 pub fn tool_window_header(title: impl Into<SharedString>, icon_path: &'static str) -> Div {
     div()
