@@ -26,6 +26,7 @@
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::rc::Rc;
 use std::time::Instant;
 
 mod github;
@@ -36,12 +37,13 @@ mod ui;
 use gpui::{
     base::Table,
     canvas,
+    component::dock::{panel_handle, BasePanel, DockArea, DockLayout, DockPlacement, DockSkin, Panel as DockPanel, PanelEvent},
     component::table::{Column, DataTable, TableDelegate, TableEvent, TableState},
     div, point,
     prelude::*,
-    px, rgb, size, uniform_list, App, Bounds, Context, FocusHandle, Focusable, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
-    PathBuilder, ScrollHandle, ScrollStrategy, SharedString, UniformListScrollHandle, Window, WindowAppearance, WindowBounds,
-    WindowOptions,
+    px, rgb, size, uniform_list, App, Bounds, Context, EventEmitter, FocusHandle, Focusable, KeyDownEvent, MouseButton, MouseDownEvent,
+    MouseMoveEvent, PathBuilder, ScrollHandle, ScrollStrategy, SharedString, UniformListScrollHandle, WeakEntity, Window, WindowAppearance,
+    WindowBounds, WindowOptions,
 };
 use rebased_core::{
     blame_file, build_text_index, cherry_pick, clone_repository, combined_log, create_tag, default_path, delete_tag, diff_lines, init_repo,
@@ -691,6 +693,78 @@ impl TableDelegate for LogTable {
 }
 
 #[derive(Clone, Copy)]
+enum WorkspacePanelKind {
+    Commit,
+    Log,
+    Console,
+}
+
+struct WorkspacePanel {
+    root: WeakEntity<RootView>,
+    kind: WorkspacePanelKind,
+    focus_handle: FocusHandle,
+}
+
+impl WorkspacePanel {
+    fn new(root: WeakEntity<RootView>, kind: WorkspacePanelKind, cx: &mut App) -> Self {
+        Self {
+            root,
+            kind,
+            focus_handle: cx.focus_handle(),
+        }
+    }
+}
+
+impl EventEmitter<PanelEvent> for WorkspacePanel {}
+
+impl Focusable for WorkspacePanel {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
+impl BasePanel for WorkspacePanel {
+    fn panel_name(&self) -> &'static str {
+        match self.kind {
+            WorkspacePanelKind::Commit => "RivetCommit",
+            WorkspacePanelKind::Log => "RivetLog",
+            WorkspacePanelKind::Console => "RivetConsole",
+        }
+    }
+}
+
+impl DockPanel for WorkspacePanel {
+    fn title(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        match self.kind {
+            WorkspacePanelKind::Commit => "Commit",
+            WorkspacePanelKind::Log => "Log",
+            WorkspacePanelKind::Console => "Console",
+        }
+    }
+
+    fn inner_padding(&self, _: &App) -> bool {
+        false
+    }
+
+    fn title_bar(&self, _: &App) -> bool {
+        false
+    }
+}
+
+impl Render for WorkspacePanel {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let Some(root) = self.root.upgrade() else {
+            return div().into_any_element();
+        };
+        match self.kind {
+            WorkspacePanelKind::Commit => root.update(cx, |root, cx| root.commit_pane(cx).into_any_element()),
+            WorkspacePanelKind::Log => root.update(cx, |root, cx| root.commit_log_panel(cx, false).into_any_element()),
+            WorkspacePanelKind::Console => root.update(cx, |root, cx| root.git_console_panel(cx).into_any_element()),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
 enum SplitTarget {
     CommitPane,
     LogList,
@@ -735,6 +809,8 @@ struct RootView {
     log_table: Option<gpui::Entity<TableState<LogTable>>>,
     log_table_key: String,
     log_table_subscription: Option<gpui::Subscription>,
+    workspace_dock: Option<gpui::Entity<DockArea>>,
+    workspace_skin: Option<Rc<DockSkin>>,
     log_popup: Option<LogPopup>,
     console_tab: usize,
     welcome_selected: usize,
@@ -2646,6 +2722,8 @@ impl RootView {
             log_table: None,
             log_table_key: String::new(),
             log_table_subscription: None,
+            workspace_dock: None,
+            workspace_skin: None,
             log_popup: None,
             console_tab: 1,
             welcome_selected: 0,
@@ -4177,7 +4255,10 @@ impl RootView {
         )
     }
 
-    fn git_workspace_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn git_workspace_panel(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        if let Some(dock) = &self.workspace_dock {
+            return dock.clone().into_any_element();
+        }
         div()
             .flex()
             .flex_row()
@@ -4209,6 +4290,7 @@ impl RootView {
                     .child(div().flex_1().min_h_0().overflow_hidden().child(self.commit_log_panel(cx, false)))
                     .child(self.git_console_panel(cx)),
             )
+            .into_any_element()
     }
 
     fn commit_pane(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -7031,6 +7113,37 @@ impl RootView {
     }
 }
 
+impl RootView {
+    fn sync_workspace_dock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.workspace_dock.is_some() {
+            return;
+        }
+        let (dock, skin) = DockSkin::dock_area("rivet-workspace", Some(1), window, cx);
+        let weak = cx.entity().downgrade();
+        let commit = cx.new(|cx| WorkspacePanel::new(weak.clone(), WorkspacePanelKind::Commit, cx));
+        let log = cx.new(|cx| WorkspacePanel::new(weak.clone(), WorkspacePanelKind::Log, cx));
+        let console = cx.new(|cx| WorkspacePanel::new(weak.clone(), WorkspacePanelKind::Console, cx));
+        dock.update(cx, |area, cx| {
+            area.set_center(
+                DockLayout::h_split()
+                    .child(DockLayout::tabs().panel_view(panel_handle(commit), cx), Some(px(300.0)))
+                    .child(DockLayout::tabs().panel_view(panel_handle(log), cx), None),
+                window,
+                cx,
+            );
+            area.set_dock(
+                DockPlacement::Bottom,
+                DockLayout::tabs().panel_view(panel_handle(console), cx),
+                window,
+                cx,
+            );
+            area.set_dock_size(DockPlacement::Bottom, px(150.0), window, cx);
+        });
+        self.workspace_dock = Some(dock);
+        self.workspace_skin = Some(skin);
+    }
+}
+
 impl Render for RootView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let dark = match self.settings.theme {
@@ -7044,6 +7157,7 @@ impl Render for RootView {
             skin::install(cx, dark);
         }
         self.sync_log_table(window, cx);
+        self.sync_workspace_dock(window, cx);
         if self.frame_log.is_some() && !self.frame_started {
             self.frame_started = true;
             self.schedule_frame(window, cx);
