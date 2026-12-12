@@ -231,6 +231,36 @@ pub struct RepositorySession {
     facts: RepoGitFacts,
 }
 
+/// Filters for a commit log query.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LogQuery {
+    /// Match the subject with this text.
+    pub text: Option<String>,
+    /// Start from this branch instead of HEAD.
+    pub branch: Option<String>,
+    /// Restrict to this author name or email.
+    pub author: Option<String>,
+    /// Restrict to commits younger than this many days.
+    pub since_days: Option<u32>,
+    /// Restrict to commits that touch these paths.
+    pub paths: Vec<String>,
+    /// Match the text with case sensitivity.
+    pub match_case: bool,
+    /// Treat the text as a regular expression.
+    pub regex: bool,
+}
+
+impl LogQuery {
+    /// True when no filter is set.
+    pub fn is_empty(&self) -> bool {
+        self.text.as_deref().is_none_or(str::is_empty)
+            && self.branch.is_none()
+            && self.author.is_none()
+            && self.since_days.is_none()
+            && self.paths.is_empty()
+    }
+}
+
 impl RepositorySession {
     /// Open a work tree or a bare repository.
     ///
@@ -497,6 +527,33 @@ impl RepositorySession {
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         let output = run_git(&self.path, &args)?;
         parse_log(&String::from_utf8_lossy(&output))
+    }
+
+    /// List commits that match `query`, newest first.
+    pub fn log_query(&self, skip: usize, limit: usize, query: &LogQuery) -> Result<Vec<CommitSummary>, RepoError> {
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
+        let Some(start) = query.branch.clone().or_else(|| self.head_revision().ok().flatten()) else {
+            return Ok(Vec::new());
+        };
+        let mut args = log_args(&start, skip, limit);
+        push_log_query_args(&mut args, query);
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        let output = run_git(&self.path, &args)?;
+        parse_log(&String::from_utf8_lossy(&output))
+    }
+
+    /// Count the commits that match `query`.
+    pub fn log_query_count(&self, query: &LogQuery) -> Result<usize, RepoError> {
+        let Some(start) = query.branch.clone().or_else(|| self.head_revision().ok().flatten()) else {
+            return Ok(0);
+        };
+        let mut args = vec!["rev-list".to_string(), "--count".to_string(), start];
+        push_log_query_args(&mut args, query);
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        let output = run_git(&self.path, &args)?;
+        Ok(String::from_utf8_lossy(&output).trim().parse().unwrap_or(0))
     }
 
     /// List commits that touched one path, newest first.
@@ -790,6 +847,29 @@ fn adapter_error(args: &str, message: String) -> RepoError {
     RepoError::Git {
         args: args.to_string(),
         stderr: message,
+    }
+}
+
+/// Add the filters that both `log` and `rev-list` accept.
+fn push_log_query_args(args: &mut Vec<String>, query: &LogQuery) {
+    if let Some(text) = query.text.as_deref().filter(|text| !text.is_empty()) {
+        if !query.regex {
+            args.push("--fixed-strings".to_string());
+        }
+        if !query.match_case {
+            args.push("-i".to_string());
+        }
+        args.push(format!("--grep={text}"));
+    }
+    if let Some(author) = query.author.as_deref().filter(|author| !author.is_empty()) {
+        args.push(format!("--author={author}"));
+    }
+    if let Some(days) = query.since_days {
+        args.push(format!("--since={days} days ago"));
+    }
+    if !query.paths.is_empty() {
+        args.push("--".to_string());
+        args.extend(query.paths.iter().cloned());
     }
 }
 
@@ -1907,6 +1987,50 @@ mod tests {
         assert_eq!(matches.len(), 1);
         assert_eq!(matches[0].subject, "beta");
         assert!(session.log_filtered(0, 10, "missing").unwrap().is_empty());
+    }
+
+    #[test]
+    fn log_query_applies_text_author_date_branch_and_path_filters() {
+        let dir = TempDir::new("log_query");
+        init_repo(dir.path(), None, None).unwrap();
+        std::fs::write(dir.path().join("alpha.txt"), "alpha\n").unwrap();
+        commit_all(dir.path(), "alpha");
+        std::fs::write(dir.path().join("beta.txt"), "beta\n").unwrap();
+        commit_all(dir.path(), "beta");
+        let session = RepositorySession::open(dir.path()).unwrap();
+
+        let text = LogQuery {
+            text: Some("beta".into()),
+            ..LogQuery::default()
+        };
+        let matches = session.log_query(0, 10, &text).unwrap();
+        assert_eq!(matches.len(), 1);
+        assert_eq!(matches[0].subject, "beta");
+        assert_eq!(session.log_query_count(&text).unwrap(), 1);
+
+        let author = LogQuery {
+            author: Some("Maintainer".into()),
+            ..LogQuery::default()
+        };
+        assert_eq!(session.log_query(0, 10, &author).unwrap().len(), 2);
+
+        let path = LogQuery {
+            paths: vec!["alpha.txt".into()],
+            ..LogQuery::default()
+        };
+        assert_eq!(session.log_query(0, 10, &path).unwrap().len(), 1);
+
+        let recent = LogQuery {
+            since_days: Some(7),
+            ..LogQuery::default()
+        };
+        assert_eq!(session.log_query(0, 10, &recent).unwrap().len(), 2);
+
+        let branch = LogQuery {
+            branch: Some("HEAD".into()),
+            ..LogQuery::default()
+        };
+        assert_eq!(session.log_query(0, 10, &branch).unwrap().len(), 2);
     }
 
     #[test]

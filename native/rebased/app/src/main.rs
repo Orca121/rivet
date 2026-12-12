@@ -34,7 +34,7 @@ mod ui;
 
 use gpui::{
     canvas, div, point, prelude::*, px, rgb, size, uniform_list, App, Application, Bounds, Context, FocusHandle, Focusable, KeyDownEvent,
-    MouseDownEvent, MouseMoveEvent, PathBuilder, ScrollHandle, ScrollStrategy, SharedString, UniformListScrollHandle, Window,
+    MouseButton, MouseDownEvent, MouseMoveEvent, PathBuilder, ScrollHandle, ScrollStrategy, SharedString, UniformListScrollHandle, Window,
     WindowAppearance, WindowBounds, WindowOptions,
 };
 use rebased_core::{
@@ -42,9 +42,9 @@ use rebased_core::{
     interactive_rebase, layout_graph_lanes, list_remotes, list_tags, ls_files, merge, paged_hunks, paged_rows, reset_hard, resolve_inside,
     resolve_repository, revert_commit, search_everywhere, search_files, search_text, shelf_apply, shelf_delete, shelf_list, shelf_save,
     stash_drop, stash_list, stash_pop, stash_push, BlameLine, Bookmarks, BranchInfo, CombinedCommit, CommitDetail, CommitSummary,
-    CredentialSshFacts, DiffLine, FileRevision, GraphRow, LargeFile, LocalHistory, MergeHunk, MergeResult, MergeStatus, RebaseAction,
-    RebaseStep, RepositorySession, Resolution, SampleFile, SearchHit, Settings, ShelfEntry, StashEntry, StatusEntry, SymbolHit, TagInfo,
-    ThemeMode, VirtualLog, WriteMergeResult, DEFAULT_LOG_LINES,
+    CredentialSshFacts, DiffLine, FileRevision, GraphRow, LargeFile, LocalHistory, LogQuery, MergeHunk, MergeResult, MergeStatus,
+    RebaseAction, RebaseStep, RepositorySession, Resolution, SampleFile, SearchHit, Settings, ShelfEntry, StashEntry, StatusEntry,
+    SymbolHit, TagInfo, ThemeMode, VirtualLog, WriteMergeResult, DEFAULT_LOG_LINES,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -359,6 +359,61 @@ fn side_by_side_rows(diff: &[DiffLine]) -> Vec<SideRow> {
     rows
 }
 
+#[derive(Clone, Debug)]
+struct DetailFileNode {
+    name: String,
+    path: String,
+    dir: bool,
+    children: Vec<DetailFileNode>,
+}
+
+fn build_detail_tree(paths: &[String]) -> Vec<DetailFileNode> {
+    fn insert(nodes: &mut Vec<DetailFileNode>, parts: &[&str], prefix: &str, full: &str) {
+        let Some((name, rest)) = parts.split_first() else {
+            return;
+        };
+        if rest.is_empty() {
+            if !nodes.iter().any(|node| !node.dir && node.name == *name) {
+                nodes.push(DetailFileNode {
+                    name: (*name).to_string(),
+                    path: full.to_string(),
+                    dir: false,
+                    children: Vec::new(),
+                });
+            }
+            return;
+        }
+        let dir_path = format!("{prefix}{name}/");
+        let position = nodes.iter().position(|node| node.dir && node.name == *name);
+        let index = match position {
+            Some(index) => index,
+            None => {
+                nodes.push(DetailFileNode {
+                    name: (*name).to_string(),
+                    path: dir_path.clone(),
+                    dir: true,
+                    children: Vec::new(),
+                });
+                nodes.len() - 1
+            }
+        };
+        insert(&mut nodes[index].children, rest, &dir_path, full);
+    }
+    fn sort(nodes: &mut [DetailFileNode]) {
+        nodes.sort_by(|left, right| right.dir.cmp(&left.dir).then_with(|| left.name.cmp(&right.name)));
+        for node in nodes {
+            sort(&mut node.children);
+        }
+    }
+    let mut roots = Vec::new();
+    for path in paths {
+        let parts: Vec<&str> = path.split('/').collect();
+        insert(&mut roots, &parts, "", path);
+    }
+    sort(&mut roots);
+    roots
+}
+
 /// Format a strict ISO timestamp the way the original Log shows it.
 fn log_time(value: &str) -> String {
     let mut parts = value.split('T');
@@ -587,6 +642,14 @@ enum LogColumn {
 #[derive(Clone, Copy)]
 struct LogColumnHandle;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LogPopup {
+    Branch,
+    User,
+    Date,
+    Paths,
+}
+
 #[derive(Clone, Copy)]
 struct LogColumnDrag {
     column: LogColumn,
@@ -612,10 +675,14 @@ struct RootView {
     log_list_width: f32,
     drag_split: Option<SplitDrag>,
     hovered_commit: Option<usize>,
+    detail_expanded: HashSet<String>,
+    detail_selected: Option<String>,
+    log_speed_search: String,
     log_branch_width: f32,
     log_author_width: f32,
     log_date_width: f32,
     log_column_drag: Option<LogColumnDrag>,
+    log_popup: Option<LogPopup>,
     console_tab: usize,
     welcome_selected: usize,
     welcome_note: Option<String>,
@@ -693,6 +760,12 @@ struct GitPanel {
     file_history: Vec<CommitSummary>,
     history_path: Option<String>,
     log_filter: Option<String>,
+    log_branch_filter: Option<String>,
+    log_author_filter: Option<String>,
+    log_since_days: Option<u32>,
+    log_paths_filter: Vec<String>,
+    log_match_case: bool,
+    log_regex: bool,
     shelf_dir: PathBuf,
     shelf: Vec<ShelfEntry>,
     shelf_selected: Option<usize>,
@@ -785,6 +858,12 @@ impl GitPanel {
             file_history: Vec::new(),
             history_path: None,
             log_filter: None,
+            log_branch_filter: None,
+            log_author_filter: None,
+            log_since_days: None,
+            log_paths_filter: Vec::new(),
+            log_match_case: false,
+            log_regex: false,
             shelf_dir: default_path().parent().unwrap_or(Path::new(".")).join("shelf"),
             shelf: Vec::new(),
             shelf_selected: None,
@@ -994,21 +1073,44 @@ impl GitPanel {
 
     /// Load one filtered commit page. An empty pattern clears the filter.
     fn apply_log_filter(&mut self, pattern: &str) {
-        let pattern = pattern.trim();
-        if pattern.is_empty() {
+        self.log_filter = Some(pattern.trim().to_string()).filter(|pattern| !pattern.is_empty());
+        self.reload_log_query();
+    }
+
+    fn log_query(&self) -> LogQuery {
+        LogQuery {
+            text: self.log_filter.clone(),
+            branch: self.log_branch_filter.clone(),
+            author: self.log_author_filter.clone(),
+            since_days: self.log_since_days,
+            paths: self.log_paths_filter.clone(),
+            match_case: self.log_match_case,
+            regex: self.log_regex,
+        }
+    }
+
+    fn reload_log_query(&mut self) {
+        if self.log_query().is_empty() {
             self.clear_log_filter();
             return;
         }
         let Some(session) = self.session.clone() else {
             return;
         };
-        match session.log_filtered(0, COMMIT_LOG_PAGE, pattern) {
+        let query = self.log_query();
+        match session.log_query_count(&query) {
+            Ok(total) => self.log_total = total,
+            Err(error) => {
+                self.error = Some(format!("count: {error}"));
+                return;
+            }
+        }
+        match session.log_query(0, COMMIT_LOG_PAGE.min(self.log_total.max(1)), &query) {
             Ok(commits) => {
-                self.log_filter = Some(pattern.to_string());
-                self.log_total = commits.len();
                 self.log_start = 0;
                 self.selected = if commits.is_empty() { None } else { Some(0) };
                 self.commits = commits;
+                self.rebuild_graph_rows();
                 self.detail = None;
                 self.diff.clear();
                 self.diff_page = None;
@@ -1022,6 +1124,10 @@ impl GitPanel {
 
     fn clear_log_filter(&mut self) {
         self.log_filter = None;
+        self.log_branch_filter = None;
+        self.log_author_filter = None;
+        self.log_since_days = None;
+        self.log_paths_filter.clear();
         self.refresh();
     }
 
@@ -1821,7 +1927,13 @@ impl GitPanel {
         }
         let start = start.min(self.log_total - 1);
         let limit = page_limit_for(self.log_total, start, COMMIT_LOG_PAGE);
-        match session.log(start, limit) {
+        let query = self.log_query();
+        let result = if query.is_empty() {
+            session.log(start, limit)
+        } else {
+            session.log_query(start, limit, &query)
+        };
+        match result {
             Ok(commits) => {
                 self.commits = commits;
                 self.rebuild_graph_rows();
@@ -1903,6 +2015,24 @@ impl GitPanel {
     ///
     /// The method re-reads the diff from Git. It does not keep the full diff
     /// text, so memory stays at one row page.
+    fn load_file_diff(&mut self, path: &str) {
+        let Some(session) = self.session.clone() else {
+            return;
+        };
+        let Some(detail) = self.detail.clone() else {
+            return;
+        };
+        let parent = detail.parents.first().cloned().or_else(|| session.empty_tree_oid().ok());
+        let Some(parent) = parent else {
+            return;
+        };
+        if let Ok(text) = session.text_diff_honoring_attributes(&parent, &detail.summary.oid, Some(path)) {
+            let total = paged_rows(&text, 0, 0).total_rows;
+            self.diff = paged_rows(&text, 0, total).lines;
+            self.diff_page = None;
+        }
+    }
+
     fn load_diff_page(&mut self, forward: bool) -> bool {
         let Some(state) = self.diff_page.take() else {
             return false;
@@ -2418,10 +2548,14 @@ impl RootView {
             log_list_width: 620.0,
             drag_split: None,
             hovered_commit: None,
+            detail_expanded: HashSet::new(),
+            detail_selected: None,
+            log_speed_search: String::new(),
             log_branch_width: 110.0,
             log_author_width: 130.0,
             log_date_width: 150.0,
             log_column_drag: None,
+            log_popup: None,
             console_tab: 1,
             welcome_selected: 0,
             welcome_note: None,
@@ -2584,6 +2718,35 @@ impl RootView {
             self.handle_input_key(event, cx);
             return;
         }
+        if event.keystroke.key == "escape" && self.log_popup.take().is_some() {
+            cx.notify();
+            return;
+        }
+        if event.keystroke.key == "escape" && !self.log_speed_search.is_empty() {
+            self.log_speed_search.clear();
+            cx.notify();
+            return;
+        }
+        if self.surface == Surface::CommitLog {
+            let key = event.keystroke.key.as_str();
+            if key == "/" || key == "slash" || key == "oem_2" {
+                self.log_speed_search.clear();
+                self.input = Some(InputKind::LogFilter);
+                self.input_text = self.git.log_filter.clone().unwrap_or_default();
+                cx.notify();
+                return;
+            }
+            if key == "backspace" && !self.log_speed_search.is_empty() {
+                self.log_speed_search.pop();
+                self.speed_search_log(cx);
+                return;
+            }
+            if key.chars().count() == 1 {
+                self.log_speed_search.push_str(key);
+                self.speed_search_log(cx);
+                return;
+            }
+        }
         match event.keystroke.key.as_str() {
             "1" => self.set_surface(Surface::Status, cx),
             "2" => self.set_surface(Surface::CommitLog, cx),
@@ -2689,6 +2852,8 @@ impl RootView {
             }
             "up" | "k" => self.move_selection(-1, cx),
             "down" | "j" => self.move_selection(1, cx),
+            "left" if self.surface == Surface::CommitLog => self.select_log_related(true, cx),
+            "right" if self.surface == Surface::CommitLog => self.select_log_related(false, cx),
             "home" => self.jump_selection(false, cx),
             "end" => self.jump_selection(true, cx),
             "pageup" => match self.surface {
@@ -3593,6 +3758,53 @@ impl RootView {
                 cx.notify();
             }
             _ => {}
+        }
+    }
+
+    fn speed_search_log(&mut self, cx: &mut Context<Self>) {
+        let needle = self.log_speed_search.to_lowercase();
+        if needle.is_empty() || self.git.commits.is_empty() {
+            cx.notify();
+            return;
+        }
+        let selected = self.git.selected.unwrap_or(self.git.log_start);
+        let start = selected.saturating_sub(self.git.log_start);
+        let count = self.git.commits.len();
+        for offset in 0..count {
+            let index = (start + offset) % count;
+            let commit = &self.git.commits[index];
+            if commit.subject.to_lowercase().contains(&needle)
+                || commit.author_name.to_lowercase().contains(&needle)
+                || commit.short_oid.to_lowercase().starts_with(&needle)
+            {
+                let global = self.git.log_start + index;
+                self.select_commit(global, cx);
+                return;
+            }
+        }
+        cx.notify();
+    }
+
+    fn select_log_related(&mut self, parent: bool, cx: &mut Context<Self>) {
+        let Some(detail) = self.git.detail.as_ref() else {
+            return;
+        };
+        let current = detail.summary.oid.clone();
+        let target = if parent {
+            detail.parents.first().cloned()
+        } else {
+            self.git
+                .commits
+                .iter()
+                .find(|commit| commit.parents.iter().any(|oid| oid == &current))
+                .map(|commit| commit.oid.clone())
+        };
+        let Some(target) = target else {
+            return;
+        };
+        if let Some(index) = self.git.commits.iter().position(|commit| commit.oid == target) {
+            let global = self.git.log_start + index;
+            self.select_commit(global, cx);
         }
     }
 
@@ -5677,19 +5889,8 @@ impl RootView {
                         .text_color(rgb(ui::muted()))
                         .child(format!("{} file(s)", commit.changed_paths.len())),
                 );
-                for path in &commit.changed_paths {
-                    detail.push(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_1()
-                            .px_2()
-                            .py_1()
-                            .text_xs()
-                            .child(ui::icon("icons/file.svg"))
-                            .child(path.clone()),
-                    );
-                }
+                let tree = build_detail_tree(&commit.changed_paths);
+                detail.extend(self.detail_tree_rows(&tree, 0, cx));
                 detail.push(
                     div()
                         .px_2()
@@ -5746,6 +5947,28 @@ impl RootView {
                 cx.notify();
             }));
 
+        let branch_chip = self
+            .git
+            .log_branch_filter
+            .as_ref()
+            .map(|branch| format!("Branch: {branch}"))
+            .unwrap_or_else(|| "Branch".to_string());
+        let user_chip = self
+            .git
+            .log_author_filter
+            .as_ref()
+            .map(|author| format!("User: {author}"))
+            .unwrap_or_else(|| "User".to_string());
+        let date_chip = self
+            .git
+            .log_since_days
+            .map(|days| format!("Date: {days}d"))
+            .unwrap_or_else(|| "Date".to_string());
+        let path_chip = match self.git.log_paths_filter.as_slice() {
+            [] => "Paths".to_string(),
+            [path] => format!("Path: {path}"),
+            [first, ..] => format!("Path: {first} +{}", self.git.log_paths_filter.len() - 1),
+        };
         let (first, last) = window_labels(self.git.log_total, self.git.log_start, self.git.commits.len());
         let toolbar = div()
             .flex()
@@ -5754,12 +5977,40 @@ impl RootView {
             .px_2()
             .gap_2()
             .child(search)
-            .child(ui::chip(".*", false))
-            .child(ui::chip("Cc", false))
-            .child(ui::chip("Branch", false))
-            .child(ui::chip("User", false))
-            .child(ui::chip("Date", false))
-            .child(ui::chip("Paths", false))
+            .child(ui::chip(".*", self.git.log_regex).on_click(cx.listener(|this, _, _, cx| {
+                this.git.log_regex = !this.git.log_regex;
+                this.git.reload_log_query();
+                cx.notify();
+            })))
+            .child(ui::chip("Cc", self.git.log_match_case).on_click(cx.listener(|this, _, _, cx| {
+                this.git.log_match_case = !this.git.log_match_case;
+                this.git.reload_log_query();
+                cx.notify();
+            })))
+            .child(
+                ui::chip(branch_chip, self.git.log_branch_filter.is_some()).on_click(cx.listener(|this, _, _, cx| {
+                    this.log_popup = Some(LogPopup::Branch);
+                    cx.notify();
+                })),
+            )
+            .child(
+                ui::chip(user_chip, self.git.log_author_filter.is_some()).on_click(cx.listener(|this, _, _, cx| {
+                    this.log_popup = Some(LogPopup::User);
+                    cx.notify();
+                })),
+            )
+            .child(
+                ui::chip(date_chip, self.git.log_since_days.is_some()).on_click(cx.listener(|this, _, _, cx| {
+                    this.log_popup = Some(LogPopup::Date);
+                    cx.notify();
+                })),
+            )
+            .child(
+                ui::chip(path_chip, !self.git.log_paths_filter.is_empty()).on_click(cx.listener(|this, _, _, cx| {
+                    this.log_popup = Some(LogPopup::Paths);
+                    cx.notify();
+                })),
+            )
             .child(
                 div()
                     .text_xs()
@@ -5825,6 +6076,7 @@ impl RootView {
                     .children(detail),
             );
         div()
+            .relative()
             .flex()
             .flex_col()
             .flex_1()
@@ -5837,6 +6089,238 @@ impl RootView {
             .child(toolbar)
             .child(ui::separator(true))
             .child(log_body)
+            .when(self.log_popup.is_some(), |panel| panel.child(self.log_filter_popup(cx)))
+    }
+
+    fn log_filter_popup(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let popup = self.log_popup.unwrap_or(LogPopup::Branch);
+        let mut list = div().flex().flex_col().gap_1().p_1();
+        match popup {
+            LogPopup::Branch => {
+                list = list.child(
+                    div()
+                        .id("log-branch-all")
+                        .px_2()
+                        .py_1()
+                        .rounded_sm()
+                        .cursor_pointer()
+                        .text_xs()
+                        .child("All branches")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.git.log_branch_filter = None;
+                            this.git.reload_log_query();
+                            this.log_popup = None;
+                            cx.notify();
+                        })),
+                );
+                for (index, branch) in self.git.branches.iter().enumerate() {
+                    let name = branch.name.clone();
+                    list = list.child(
+                        div()
+                            .id(SharedString::from(format!("log-filter-branch-{index}")))
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .px_2()
+                            .py_1()
+                            .rounded_sm()
+                            .cursor_pointer()
+                            .text_xs()
+                            .child(ui::icon("icons/branch.svg"))
+                            .child(name.clone())
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.git.log_branch_filter = Some(name.clone());
+                                this.git.reload_log_query();
+                                this.log_popup = None;
+                                cx.notify();
+                            })),
+                    );
+                }
+            }
+            LogPopup::User => {
+                list = list.child(
+                    div()
+                        .id("log-user-all")
+                        .px_2()
+                        .py_1()
+                        .rounded_sm()
+                        .cursor_pointer()
+                        .text_xs()
+                        .child("All users")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.git.log_author_filter = None;
+                            this.git.reload_log_query();
+                            this.log_popup = None;
+                            cx.notify();
+                        })),
+                );
+                let mut authors: Vec<String> = self.git.commits.iter().map(|commit| commit.author_name.clone()).collect();
+                authors.sort();
+                authors.dedup();
+                for (index, author) in authors.into_iter().enumerate() {
+                    list = list.child(
+                        div()
+                            .id(SharedString::from(format!("log-filter-user-{index}")))
+                            .px_2()
+                            .py_1()
+                            .rounded_sm()
+                            .cursor_pointer()
+                            .text_xs()
+                            .child(author.clone())
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.git.log_author_filter = Some(author.clone());
+                                this.git.reload_log_query();
+                                this.log_popup = None;
+                                cx.notify();
+                            })),
+                    );
+                }
+            }
+            LogPopup::Date => {
+                for (label, days) in [
+                    ("All dates", None),
+                    ("Last 24 Hours", Some(1)),
+                    ("Last 7 Days", Some(7)),
+                    ("Last 30 Days", Some(30)),
+                    ("Last Year", Some(365)),
+                ] {
+                    list = list.child(
+                        div()
+                            .id(SharedString::from(format!("log-date-{label}")))
+                            .px_2()
+                            .py_1()
+                            .rounded_sm()
+                            .cursor_pointer()
+                            .text_xs()
+                            .child(label)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.git.log_since_days = days;
+                                this.git.reload_log_query();
+                                this.log_popup = None;
+                                cx.notify();
+                            })),
+                    );
+                }
+            }
+            LogPopup::Paths => {
+                list = list.child(
+                    div()
+                        .id("log-path-all")
+                        .px_2()
+                        .py_1()
+                        .rounded_sm()
+                        .cursor_pointer()
+                        .text_xs()
+                        .child("All paths")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.git.log_paths_filter.clear();
+                            this.git.reload_log_query();
+                            this.log_popup = None;
+                            cx.notify();
+                        })),
+                );
+                let mut paths: Vec<String> = self
+                    .git
+                    .detail
+                    .as_ref()
+                    .map(|commit| commit.changed_paths.clone())
+                    .unwrap_or_default();
+                paths.sort();
+                paths.dedup();
+                for (index, path) in paths.into_iter().enumerate() {
+                    list = list.child(
+                        div()
+                            .id(SharedString::from(format!("log-filter-path-{index}")))
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .px_2()
+                            .py_1()
+                            .rounded_sm()
+                            .cursor_pointer()
+                            .text_xs()
+                            .child(ui::icon("icons/file.svg"))
+                            .child(path.clone())
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.git.log_paths_filter = vec![path.clone()];
+                                this.git.reload_log_query();
+                                this.log_popup = None;
+                                cx.notify();
+                            })),
+                    );
+                }
+            }
+        }
+        let left: f32 = match popup {
+            LogPopup::Branch => 620.0,
+            LogPopup::User => 680.0,
+            LogPopup::Date => 740.0,
+            LogPopup::Paths => 800.0,
+        };
+        div()
+            .id("log-filter-popup")
+            .absolute()
+            .top(px(78.0))
+            .left(px(left.min(800.0)))
+            .w(px(320.0))
+            .max_h(px(360.0))
+            .overflow_y_scroll()
+            .rounded_sm()
+            .border_1()
+            .border_color(rgb(ui::border()))
+            .bg(rgb(ui::chrome()))
+            .shadow_lg()
+            .child(list)
+    }
+
+    fn detail_tree_rows(&self, nodes: &[DetailFileNode], depth: usize, cx: &mut Context<Self>) -> Vec<gpui::Div> {
+        let mut rows = Vec::new();
+        for node in nodes {
+            let expanded = self.detail_expanded.contains(&node.path);
+            let selected = self.detail_selected.as_deref() == Some(node.path.as_str());
+            let path = node.path.clone();
+            let is_dir = node.dir;
+            let row = div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .h(px(24.0))
+                .pl(px(depth as f32 * 12.0 + 4.0))
+                .pr_2()
+                .cursor_pointer()
+                .text_xs()
+                .bg(if selected { rgb(ui::selection()) } else { rgb(ui::panel()) })
+                .child(div().w(px(10.0)).flex_none().child(if node.dir {
+                    if expanded {
+                        "▾"
+                    } else {
+                        "▸"
+                    }
+                } else {
+                    ""
+                }))
+                .child(ui::icon(if node.dir { "icons/project.svg" } else { "icons/file.svg" }))
+                .child(node.name.clone())
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _, _, cx| {
+                        if is_dir {
+                            if !this.detail_expanded.remove(&path) {
+                                this.detail_expanded.insert(path.clone());
+                            }
+                        } else {
+                            this.detail_selected = Some(path.clone());
+                            this.git.load_file_diff(&path);
+                        }
+                        cx.notify();
+                    }),
+                );
+            rows.push(row);
+            if node.dir && expanded {
+                rows.extend(self.detail_tree_rows(&node.children, depth + 1, cx));
+            }
+        }
+        rows
     }
 
     fn log_branches_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -6508,6 +6992,18 @@ impl Render for RootView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn detail_tree_groups_paths_into_folders() {
+        let tree = build_detail_tree(&["src/main.rs".into(), "src/lib.rs".into(), "README.md".into()]);
+        assert_eq!(tree.len(), 2);
+        assert!(tree[0].dir);
+        assert_eq!(tree[0].name, "src");
+        assert_eq!(tree[0].children.len(), 2);
+        assert_eq!(tree[0].children[0].path, "src/lib.rs");
+        assert!(!tree[1].dir);
+        assert_eq!(tree[1].path, "README.md");
+    }
 
     #[test]
     fn log_time_matches_the_original_format() {
