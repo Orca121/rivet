@@ -39,6 +39,23 @@ Tests used disposable local repositories. They verified amendment, parent identi
 Changing the configured remote before confirmation stopped the operation. No external push occurred.
 Exercise real credential helpers, SSH, conflicts and P7 and P8 against the original before accepting M3.
 
+### Interactive conflict resolution
+
+Run `python -B evidence/tools/probe_conflict.py target/verify/release/rivet.exe target/merge-dark dark`.
+Repeat with a fresh output directory and light theme. Use REBASED_FRAME from the [workspace setup](ui-workspace-2026-12-13.md).
+The local binary name override was rivet.exe. The test used a separate output directory while another application instance was open.
+The [dark](../screenshots/native-ui/merge/manifest-dark.json) and [light](../screenshots/native-ui/merge/manifest-light.json) runs passed on the same generated diff3 fixture.
+The Commit row opened the [three columns](../screenshots/native-ui/merge/conflict-dark.png).
+The probe verified a changed result after accepting left, then canceled with Escape.
+The file and unmerged index entries matched their original bytes. Reopening and [accepting right](../screenshots/native-ui/merge/right-light.png) changed the result again.
+Apply and Stage wrote the incoming text to the work tree and index. HEAD stayed unchanged.
+The probe rejects a run that remains in Log speed search.
+
+The first workspace run passed 266 tests with six ignored before the final Commit row and focus changes.
+`cargo test --locked --offline -p rebased-core --lib m3_apply_conflict` passed after adding stale index and binary checks.
+The editor supports regular UTF-8 files with both index sides. Binary, delete/modify and symlink resolution remain open.
+The work tree replacement and Git add are separate operations. A staging failure leaves the saved result in the work tree.
+
 ## M4
 
 `cargo test -p rebased-app settings_import::tests:: -- --include-ignored --nocapture` passed all three cases.

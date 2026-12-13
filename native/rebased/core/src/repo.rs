@@ -57,6 +57,10 @@ pub struct StatusEntry {
 }
 
 impl StatusEntry {
+    pub fn is_unmerged(&self) -> bool {
+        matches!(self.code(), ['D', 'D'] | ['A', 'A'] | ['A' | 'D' | 'U', 'U'] | ['U', 'A' | 'D'])
+    }
+
     /// Return the two status characters in the order of `git status`.
     pub fn code(&self) -> [char; 2] {
         [self.index, self.worktree]

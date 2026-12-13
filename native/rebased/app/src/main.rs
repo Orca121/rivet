@@ -31,6 +31,7 @@ use std::time::Instant;
 
 mod commit;
 mod commit_diff;
+mod conflict_editor;
 use commit_diff::side_by_side_rows;
 mod github;
 mod gitlab;
@@ -599,6 +600,8 @@ struct RootView {
     editor: Option<LargeFile>,
     diff: Vec<DiffLine>,
     merge: MergeResult,
+    conflict_editor: Option<conflict_editor::ConflictEditor>,
+    merge_return: Surface,
     git: GitPanel,
     settings: Settings,
     settings_path: PathBuf,
@@ -2666,6 +2669,8 @@ impl RootView {
             editor: None,
             diff: diff_lines(DIFF_OLD, DIFF_NEW),
             merge: merge(MERGE_BASE, MERGE_OURS, MERGE_THEIRS),
+            conflict_editor: None,
+            merge_return: Surface::Status,
             git,
             settings,
             import_backup: settings_path.with_extension("before-import.txt").exists(),
@@ -2726,22 +2731,10 @@ impl RootView {
     }
 
     fn load_merge_view(&mut self, cx: &mut Context<Self>) {
-        if self.git.conflicted.is_empty() {
-            self.git.load_conflicted();
-        }
-        let Some(path) = self.git.conflicted.first().cloned() else {
-            return;
-        };
-        let Some(session) = self.git.session.clone() else {
-            return;
-        };
-        match session.merge_versions(&path) {
-            Ok((base, ours, theirs)) => {
-                self.merge = merge(&base, &ours, &theirs);
-                self.git.merge_path = Some(path);
-            }
-            Err(error) => self.git.merge_result_note = Some(format!("merge {path}: {error}")),
-        }
+        self.git.merge_result_note = None;
+        self.git.load_conflicted();
+        self.git.merge_path = self.git.conflicted.first().cloned();
+        self.conflict_editor = None;
         cx.notify();
     }
 
@@ -2847,6 +2840,15 @@ impl RootView {
     }
 
     fn set_surface(&mut self, surface: Surface, cx: &mut Context<Self>) {
+        if surface == Surface::Merge {
+            self.merge_return = if self.surface == Surface::WriteMerge {
+                Surface::WriteMerge
+            } else {
+                Surface::Status
+            };
+        } else {
+            self.conflict_editor = None;
+        }
         self.surface = surface;
         if surface == Surface::CommitDiff {
             self.diff_open = true;
@@ -2910,6 +2912,13 @@ impl RootView {
     /// starts a new branch name. On Settings, Space toggles the selected row.
     /// Escape returns to the parent surface.
     fn handle_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.surface == Surface::Merge && self.git.session.is_some() {
+            if event.keystroke.key == "escape" {
+                self.cancel_conflict(window, cx);
+                cx.stop_propagation();
+            }
+            return;
+        }
         let modifiers = event.keystroke.modifiers;
         if self.commit_key(event, window, cx) {
             return;
@@ -3129,6 +3138,19 @@ impl RootView {
                 Surface::WriteDiff => self.move_write_diff_cursor(40, cx),
                 _ => self.move_selection(20, cx),
             },
+            "s" | "u" | "enter"
+                if self.surface == Surface::Status
+                    && !log_active
+                    && self
+                        .git
+                        .status_selected
+                        .and_then(|i| self.git.status.get(i))
+                        .is_some_and(StatusEntry::is_unmerged) =>
+            {
+                if let Some(path) = self.git.selected_status_path() {
+                    self.open_conflict_path(path, cx);
+                }
+            }
             "enter" => match self.surface {
                 Surface::Welcome => self.open_selected_recent(cx),
                 Surface::CommitLog | Surface::Status if log_active => {
@@ -3558,6 +3580,7 @@ impl RootView {
         self.console_tab = 1;
         self.cancel_indexing();
         self.git = GitPanel::open(&path, "recent");
+        self.conflict_editor = None;
         self.commit_editor = None;
         self.git.set_indexing(self.settings.enable_indexing);
         self.log_table = None;
@@ -4274,6 +4297,24 @@ impl RootView {
                             ChangeRow::File { index, name, depth } => {
                                 let entry = &this.git.status[index];
                                 let selected = this.git.status_selected == Some(index);
+                                if entry.is_unmerged() {
+                                    let path = entry.path.clone();
+                                    return div()
+                                        .id(SharedString::from(format!("conflict-{index}")))
+                                        .flex()
+                                        .items_center()
+                                        .gap_2()
+                                        .py_1()
+                                        .pl(px(depth as f32 * 12.0 + 8.0))
+                                        .pr_2()
+                                        .cursor_pointer()
+                                        .text_xs()
+                                        .text_color(rgb(ui::error()))
+                                        .hover(|el| el.bg(rgb(ui::hover())))
+                                        .child(div().flex_1().truncate().child(name))
+                                        .child(div().text_color(rgb(ui::accent())).child(ui::message("merge.open")))
+                                        .on_click(cx.listener(move |this, _, _, cx| this.open_conflict_path(path.clone(), cx)));
+                                }
                                 let color = if entry.index == 'D' || entry.worktree == 'D' {
                                     rgb(ui::error())
                                 } else {
@@ -4708,6 +4749,9 @@ impl RootView {
             }
             Surface::Diff => {
                 container = container.child(self.diff_panel());
+            }
+            Surface::Merge if self.git.session.is_some() => {
+                container = container.child(self.conflict_panel(cx));
             }
             Surface::Merge => {
                 container = container.child(self.merge_panel(cx));
@@ -6003,13 +6047,17 @@ impl RootView {
                     .into_any_element(),
             );
             for path in &self.git.conflicted {
+                let selected = path.clone();
                 detail.push(
-                    div()
-                        .px_2()
-                        .text_xs()
-                        .text_color(rgb(ui::error()))
-                        .child(path.clone())
-                        .into_any_element(),
+                    ui::button(
+                        SharedString::from(format!("resolve-{path}")),
+                        format!("{}  {path}", ui::message("merge.open")),
+                        false,
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.open_conflict_path(selected.clone(), cx);
+                    }))
+                    .into_any_element(),
                 );
             }
         }
@@ -6321,6 +6369,7 @@ impl Render for RootView {
         self.sync_log_table(cx);
         self.sync_workspace_dock(window, cx);
         self.sync_commit_editor(window, cx);
+        self.sync_conflict_editor(window, cx);
         if self.frame_log.is_some() && !self.frame_started {
             self.frame_started = true;
             self.schedule_frame(window, cx);

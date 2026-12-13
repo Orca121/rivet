@@ -11,6 +11,9 @@ use std::process::{Command, Stdio};
 
 use crate::diff::{DiffHunk, DiffLine};
 
+mod conflict;
+pub use conflict::ConflictFile;
+
 /// One local or remote-tracking branch from `git for-each-ref`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BranchInfo {
@@ -527,8 +530,12 @@ pub fn abort_merge(repo: &Path) -> Result<(), String> {
 
 /// List paths with unmerged index entries.
 pub fn conflicted_paths(repo: &Path) -> Result<Vec<String>, String> {
-    let text = git_stdout_optional(repo, &["diff", "--name-only", "--diff-filter=U"])?.unwrap_or_default();
-    Ok(text.lines().filter(|line| !line.is_empty()).map(str::to_string).collect())
+    let output = run_git(repo, &["diff", "--name-only", "--diff-filter=U", "-z"])?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).into_owned());
+    }
+    let text = String::from_utf8(output.stdout).map_err(|e| e.to_string())?;
+    Ok(text.split_terminator('\0').map(str::to_owned).collect())
 }
 
 /// One action in an interactive rebase plan.
@@ -1666,6 +1673,52 @@ mod tests {
         assert_eq!(fast_forward.status, MergeStatus::FastForward);
         assert_eq!(fast_forward.oid.as_deref(), Some(ff_oid.as_str()));
         assert!(fast_forward.conflicted_paths.is_empty());
+    }
+
+    #[test]
+    fn m3_apply_conflict_checks_unmerged_entries_and_keeps_other_files() {
+        let repo = TempRepo::new("resolve");
+        let name = "文件 [1].txt";
+        let path = repo.path().join(name);
+        let save = |value: &str| {
+            fs::write(&path, format!("{value}\n")).unwrap();
+            git_ok(repo.path(), &["--literal-pathspecs", "add", "--", name]).unwrap();
+            create_commit(repo.path(), value).unwrap();
+        };
+        save("base");
+        let base = current_branch(repo.path());
+        create_branch(repo.path(), "feature", None).unwrap();
+        switch_branch(repo.path(), "feature").unwrap();
+        save("feature");
+        switch_branch(repo.path(), &base).unwrap();
+        save("local");
+        let head = git_stdout(repo.path(), &["rev-parse", "HEAD"]).unwrap();
+        assert_eq!(merge_branch(repo.path(), "feature", None).unwrap().status, MergeStatus::Conflicts);
+        assert_eq!(conflicted_paths(repo.path()).unwrap(), [name]);
+        let session = crate::RepositorySession::open(repo.path()).unwrap();
+        assert!(session
+            .status()
+            .unwrap()
+            .iter()
+            .any(|entry| entry.path == name && entry.is_unmerged()));
+        let file = ConflictFile::open(repo.path(), name).unwrap();
+        assert_eq!(file.sides(), &["local\n", "feature\n"]);
+        assert!(file.apply(file.original()).is_err());
+        fs::write(&path, "external edit").unwrap();
+        assert!(file.apply("stale").is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "external edit");
+        fs::write(&path, b"binary\0data").unwrap();
+        assert!(ConflictFile::open(repo.path(), name).is_err());
+        fs::write(&path, file.original()).unwrap();
+        fs::write(repo.path().join("文件 1.txt"), "untracked").unwrap();
+        file.apply("resolved\n").unwrap();
+        assert!(conflicted_paths(repo.path()).unwrap().is_empty());
+        assert_eq!(git_stdout(repo.path(), &["show", &format!(":{name}")]).unwrap(), "resolved");
+        assert_eq!(git_stdout(repo.path(), &["rev-parse", "HEAD"]).unwrap(), head);
+        fs::write(&path, file.original()).unwrap();
+        assert!(file.apply("again").is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), file.original());
+        assert!(git_stdout(repo.path(), &["ls-files", "--", "文件 1.txt"]).unwrap().is_empty());
     }
 
     #[test]
