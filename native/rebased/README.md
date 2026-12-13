@@ -27,6 +27,18 @@ Rebased theme and interaction rules.
 
 ## Native workflows
 
+- Open Settings with 9. The Log setting selects an editor tab or a bottom tool window.
+  Each mode saves its own panel positions, sizes and active tabs beside the settings file.
+  Press 2 to reveal Log and 3 to open Diff. A branch click in Log filters history.
+- Select Import Rebased settings to read the original options directory.
+  Windows uses `%APPDATA%/detachhead/IdeaIC1.1/options`. Override it with `REBASED_IDEA_OPTIONS`.
+  Supported values include Log placement, recognized themes and recent local Git repositories.
+  Undo restores the entire native settings snapshot taken before import.
+- In the Commit pane, Enter adds a line. The Commit button writes the index.
+  Amend loads the previous message. Commit and Push prepares a separate review after a successful commit.
+  Click the destination to cycle remotes. Push sends the reviewed object without force.
+- GitLab uses curl with a header pipe. Public reads work without a token.
+  Set `GITLAB_TOKEN` for authenticated requests. Rust parses the responses.
 - Open Terminal in the console or press F2. F2 returns focus to the workspace.
   Shift+Page Up and Shift+Page Down scroll the terminal history. The shell
   persists across tab changes. Opening another repository ends the session.
@@ -44,10 +56,8 @@ Rebased theme and interaction rules.
 
 ## Current status
 
-The M0 to M4 milestones are recorded in `docs/rust-migration/`. M5 is in
-progress. Per-feature evidence is in `evidence/reports/`; open limits are in
-each report. The GitHub surface is a functional panel, not a replica of the
-original GitHub tool window.
+See the [Windows review](evidence/reports/native-review-2026-12-13.md) for checks and gaps across M0 through M5.
+The original JVM application remains the default. Full UI parity and matched performance measurements remain open.
 
 ## Dependency pin
 
@@ -59,10 +69,7 @@ Do not run `cargo update` here without a dependency review.
 
 Run these commands from `native/rebased/`.
 
-- `cargo test -p rebased-core --lib` runs 190 tests; one network test is
-  ignored by default.
-- `cargo test -p rebased-app` runs 11 tests; the GitLab network test is
-  ignored by default.
+- `cargo test --locked --workspace` runs local tests. Some checks need explicit fixtures or network access.
 - `cargo fmt --check` checks the format.
 - `cargo tree -e features` prints the dependency tree.
 - `cargo deny check` checks licences, advisories and bans.
