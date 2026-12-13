@@ -1270,10 +1270,24 @@ impl GitPanel {
         self.reload_log_query();
     }
 
+    fn browse_log_branch(&mut self, name: &str) {
+        self.log_branch_filters = vec![name.to_owned()];
+        self.reload_log_query();
+    }
+
     fn log_query(&self) -> LogQuery {
         LogQuery {
             text: self.log_filter.clone(),
-            branches: self.log_branch_filters.clone(),
+            branches: self
+                .log_branch_filters
+                .iter()
+                .map(|name| {
+                    self.branches
+                        .iter()
+                        .find(|branch| &branch.name == name)
+                        .map_or_else(|| name.clone(), |branch| branch.refname.clone())
+                })
+                .collect(),
             authors: self.log_author_filters.clone(),
             since_days: self.log_since_days,
             paths: self.log_paths_filter.clone(),
@@ -6824,25 +6838,35 @@ impl RootView {
         rows = rows.child(div().text_xs().text_color(rgb(ui::muted())).child("HEAD (Current Branch)"));
         rows = rows.child(
             div()
+                .id("log-current-branch")
+                .cursor_pointer()
                 .flex()
                 .items_center()
                 .gap_1()
                 .px_2()
                 .py_1()
                 .rounded_sm()
-                .bg(rgb(ui::selection()))
+                .when(self.git.log_branch_filters.contains(&current), |row| row.bg(rgb(ui::selection())))
                 .text_xs()
                 .child(ui::icon("icons/branch.svg"))
-                .child(current),
+                .child(current.clone())
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if this.git.branches.iter().any(|branch| branch.current) {
+                        this.git.browse_log_branch(&current);
+                        cx.notify();
+                    }
+                })),
         );
         rows = rows.child(div().text_xs().text_color(rgb(ui::muted())).child("Local"));
         for (index, branch) in self.git.branches.iter().enumerate() {
             if branch.current {
                 continue;
             }
+            let name = branch.name.clone();
             rows = rows.child(
                 div()
                     .id(SharedString::from(format!("log-branch-{index}")))
+                    .when(self.git.log_branch_filters.contains(&name), |row| row.bg(rgb(ui::selection())))
                     .flex()
                     .items_center()
                     .gap_1()
@@ -6854,8 +6878,8 @@ impl RootView {
                     .child(ui::icon("icons/branch.svg"))
                     .child(branch.name.clone())
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.git.merge_selected = Some(index);
-                        this.switch_selected_branch(cx);
+                        this.git.browse_log_branch(&name);
+                        cx.notify();
                     })),
             );
         }
@@ -7619,6 +7643,30 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn m1_browsing_a_branch_preserves_head_index_and_dirty_files() {
+        let dir = create_fixture().unwrap();
+        fixture_git(&dir, &["branch", "topic", "HEAD~1"]).unwrap();
+        fixture_git(&dir, &["tag", "topic", "HEAD"]).unwrap();
+        fixture_git(&dir, &["add", "scratch.txt"]).unwrap();
+        let session = RepositorySession::open(&dir).unwrap();
+        let status = session.status().unwrap();
+        let head = std::fs::read(dir.join(".git/HEAD")).unwrap();
+        let mut panel = GitPanel::empty();
+        panel.session = Some(session.clone());
+        panel.load_branches();
+        panel.browse_log_branch("topic");
+        assert_eq!(panel.log_total, 2, "{:?}", panel.error);
+        assert_eq!(panel.commits[0].oid, session.log(1, 1).unwrap()[0].oid);
+        assert_eq!(std::fs::read(dir.join(".git/HEAD")).unwrap(), head);
+        assert_eq!(session.status().unwrap(), status);
+        assert_eq!(
+            std::fs::read_to_string(dir.join("notes.txt")).unwrap(),
+            "alpha\nbeta\ngamma\ndelta\n"
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn disabled_index_does_not_read_a_persisted_index() {
