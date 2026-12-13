@@ -1,0 +1,234 @@
+use super::*;
+use std::fs;
+
+pub(super) fn text(key: &'static str) -> &'static str {
+    include_str!("../assets/settings.properties")
+        .lines()
+        .filter_map(|line| line.split_once('='))
+        .find_map(|(name, value)| (name == key).then_some(value))
+        .unwrap_or(key)
+}
+
+fn options_dir() -> Option<PathBuf> {
+    std::env::var_os("REBASED_IDEA_OPTIONS")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("APPDATA").map(|path| PathBuf::from(path).join("detachhead/IdeaIC1.1/options")))
+}
+
+fn recent_path(raw: &str) -> Option<PathBuf> {
+    if raw.contains(['\r', '\n', '\0']) || raw.starts_with("//") || raw.starts_with(r"\\") {
+        return None;
+    }
+    let path = if let Some(relative) = raw.strip_prefix("$USER_HOME$/") {
+        PathBuf::from(std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"))?).join(relative)
+    } else {
+        PathBuf::from(raw)
+    };
+    (path.is_absolute() && rebased_core::settings::is_repository(&path)).then_some(path)
+}
+
+fn read_options(dir: &Path, current: &Settings) -> Result<(Settings, usize), &'static str> {
+    let mut next = current.clone();
+    let mut changed = 0;
+    for (file, component) in [
+        ("vcs.xml", "Vcs.Log.App.Settings"),
+        ("laf.xml", "LafManager"),
+        ("recentProjects.xml", "RecentProjectsManager"),
+    ] {
+        let xml = match fs::read_to_string(dir.join(file)) {
+            Ok(xml) => xml,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(_) => return Err(text("invalid")),
+        };
+        let doc = roxmltree::Document::parse(&xml).map_err(|_| text("invalid"))?;
+        let Some(node) = doc
+            .root_element()
+            .children()
+            .find(|n| n.has_tag_name("component") && n.attribute("name") == Some(component))
+        else {
+            continue;
+        };
+        match file {
+            "vcs.xml" => {
+                if let Some(value) = node
+                    .children()
+                    .find(|n| n.has_tag_name("option") && n.attribute("name") == Some("SHOW_IN_EDITOR"))
+                    .and_then(|n| n.attribute("value"))
+                {
+                    next.log_in_editor = value.parse().map_err(|_| text("invalid"))?;
+                    changed += 1;
+                }
+            }
+            "laf.xml" => {
+                let laf = node.children().find(|n| n.has_tag_name("laf"));
+                let theme = laf
+                    .and_then(|n| n.attribute("themeId").or_else(|| n.attribute("class-name")))
+                    .unwrap_or_default();
+                next.theme = match (node.attribute("autodetect"), theme) {
+                    (Some("true"), _) => ThemeMode::System,
+                    (_, "Dark" | "Darcula" | "com.intellij.ide.ui.laf.darcula.DarculaLaf") => ThemeMode::Dark,
+                    (_, "Light" | "IntelliJ Light" | "com.intellij.ide.ui.laf.IntelliJLaf") => ThemeMode::Light,
+                    _ => continue,
+                };
+                changed += 1;
+            }
+            _ => {
+                let Some(info) = node
+                    .children()
+                    .find(|n| n.has_tag_name("option") && n.attribute("name") == Some("additionalInfo"))
+                else {
+                    continue;
+                };
+                let mut recent = Vec::new();
+                for entry in info
+                    .children()
+                    .filter(|n| n.has_tag_name("map"))
+                    .flat_map(|n| n.children())
+                    .filter(|n| n.has_tag_name("entry"))
+                {
+                    let Some(path) = entry.attribute("key").and_then(recent_path) else {
+                        continue;
+                    };
+                    let time = entry
+                        .descendants()
+                        .find(|n| n.attribute("name") == Some("activationTimestamp"))
+                        .and_then(|n| n.attribute("value")?.parse::<u64>().ok())
+                        .unwrap_or_default();
+                    recent.push((time, path));
+                }
+                recent.sort_by_key(|(time, _)| std::cmp::Reverse(*time));
+                for (_, path) in recent.into_iter().take(10).rev() {
+                    next.push_recent(path);
+                    changed += 1;
+                }
+            }
+        }
+    }
+    if changed == 0 {
+        return Err(text("absent"));
+    }
+    Ok((next, changed))
+}
+
+fn backup(path: &Path) -> PathBuf {
+    path.with_extension("before-import.txt")
+}
+
+fn migrate(dir: &Path, path: &Path, current: &Settings, undo: bool) -> Result<(Settings, String), &'static str> {
+    let previous = backup(path);
+    let (next, note) = if undo {
+        let data = fs::read_to_string(&previous).map_err(|_| text("failed"))?;
+        (Settings::parse(&data), text("restored").to_owned())
+    } else {
+        let (next, count) = read_options(dir, current)?;
+        if previous.exists() {
+            return Err(text("failed"));
+        }
+        current.save(&previous).map_err(|_| text("failed"))?;
+        (next, format!("{} ({count})", text("imported")))
+    };
+    next.save(path).map_err(|_| text("failed"))?;
+    if undo {
+        fs::remove_file(&previous).map_err(|_| text("failed"))?;
+    }
+    Ok((next, note))
+}
+
+impl RootView {
+    pub(super) fn settings_import_label(&self) -> &'static str {
+        text(if self.import_backup { "undo" } else { "import" })
+    }
+
+    pub(super) fn import_settings(&mut self, cx: &mut Context<Self>) {
+        let source = options_dir();
+        let result = if self.import_backup || source.is_some() {
+            migrate(&source.unwrap_or_default(), &self.settings_path, &self.settings, self.import_backup)
+        } else {
+            Err(text("absent"))
+        };
+        self.settings_note = Some(match result {
+            Ok((settings, note)) => {
+                if self.settings.enable_indexing != settings.enable_indexing {
+                    self.cancel_indexing();
+                    self.git.set_indexing(settings.enable_indexing);
+                }
+                self.settings = settings;
+                self.log_layout = if self.settings.log_in_editor {
+                    LogLayout::EditorArea
+                } else {
+                    LogLayout::ToolWindow
+                };
+                note
+            }
+            Err(note) => note.to_owned(),
+        });
+        self.import_backup = backup(&self.settings_path).exists();
+        cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fixture() -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "rebased-options-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn m4_import_log_theme_and_recent_then_undo_without_touching_source() {
+        let dir = fixture();
+        let repo = dir.join("项目 & sample");
+        fs::create_dir_all(repo.join(".git")).unwrap();
+        let native = dir.join("native.txt");
+        let xml = r#"<application><component name="Vcs.Log.App.Settings"><option name="SHOW_IN_EDITOR" value="false"/></component><component name="Vcs.Log.Settings" index="false"/></application>"#;
+        fs::write(dir.join("vcs.xml"), xml).unwrap();
+        fs::write(
+            dir.join("laf.xml"),
+            r#"<application><component name="LafManager"><laf themeId="Darcula"/></component></application>"#,
+        )
+        .unwrap();
+        fs::write(dir.join("recentProjects.xml"), format!(r#"<application><component name="RecentProjectsManager"><option name="additionalInfo"><map><entry key="{}"/></map></option></component></application>"#,repo.display().to_string().replace('&',"&amp;"))).unwrap();
+        let current = Settings::default();
+        let (next, _) = migrate(&dir, &native, &current, false).unwrap();
+        assert_eq!(next.theme, ThemeMode::Dark);
+        assert!(!next.log_in_editor);
+        assert_eq!(next.enable_indexing, current.enable_indexing);
+        assert_eq!(next.recent, [repo]);
+        assert_eq!(Settings::load(&native), next);
+        assert!(migrate(&dir, &native, &next, false).is_err());
+        migrate(&dir, &native, &next, true).unwrap();
+        assert_eq!(Settings::load(&native), current);
+        assert_eq!(fs::read_to_string(dir.join("vcs.xml")).unwrap(), xml);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn m4_malformed_xml_leaves_native_file_intact() {
+        let dir = fixture();
+        let native = dir.join("native.txt");
+        fs::write(&native, "original").unwrap();
+        fs::write(dir.join("vcs.xml"), "<application>").unwrap();
+        assert!(migrate(&dir, &native, &Settings::default(), false).is_err());
+        assert!(!backup(&native).exists());
+        assert_eq!(fs::read_to_string(&native).unwrap(), "original");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires original Rebased options"]
+    fn m4_original_options_read_only() {
+        let (_, count) = read_options(&options_dir().unwrap(), &Settings::default()).unwrap();
+        assert!(count > 0);
+        println!("Supported entries: {count}");
+    }
+}

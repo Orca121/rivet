@@ -35,6 +35,7 @@ mod gitlab;
 mod idea_import;
 mod log_refresh;
 mod log_viewport;
+mod settings_import;
 mod skin;
 mod terminal;
 mod ui;
@@ -859,6 +860,8 @@ struct RootView {
     settings: Settings,
     settings_path: PathBuf,
     settings_selected: usize,
+    settings_note: Option<String>,
+    import_backup: bool,
     commit_pane_width: f32,
     log_list_width: f32,
     drag_split: Option<SplitDrag>,
@@ -2897,6 +2900,8 @@ impl RootView {
             merge: merge(MERGE_BASE, MERGE_OURS, MERGE_THEIRS),
             git,
             settings,
+            import_backup: settings_path.with_extension("before-import.txt").exists(),
+            settings_note: None,
             settings_path,
             settings_selected: 0,
             commit_pane_width: 240.0,
@@ -3964,6 +3969,7 @@ impl RootView {
                 self.git.set_indexing(self.settings.enable_indexing);
             }
             3 => self.settings.theme = self.settings.theme.next(),
+            4 => return self.import_settings(cx),
             _ => {}
         }
         let _ = self.settings.save(&self.settings_path);
@@ -4050,7 +4056,7 @@ impl RootView {
             }
             Surface::Settings => {
                 let current = self.settings_selected as isize;
-                self.settings_selected = (current + delta).clamp(0, 3) as usize;
+                self.settings_selected = (current + delta).clamp(0, 4) as usize;
                 cx.notify();
             }
             Surface::Stash => {
@@ -4199,7 +4205,7 @@ impl RootView {
                 cx.notify();
             }
             Surface::Settings => {
-                self.settings_selected = if to_end { 3 } else { 0 };
+                self.settings_selected = if to_end { 4 } else { 0 };
                 cx.notify();
             }
             Surface::Stash => {
@@ -5457,6 +5463,15 @@ impl RootView {
                     .child("Up/Down selects · Space toggles · Esc returns"),
             )
             .child(list)
+            .child(
+                ui::button("import-settings", self.settings_import_label(), self.settings_selected == 4).on_click(cx.listener(
+                    |this, _, _, cx| {
+                        this.settings_selected = 4;
+                        this.import_settings(cx);
+                    },
+                )),
+            )
+            .children(self.settings_note.clone().map(|note| div().text_xs().child(note)))
             .child(div().text_xs().child(format!("file: {}", self.settings_path.display())))
     }
 

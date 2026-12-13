@@ -5085,6 +5085,7 @@ dependencies = [
  "portable-pty",
  "rebased-core",
  "resvg",
+ "roxmltree",
  "serde_json",
  "sha1_smol",
  "vt100",
