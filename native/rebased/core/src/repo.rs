@@ -87,8 +87,12 @@ pub struct CommitSummary {
     pub subject: String,
     /// Author name.
     pub author_name: String,
+    /// Author email as stored in the commit.
+    pub author_email: String,
     /// Author date in strict ISO 8601 form.
     pub author_time: String,
+    /// Author date in the host time zone, with minute precision.
+    pub local_time: String,
     /// Parent object IDs, first parent first.
     pub parents: Vec<String>,
 }
@@ -330,6 +334,71 @@ impl RepositorySession {
         crate::write_ops::create_commit(&self.path, message).map_err(|message| adapter_error("commit", message))
     }
 
+    /// Read branch and tag tips. Use the peeled object for annotated tags.
+    pub fn log_references(&self) -> Result<Vec<LogReference>, RepoError> {
+        let bytes = run_git(
+            &self.path,
+            &[
+                "for-each-ref",
+                "--format=%(refname)%00%(objectname)%00%(*objectname)%00%(symref)",
+                "refs/heads/",
+                "refs/remotes/",
+                "refs/tags/",
+            ],
+        )?;
+        String::from_utf8_lossy(&bytes)
+            .lines()
+            .map(|line| {
+                let mut fields = line.split('\0');
+                let (Some(reference), Some(oid), Some(peeled), Some(symbolic), None) =
+                    (fields.next(), fields.next(), fields.next(), fields.next(), fields.next())
+                else {
+                    return Err(RepoError::Format("malformed reference".into()));
+                };
+                if !symbolic.is_empty() {
+                    return Ok(None);
+                }
+                let (kind, name) = if let Some(name) = reference.strip_prefix("refs/heads/") {
+                    (ReferenceKind::Local, name)
+                } else if let Some(name) = reference.strip_prefix("refs/remotes/") {
+                    (ReferenceKind::Remote, name)
+                } else if let Some(name) = reference.strip_prefix("refs/tags/") {
+                    (ReferenceKind::Tag, name)
+                } else {
+                    return Ok(None);
+                };
+                Ok(Some(LogReference {
+                    kind,
+                    name: name.into(),
+                    refname: reference.into(),
+                    oid: if peeled.is_empty() { oid } else { peeled }.into(),
+                }))
+            })
+            .filter_map(Result::transpose)
+            .collect()
+    }
+
+    /// Return branches that contain a selected commit, including remote branches.
+    pub fn containing_branches(&self, oid: &str) -> Result<Vec<String>, RepoError> {
+        if !matches!(oid.len(), 40 | 64) || !oid.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(RepoError::Format("expected a full commit ID".into()));
+        }
+        let bytes = run_git(
+            &self.path,
+            &[
+                "for-each-ref",
+                &format!("--contains={oid}"),
+                "--format=%(refname:strip=2)%00%(symref)",
+                "refs/heads/",
+                "refs/remotes/",
+            ],
+        )?;
+        Ok(String::from_utf8_lossy(&bytes)
+            .lines()
+            .filter_map(|line| line.strip_suffix('\0').map(str::to_string))
+            .collect())
+    }
+
     /// List local branches.
     pub fn branches(&self) -> Result<Vec<crate::write_ops::BranchInfo>, RepoError> {
         crate::write_ops::list_branches(&self.path).map_err(|message| adapter_error("branch list", message))
@@ -559,7 +628,9 @@ impl RepositorySession {
         let mut args = vec![
             "log".to_string(),
             "-z".to_string(),
-            "--format=%H%x1f%h%x1f%s%x1f%an%x1f%aI%x1f%P%x1e".to_string(),
+            LOG_DATE.to_string(),
+            LOG_FORMAT.to_string(),
+            "--no-show-signature".into(),
             format!("--skip={skip}"),
             format!("--max-count={limit}"),
         ];
@@ -873,7 +944,16 @@ impl RepositorySession {
     }
 
     fn commit_summary(&self, oid: &str) -> Result<CommitSummary, RepoError> {
-        let args = ["log", "-1", "--format=%H%x1f%h%x1f%s%x1f%an%x1f%aI%x1f%P", "--end-of-options", oid];
+        let args = [
+            "log",
+            "-1",
+            "-z",
+            LOG_DATE,
+            LOG_FORMAT,
+            "--no-show-signature",
+            "--end-of-options",
+            oid,
+        ];
         let output = run_git(&self.path, &args)?;
         let mut commits = parse_log(&String::from_utf8_lossy(&output))?;
         if commits.len() != 1 {
@@ -958,11 +1038,31 @@ fn push_log_query_args(args: &mut Vec<String>, query: &LogQuery) {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ReferenceKind {
+    Local,
+    Remote,
+    Tag,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LogReference {
+    pub kind: ReferenceKind,
+    pub name: String,
+    pub refname: String,
+    pub oid: String,
+}
+
+const LOG_DATE: &str = "--date=format-local:%Y/%m/%d %H:%M";
+const LOG_FORMAT: &str = "--format=%H%x00%h%x00%s%x00%an%x00%ae%x00%aI%x00%ad%x00%P";
+
 fn log_args(start: &str, skip: usize, limit: usize) -> Vec<String> {
     vec![
         "log".to_string(),
         "-z".to_string(),
-        "--format=%H%x1f%h%x1f%s%x1f%an%x1f%aI%x1f%P%x1e".to_string(),
+        LOG_DATE.to_string(),
+        LOG_FORMAT.to_string(),
+        "--no-show-signature".into(),
         format!("--skip={skip}"),
         format!("--max-count={limit}"),
         start.to_string(),
@@ -1020,31 +1120,19 @@ fn parse_status(text: &str) -> Result<Vec<StatusEntry>, RepoError> {
 }
 
 fn parse_log(text: &str) -> Result<Vec<CommitSummary>, RepoError> {
+    let mut fields = text.split_terminator('\0');
     let mut commits = Vec::new();
-    for record in text.split('\0') {
-        let record = record.trim_start_matches('\u{1e}').trim_end_matches('\u{1e}');
-        if record.is_empty() {
-            continue;
-        }
-        let mut fields = record.split('\u{1f}');
-        let (Some(oid), Some(short_oid), Some(subject), Some(author_name), Some(author_time), Some(parents), None) = (
-            fields.next(),
-            fields.next(),
-            fields.next(),
-            fields.next(),
-            fields.next(),
-            fields.next(),
-            fields.next(),
-        ) else {
-            return Err(RepoError::Format(format!("unexpected log record: {record}")));
-        };
+    while let Some(oid) = fields.next() {
+        let mut field = || fields.next().ok_or_else(|| RepoError::Format("incomplete log record".into()));
         commits.push(CommitSummary {
             oid: oid.to_string(),
-            short_oid: short_oid.to_string(),
-            subject: subject.to_string(),
-            author_name: author_name.to_string(),
-            author_time: author_time.to_string(),
-            parents: parents.split_whitespace().map(str::to_string).collect(),
+            short_oid: field()?.to_string(),
+            subject: field()?.to_string(),
+            author_name: field()?.to_string(),
+            author_email: field()?.to_string(),
+            author_time: field()?.to_string(),
+            local_time: field()?.to_string(),
+            parents: field()?.split_whitespace().map(str::to_string).collect(),
         });
     }
     Ok(commits)
@@ -1097,7 +1185,13 @@ mod tests {
     }
 
     fn raw_git(repo: &Path, args: &[&str]) -> String {
-        let output = Command::new("git").arg("-C").arg(repo).args(args).output().expect("run git");
+        let output = Command::new("git")
+            .env("GIT_OPTIONAL_LOCKS", "0")
+            .arg("-C")
+            .arg(repo)
+            .args(args)
+            .output()
+            .expect("run git");
         assert!(
             output.status.success(),
             "git {} failed: {}",
@@ -1108,7 +1202,13 @@ mod tests {
     }
 
     fn raw_git_bytes(repo: &Path, args: &[&str]) -> Vec<u8> {
-        let output = Command::new("git").arg("-C").arg(repo).args(args).output().expect("run git");
+        let output = Command::new("git")
+            .env("GIT_OPTIONAL_LOCKS", "0")
+            .arg("-C")
+            .arg(repo)
+            .args(args)
+            .output()
+            .expect("run git");
         assert!(
             output.status.success(),
             "git {} failed: {}",
@@ -1290,6 +1390,46 @@ mod tests {
         assert!(!plan.changed_refs.is_empty());
         assert!(plan.reload_log);
         assert!(plan.rebuild_index);
+    }
+
+    #[test]
+    fn gc_201_log_keeps_local_and_original_time_and_control_characters() {
+        let (dir, session) = init_with_commits("log-control");
+        raw_git(dir.path(), &["commit", "--allow-empty", "-m", "subject\u{1f}part\u{1e}two"]);
+        let row = session.log(0, 1).unwrap().remove(0);
+        assert_eq!(row.subject, "subject\u{1f}part\u{1e}two");
+        assert_eq!(
+            row.local_time,
+            raw_git(dir.path(), &["log", "-1", "--date=format-local:%Y/%m/%d %H:%M", "--format=%ad"])
+        );
+        assert_eq!(row.author_time, raw_git(dir.path(), &["log", "-1", "--format=%aI"]));
+        assert_eq!(row.author_email, raw_git(dir.path(), &["log", "-1", "--format=%ae"]));
+        assert_eq!(session.commit_detail(&row.oid).unwrap().summary, row);
+        assert!(parse_log("truncated\0record\0").is_err());
+    }
+
+    #[test]
+    fn gc_202_log_peels_tags_and_omits_remote_head_aliases() {
+        let (dir, session) = init_with_commits("log-ref");
+        let oid = raw_git(dir.path(), &["rev-parse", "HEAD"]);
+        raw_git(dir.path(), &["tag", "-a", "release", "-m", "release"]);
+        raw_git(dir.path(), &["branch", "topic"]);
+        raw_git(dir.path(), &["update-ref", "refs/remotes/origin/topic", &oid]);
+        raw_git(
+            dir.path(),
+            &["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/topic"],
+        );
+        let refs = session.log_references().unwrap();
+        assert!(refs
+            .iter()
+            .any(|r| r.name == "release" && r.kind == ReferenceKind::Tag && r.oid == oid));
+        assert!(refs.iter().any(|r| r.name == "origin/topic" && r.kind == ReferenceKind::Remote));
+        assert!(!refs.iter().any(|r| r.name == "origin/HEAD"));
+        let containing = session.containing_branches(&oid).unwrap();
+        assert!(containing.iter().any(|name| name == "topic"));
+        assert!(containing.iter().any(|name| name == "origin/topic"));
+        assert!(!containing.iter().any(|name| name == "release" || name == "origin/HEAD"));
+        assert!(session.containing_branches("--all").is_err());
     }
 
     #[test]
