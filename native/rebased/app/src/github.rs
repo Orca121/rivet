@@ -101,6 +101,7 @@ pub fn list_pull_requests(repository: &str, state: &str) -> Result<Vec<PullReque
         return Err(format!("invalid pull request state: {state}"));
     }
     let output = Command::new("gh")
+        .env("GIT_OPTIONAL_LOCKS", "0")
         .args([
             "pr",
             "list",
@@ -126,7 +127,7 @@ pub fn list_pull_requests(repository: &str, state: &str) -> Result<Vec<PullReque
 
 /// Read one pull request with its reviews, checks and comments, as plain text.
 pub fn pull_request_text(repository: &str, number: &str) -> Result<String, String> {
-    let output = Command::new("gh")
+    let output = Command::new("gh").env("GIT_OPTIONAL_LOCKS", "0")
         .args([
             "pr",
             "view",
@@ -151,6 +152,7 @@ pub fn pull_request_text(repository: &str, number: &str) -> Result<String, Strin
 /// Return the default branch of the remote repository.
 pub fn default_branch(repository: &str) -> Result<String, String> {
     let output = Command::new("gh")
+        .env("GIT_OPTIONAL_LOCKS", "0")
         .args([
             "repo",
             "view",
@@ -173,26 +175,6 @@ pub fn default_branch(repository: &str) -> Result<String, String> {
     Ok(branch)
 }
 
-/// Return the checked-out branch name.
-pub fn current_branch(cwd: &Path) -> Result<String, String> {
-    let output = Command::new("git")
-        .args(["rev-parse", "--abbrev-ref", "HEAD"])
-        .current_dir(cwd)
-        .output()
-        .map_err(|error| format!("start git: {error}"))?;
-    if !output.status.success() {
-        return Err(format!(
-            "`git rev-parse` failed: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
-        ));
-    }
-    let branch = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    if branch.is_empty() || branch == "HEAD" {
-        return Err("detached HEAD; check out a branch first".to_string());
-    }
-    Ok(branch)
-}
-
 /// Create a pull request from the checked-out branch.
 ///
 /// The branch must already exist on the remote. `gh` does not push it here.
@@ -204,6 +186,7 @@ pub fn create_pull_request(cwd: &Path, repository: &str, title: &str, body: &str
         return Err("base or head branch is empty".to_string());
     }
     let output = Command::new("gh")
+        .env("GIT_OPTIONAL_LOCKS", "0")
         .args([
             "pr", "create", "--repo", repository, "--title", title, "--body", body, "--base", base, "--head", head,
         ])
@@ -225,6 +208,7 @@ pub fn create_pull_request(cwd: &Path, repository: &str, title: &str, body: &str
 /// Check out a pull request branch through `gh pr checkout`.
 pub fn checkout_pull_request(cwd: &Path, number: &str) -> Result<String, String> {
     let output = Command::new("gh")
+        .env("GIT_OPTIONAL_LOCKS", "0")
         .args(["pr", "checkout", number])
         .current_dir(cwd)
         .env("GH_PROMPT_DISABLED", "1")
@@ -243,6 +227,7 @@ pub fn checkout_pull_request(cwd: &Path, number: &str) -> Result<String, String>
 /// Return the unified diff of one pull request, limited to 600 lines.
 pub fn pull_request_diff(repository: &str, number: &str) -> Result<String, String> {
     let output = Command::new("gh")
+        .env("GIT_OPTIONAL_LOCKS", "0")
         .args(["pr", "diff", number, "--repo", repository])
         .env("GH_PROMPT_DISABLED", "1")
         .output()
@@ -266,6 +251,7 @@ pub fn review_comment(cwd: &Path, number: &str, body: &str) -> Result<(), String
         return Err("review body is empty".to_string());
     }
     let output = Command::new("gh")
+        .env("GIT_OPTIONAL_LOCKS", "0")
         .args(["pr", "review", number, "--comment", "--body", body])
         .current_dir(cwd)
         .env("GH_PROMPT_DISABLED", "1")
@@ -283,6 +269,7 @@ pub fn merge_pull_request(cwd: &Path, number: &str) -> Result<(), String> {
         return Err("pull request number is empty".to_string());
     }
     let output = Command::new("gh")
+        .env("GIT_OPTIONAL_LOCKS", "0")
         .args(["pr", "merge", number, "--squash", "--delete-branch"])
         .current_dir(cwd)
         .env("GH_PROMPT_DISABLED", "1")
@@ -300,6 +287,7 @@ pub fn comment(repository: &str, number: &str, body: &str) -> Result<(), String>
         return Err("comment body is empty".to_string());
     }
     let output = Command::new("gh")
+        .env("GIT_OPTIONAL_LOCKS", "0")
         .args(["pr", "comment", number, "--repo", repository, "--body", body])
         .env("GH_PROMPT_DISABLED", "1")
         .output()

@@ -1689,7 +1689,7 @@ impl GitPanel {
                 return;
             }
         };
-        let head = match github::current_branch(&cwd) {
+        let head = match rebased_core::write_ops::checked_out_branch(&cwd) {
             Ok(branch) => branch,
             Err(error) => {
                 self.github_note = Some(format!("GitHub: {error}"));
@@ -1787,14 +1787,14 @@ impl GitPanel {
         let Some(project) = self.gitlab_project.clone() else {
             return;
         };
-        let source = match gitlab::current_branch(&self.repo_path) {
+        let source = match rebased_core::write_ops::checked_out_branch(&self.repo_path) {
             Ok(branch) => branch,
             Err(error) => {
                 self.gitlab_note = Some(format!("GitLab: {error}"));
                 return;
             }
         };
-        let target = gitlab::default_branch(&self.repo_path).unwrap_or_else(|| "main".to_string());
+        let target = rebased_core::write_ops::origin_default_branch(&self.repo_path).unwrap_or_else(|| "main".to_string());
         self.gitlab_note = Some(match gitlab::create_merge_request(&project, &source, &target, title, body) {
             Ok(text) => text,
             Err(error) => format!("GitLab: {error}"),

@@ -423,9 +423,24 @@ fn selected_line_patch(path: &str, hunk: &DiffHunk, selected: &[usize], directio
     ))
 }
 
+/// Read the full symbolic ref before removing the branch prefix.
+pub fn checked_out_branch(repo: &Path) -> Result<String, String> {
+    let reference = git_stdout(repo, &["symbolic-ref", "--quiet", "HEAD"])?;
+    reference
+        .strip_prefix("refs/heads/")
+        .map(str::to_owned)
+        .ok_or_else(|| "No local branch checked out".into())
+}
+
+/// Read the default branch of the origin remote.
+pub fn origin_default_branch(repo: &Path) -> Option<String> {
+    let reference = git_stdout(repo, &["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"]).ok()?;
+    reference.strip_prefix("refs/remotes/origin/").map(str::to_owned)
+}
+
 /// List local branches (`refs/heads/*`).
 pub fn list_branches(repo: &Path) -> Result<Vec<BranchInfo>, String> {
-    let current = git_stdout(repo, &["rev-parse", "--abbrev-ref", "HEAD"]).unwrap_or_default();
+    let current = checked_out_branch(repo).unwrap_or_default();
     let text = git_stdout(repo, &["for-each-ref", "--format=%(objectname)%00%(refname)", "refs/heads"])?;
     let mut branches = Vec::new();
     for line in text.split('\n') {
@@ -1893,6 +1908,24 @@ mod tests {
         assert_eq!(git_stdout(dir, &["show", "HEAD:a"]).unwrap(), "three");
         assert!(amend_commit(dir, "stale", &oid).is_err());
         assert_eq!(amend_source(dir).unwrap(), (amended.oid, "edited".into()));
+    }
+
+    #[test]
+    fn m5_resolves_hosting_branches_with_ambiguous_tags_and_detached_head() {
+        let repo = TempRepo::new("host_refs");
+        let path = repo.path();
+        commit_path(path, "a", "one", "first");
+        let branch = checked_out_branch(path).unwrap();
+        raw_git(path, &["tag", &branch]);
+        raw_git(
+            path,
+            &["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/release/next"],
+        );
+        assert_eq!(origin_default_branch(path).as_deref(), Some("release/next"));
+        assert_eq!(checked_out_branch(path).unwrap(), branch);
+        assert!(list_branches(path).unwrap().iter().any(|b| b.current));
+        raw_git(path, &["switch", "--detach"]);
+        assert!(checked_out_branch(path).is_err());
     }
 
     #[test]

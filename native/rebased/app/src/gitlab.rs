@@ -1,11 +1,9 @@
 //! GitLab merge requests over the public GitLab API.
 //!
-//! Reads use `curl` and `jq`. A token from `GITLAB_TOKEN` is sent when set;
-//! public projects work without one. Writes need the token and use the same
-//! API through `curl`: comment, create, approve and merge.
+//! GitLab tokens travel through a pipe to curl. Only public reads can omit authentication.
 
+use serde_json::Value;
 use std::io::Write;
-use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 /// One merge request row.
@@ -27,40 +25,6 @@ pub struct MergeRequest {
     pub target: String,
     /// Draft flag as `true` or `false`.
     pub draft: String,
-}
-
-/// Return the checked-out branch name.
-pub fn current_branch(cwd: &Path) -> Result<String, String> {
-    let output = Command::new("git")
-        .args(["rev-parse", "--abbrev-ref", "HEAD"])
-        .current_dir(cwd)
-        .output()
-        .map_err(|error| format!("start git: {error}"))?;
-    if !output.status.success() {
-        return Err(format!(
-            "`git rev-parse` failed: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
-        ));
-    }
-    let branch = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    if branch.is_empty() || branch == "HEAD" {
-        return Err("detached HEAD; check out a branch first".to_string());
-    }
-    Ok(branch)
-}
-
-/// Return the remote default branch, falling back to `main`.
-pub fn default_branch(cwd: &Path) -> Option<String> {
-    let output = Command::new("git")
-        .args(["symbolic-ref", "--short", "refs/remotes/origin/HEAD"])
-        .current_dir(cwd)
-        .output()
-        .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    Some(text.strip_prefix("origin/").unwrap_or(&text).to_string())
 }
 
 /// Return the project path for a gitlab.com remote URL, or `None`.
@@ -89,150 +53,126 @@ pub fn project_from_remote(url: &str) -> Option<String> {
     Some(parts.join("/"))
 }
 
-/// Locate `jq`. On Windows the winget package does not update the PATH of an
-/// already running shell, so search its package directory as a fallback.
-fn jq_path() -> String {
-    if Command::new("jq").arg("--version").output().is_ok() {
-        return "jq".to_string();
+fn request_command(method: &str, url: &str, fields: &[(&str, &str)], authenticated: bool) -> Command {
+    let mut cmd = Command::new("curl");
+    cmd.env_remove("GITLAB_TOKEN").args([
+        "-q",
+        "-sS",
+        "--max-time",
+        "30",
+        "--proto",
+        "=https",
+        "--write-out",
+        "\\n%{http_code}",
+        "-X",
+        method,
+    ]);
+    if authenticated {
+        cmd.args(["--header", "@-"]).stdin(Stdio::piped());
+    } else {
+        cmd.stdin(Stdio::null());
     }
-    if let Ok(configured) = std::env::var("JQ") {
-        if !configured.is_empty() && Path::new(&configured).is_file() {
-            return configured;
-        }
+    for (name, value) in fields {
+        cmd.args(["--data-urlencode", &format!("{name}={value}")]);
     }
-    let base = std::env::var_os("LOCALAPPDATA").map(|root| PathBuf::from(root).join("Microsoft").join("WinGet").join("Packages"));
-    if let Some(base) = base {
-        if let Ok(entries) = std::fs::read_dir(base) {
-            for entry in entries.flatten() {
-                let name = entry.file_name().to_string_lossy().to_string();
-                if name.starts_with("jqlang.jq") {
-                    let candidate = entry.path().join("jq.exe");
-                    if candidate.is_file() {
-                        return candidate.display().to_string();
-                    }
-                }
-            }
-        }
-    }
-    "jq".to_string()
+    cmd.arg(url).stdout(Stdio::piped()).stderr(Stdio::null());
+    cmd
 }
 
-fn json_filter(input: &[u8], filter: &str) -> Result<String, String> {
-    let mut child = Command::new(jq_path())
-        .args(["-r", filter])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
+fn response(bytes: &[u8]) -> Result<Value, String> {
+    let end = bytes.iter().rposition(|b| *b == b'\n').ok_or("Missing GitLab response code")?;
+    let status = std::str::from_utf8(&bytes[end + 1..])
+        .ok()
+        .and_then(|s| s.parse::<u16>().ok())
+        .ok_or("Invalid GitLab status")?;
+    if !(200..300).contains(&status) {
+        return Err(format!("GitLab HTTP {status}"));
+    }
+    serde_json::from_slice(&bytes[..end]).map_err(|_| "Invalid GitLab JSON".into())
+}
+
+fn request(method: &str, url: &str, fields: &[(&str, &str)]) -> Result<Value, String> {
+    let token = std::env::var("GITLAB_TOKEN").unwrap_or_default();
+    if token.trim().is_empty() && method != "GET" {
+        return Err("GITLAB_TOKEN is not set".into());
+    }
+    if token.chars().any(char::is_control) || !url.starts_with("https://gitlab.com/api/v4/projects/") {
+        return Err("Invalid GitLab request".into());
+    }
+    let mut child = request_command(method, url, fields, !token.is_empty())
         .spawn()
-        .map_err(|error| format!("start jq: {error}"))?;
-    child
-        .stdin
-        .as_mut()
-        .ok_or_else(|| "jq stdin is unavailable".to_string())?
-        .write_all(input)
-        .map_err(|error| format!("write jq: {error}"))?;
-    let output = child.wait_with_output().map_err(|error| format!("wait jq: {error}"))?;
-    if !output.status.success() {
-        return Err(format!("jq failed: {}", String::from_utf8_lossy(&output.stderr).trim()));
-    }
-    Ok(String::from_utf8_lossy(&output.stdout).to_string())
-}
-
-fn get(url: &str) -> Result<Vec<u8>, String> {
-    let mut command = Command::new("curl");
-    command.args(["-fsSL", "--max-time", "20"]);
-    if let Ok(token) = std::env::var("GITLAB_TOKEN") {
-        if !token.is_empty() {
-            command.args(["-H", &format!("PRIVATE-TOKEN: {token}")]);
+        .map_err(|e| format!("start curl: {e}"))?;
+    if let Some(mut input) = child.stdin.take() {
+        if writeln!(input, "PRIVATE-TOKEN: {token}").is_err() {
+            drop(input);
+            let _ = child.wait();
+            return Err("Cannot send GitLab header".into());
         }
     }
-    let output = command.arg(url).output().map_err(|error| format!("start curl: {error}"))?;
+    let output = child.wait_with_output().map_err(|e| e.to_string())?;
     if !output.status.success() {
-        return Err(format!("curl failed: {}", String::from_utf8_lossy(&output.stderr).trim()));
+        return Err(format!("GitLab request failed ({})", output.status));
     }
-    Ok(output.stdout)
+    response(&output.stdout)
 }
 
-fn encoded(project: &str) -> String {
-    project.replace('/', "%2F")
-}
-
-fn merge_request_rows(text: &str) -> Vec<MergeRequest> {
-    let mut rows = Vec::new();
-    for line in text.lines() {
-        let mut parts = line.split('\t');
-        let (Some(iid), Some(title), Some(author), Some(state), Some(url), Some(source), Some(target), Some(draft)) = (
-            parts.next(),
-            parts.next(),
-            parts.next(),
-            parts.next(),
-            parts.next(),
-            parts.next(),
-            parts.next(),
-            parts.next(),
-        ) else {
-            continue;
-        };
-        rows.push(MergeRequest {
-            iid: iid.to_string(),
-            title: title.to_string(),
-            author: author.to_string(),
-            state: state.to_string(),
-            url: url.to_string(),
-            source: source.to_string(),
-            target: target.to_string(),
-            draft: draft.to_string(),
-        });
+fn encoded(project: &str) -> Result<String, String> {
+    if project_from_remote(&format!("https://gitlab.com/{project}")).as_deref() != Some(project)
+        || project.split('/').any(|part| matches!(part, "." | ".."))
+    {
+        return Err("Invalid GitLab project".into());
     }
-    rows
+    Ok(project.replace('/', "%2F"))
 }
 
-/// List up to 50 merge requests from the project, newest first.
+fn merge_request_row(item: &Value) -> Option<MergeRequest> {
+    Some(MergeRequest {
+        iid: item["iid"].as_u64()?.to_string(),
+        title: item["title"].as_str()?.into(),
+        author: item["author"]["username"].as_str().unwrap_or("-").into(),
+        state: item["state"].as_str()?.into(),
+        url: item["web_url"].as_str()?.into(),
+        source: item["source_branch"].as_str()?.into(),
+        target: item["target_branch"].as_str()?.into(),
+        draft: item["draft"].as_bool().unwrap_or(false).to_string(),
+    })
+}
+
 pub fn list_merge_requests(project: &str) -> Result<Vec<MergeRequest>, String> {
-    if project.split('/').count() < 2 {
-        return Err(format!("invalid GitLab project: {project}"));
-    }
     let url = format!(
         "https://gitlab.com/api/v4/projects/{}/merge_requests?state=all&per_page=50&order_by=updated_at",
-        encoded(project)
+        encoded(project)?
     );
-    let body = get(&url)?;
-    let text = json_filter(
-        &body,
-        ".[] | [.iid,.title,.author.username,.state,.web_url,.source_branch,.target_branch,.draft] | @tsv",
-    )?;
-    Ok(merge_request_rows(&text))
+    let json = request("GET", &url, &[])?;
+    json.as_array()
+        .ok_or("Invalid merge request list")?
+        .iter()
+        .map(|item| merge_request_row(item).ok_or_else(|| "Invalid merge request".into()))
+        .collect()
 }
 
-/// Read one merge request as plain text, limited to 300 lines.
 pub fn merge_request_text(project: &str, iid: &str) -> Result<String, String> {
-    let url = format!("https://gitlab.com/api/v4/projects/{}/merge_requests/{}", encoded(project), iid);
-    let body = get(&url)?;
-    let filter = r##""#\(.iid) \(.title)\nstate: \(.state) author: \(.author.username)\nsource: \(.source_branch) -> target: \(.target_branch)\nmerge: \(.detailed_merge_status) conflicts: \(.has_conflicts) draft: \(.draft)\npipeline: \(.pipeline.status // "-")\n\(.web_url)\n\n\(.description // "")\n\nnotes: \(.user_notes_count)""##;
-    let text = json_filter(&body, filter)?;
+    validate_iid(iid)?;
+    let url = format!("https://gitlab.com/api/v4/projects/{}/merge_requests/{}", encoded(project)?, iid);
+    let json = request("GET", &url, &[])?;
+    let row = merge_request_row(&json).ok_or("Invalid merge request")?;
+    let text = format!(
+        "!{} {}\nstate: {} author: {}\nsource: {} -> target: {}\nmerge: {} conflicts: {} draft: {}\npipeline: {}\n{}\n\n{}\n\nnotes: {}",
+        row.iid,
+        row.title,
+        row.state,
+        row.author,
+        row.source,
+        row.target,
+        json["detailed_merge_status"].as_str().unwrap_or("-"),
+        json["has_conflicts"],
+        row.draft,
+        json["pipeline"]["status"].as_str().unwrap_or("-"),
+        row.url,
+        json["description"].as_str().unwrap_or_default(),
+        json["user_notes_count"]
+    );
     Ok(text.lines().take(300).collect::<Vec<_>>().join("\n"))
-}
-
-fn token() -> Result<String, String> {
-    let token = std::env::var("GITLAB_TOKEN").map_err(|_| "GITLAB_TOKEN is not set".to_string())?;
-    if token.trim().is_empty() {
-        return Err("GITLAB_TOKEN is empty".to_string());
-    }
-    Ok(token)
-}
-
-fn write_request(method: &str, url: &str, fields: &[(&str, &str)]) -> Result<String, String> {
-    let token = token()?;
-    let mut command = Command::new("curl");
-    command.args(["-fsSL", "--max-time", "30", "-X", method, "-H", &format!("PRIVATE-TOKEN: {token}")]);
-    for (name, value) in fields {
-        command.args(["--data-urlencode", &format!("{name}={value}")]);
-    }
-    let output = command.arg(url).output().map_err(|error| format!("start curl: {error}"))?;
-    if !output.status.success() {
-        return Err(format!("curl failed: {}", String::from_utf8_lossy(&output.stderr).trim()));
-    }
-    Ok(String::from_utf8_lossy(&output.stdout).to_string())
 }
 
 fn validate_iid(iid: &str) -> Result<(), String> {
@@ -250,11 +190,14 @@ pub fn comment_merge_request(project: &str, iid: &str, body: &str) -> Result<Str
     }
     let url = format!(
         "https://gitlab.com/api/v4/projects/{}/merge_requests/{}/notes",
-        encoded(project),
+        encoded(project)?,
         iid
     );
-    let response = write_request("POST", &url, &[("body", body)])?;
-    json_filter(response.as_bytes(), ".id")
+    let response = request("POST", &url, &[("body", body)])?;
+    response["id"]
+        .as_u64()
+        .map(|id| id.to_string())
+        .ok_or_else(|| "Missing note ID".into())
 }
 
 /// Approve one merge request.
@@ -262,11 +205,11 @@ pub fn approve_merge_request(project: &str, iid: &str) -> Result<String, String>
     validate_iid(iid)?;
     let url = format!(
         "https://gitlab.com/api/v4/projects/{}/merge_requests/{}/approve",
-        encoded(project),
+        encoded(project)?,
         iid
     );
-    let response = write_request("POST", &url, &[])?;
-    json_filter(response.as_bytes(), "\"approved \\(.merge_request_iid)\"")
+    request("POST", &url, &[])?;
+    Ok(format!("approved !{iid}"))
 }
 
 /// Merge one merge request immediately.
@@ -274,11 +217,11 @@ pub fn merge_merge_request(project: &str, iid: &str) -> Result<String, String> {
     validate_iid(iid)?;
     let url = format!(
         "https://gitlab.com/api/v4/projects/{}/merge_requests/{}/merge",
-        encoded(project),
+        encoded(project)?,
         iid
     );
-    let response = write_request("PUT", &url, &[("merge_when_pipeline_succeeds", "false")])?;
-    json_filter(response.as_bytes(), "\"merged \\(.iid) \\(.state)\"")
+    let response = request("PUT", &url, &[("merge_when_pipeline_succeeds", "false")])?;
+    Ok(format!("!{iid} {}", response["state"].as_str().ok_or("Missing merge state")?))
 }
 
 /// Create a merge request from `source` into `target`.
@@ -289,8 +232,8 @@ pub fn create_merge_request(project: &str, source: &str, target: &str, title: &s
     if title.trim().is_empty() {
         return Err("merge request title is empty".to_string());
     }
-    let url = format!("https://gitlab.com/api/v4/projects/{}/merge_requests", encoded(project));
-    let response = write_request(
+    let url = format!("https://gitlab.com/api/v4/projects/{}/merge_requests", encoded(project)?);
+    let response = request(
         "POST",
         &url,
         &[
@@ -300,7 +243,11 @@ pub fn create_merge_request(project: &str, source: &str, target: &str, title: &s
             ("description", body),
         ],
     )?;
-    json_filter(response.as_bytes(), "\"!\\(.iid) \\(.web_url)\"")
+    Ok(format!(
+        "!{} {}",
+        response["iid"].as_u64().ok_or("Missing IID")?,
+        response["web_url"].as_str().ok_or("Missing URL")?
+    ))
 }
 
 #[cfg(test)]
@@ -334,15 +281,27 @@ mod tests {
     }
 
     #[test]
-    fn parses_merge_request_rows_and_skips_short_rows() {
-        let text = "7\tFix thing\talice\topened\thttps://gitlab/mr/7\tsource\ttarget\tfalse\n\
-                    8\tDraft\tbob\topened\thttps://gitlab/mr/8\twip\tmain\ttrue\n\
-                    short\trow\n";
-        let rows = merge_request_rows(text);
-        assert_eq!(rows.len(), 2);
-        assert_eq!(rows[0].iid, "7");
-        assert_eq!(rows[0].source, "source");
-        assert_eq!(rows[1].draft, "true");
+    fn m5_gitlab_json_preserves_tabs_and_unicode() {
+        let data = serde_json::json!({"iid":7,"title":"Fix\t中文","state":"opened","web_url":"example","source_branch":"topic","target_branch":"main","draft":true});
+        let row = merge_request_row(&data).unwrap();
+        assert_eq!(row.title, "Fix\t中文");
+        assert_eq!(row.draft, "true");
+        assert!(merge_request_row(&Value::Null).is_none());
+    }
+
+    #[test]
+    fn m5_gitlab_rejects_redirects_and_keeps_credentials_off_argv() {
+        let cmd = request_command("GET", "https://gitlab.com/api/v4/projects/group%2Frepo", &[], true);
+        let args = cmd.get_args().map(|s| s.to_str().unwrap()).collect::<Vec<_>>();
+        assert_eq!(args[0], "-q");
+        assert!(args.windows(2).any(|pair| pair == ["--header", "@-"]));
+        assert!(!args
+            .iter()
+            .any(|arg| arg.contains("TOKEN") || arg.contains("-L") || arg.contains("location")));
+        assert!(response(b"{}\n302").is_err());
+        assert!(response(b"{}\n401").is_err());
+        assert!(response(b"{}\n201").is_ok());
+        assert!(encoded("group/../project").is_err());
     }
 
     #[test]
