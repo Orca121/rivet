@@ -204,6 +204,52 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires paired IntelliJ LocalHistory and content.dat stores"]
+    fn m5_validate_paired_store() {
+        let history = IntelliJHistory::open(Path::new(&std::env::var_os("REBASED_INTELLIJ_HISTORY").unwrap())).unwrap();
+        let source = std::path::PathBuf::from(std::env::var_os("REBASED_INTELLIJ_VFS").unwrap());
+        let mut contents = Contents::open(&source).unwrap();
+        let dir = fixture("paired");
+        let repo = dir.0.join("work");
+        fs::create_dir(&repo).unwrap();
+        let mut ids = std::collections::BTreeSet::new();
+        let mut expected = Vec::new();
+        let mut entries = history.entries().to_vec();
+        for entry in &mut entries {
+            entry.label = "change".into();
+            entry.paths.clear();
+            for revision in &mut entry.contents {
+                let name = format!("revision-{}", expected.len());
+                revision.path = repo.join(&name).to_string_lossy().into_owned();
+                ids.insert(revision.content_id);
+                expected.push((name, revision.timestamp_ms, revision.content_id));
+            }
+        }
+        let revisions = expected.len();
+        import(&dir.0, &repo, &entries, &source).unwrap();
+        let original = active(&dir.0).unwrap().unwrap();
+        assert_eq!(original.snapshots().len(), revisions);
+        assert!(toggle(&dir.0, &repo).unwrap().is_none());
+        assert!(active(&dir.0).unwrap().is_none());
+        let restored = toggle(&dir.0, &repo).unwrap().unwrap();
+        assert_eq!(original.snapshots(), restored.snapshots());
+        for (name, timestamp, id) in expected {
+            let versions = restored.file_revisions(&name);
+            assert_eq!(versions.len(), 1);
+            assert_eq!(versions[0].timestamp_ms, timestamp);
+            let bytes = restored.read_content(versions[0].blob.as_deref().unwrap()).unwrap();
+            assert!(bytes == contents.read(id).unwrap(), "Content mismatch after restore");
+        }
+        assert_eq!(fs::read_dir(&repo).unwrap().count(), 0);
+        println!(
+            "Change sets {}, revisions {revisions}, verified IDs {}",
+            history.entries().len(),
+            ids.len()
+        );
+        assert!(revisions > 0);
+    }
+
+    #[test]
     fn reads_plain_zip_and_lz4_records_with_nontrivial_content_ids() {
         let dir = fixture("codecs");
         let file = dir.0.join("content.dat");
