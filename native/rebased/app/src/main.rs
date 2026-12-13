@@ -29,6 +29,7 @@ use std::process::Command;
 use std::rc::Rc;
 use std::time::Instant;
 
+mod commit;
 mod github;
 mod gitlab;
 mod idea_import;
@@ -933,6 +934,9 @@ struct GitPanel {
     diff: Vec<DiffLine>,
     diff_page: Option<DiffPageState>,
     write_message: String,
+    amend: Option<commit::Amendment>,
+    push_review: Option<commit::PushReview>,
+    push_running: bool,
     write_diff: Vec<DiffLine>,
     write_diff_path: Option<String>,
     write_diff_raw: String,
@@ -1043,6 +1047,9 @@ impl GitPanel {
             diff: Vec::new(),
             diff_page: None,
             write_message: String::new(),
+            amend: None,
+            push_review: None,
+            push_running: false,
             write_diff: Vec::new(),
             write_diff_path: None,
             write_diff_raw: String::new(),
@@ -2668,18 +2675,6 @@ impl GitPanel {
         self.refresh();
     }
 
-    fn commit_index(&mut self) {
-        let Some(session) = self.session.clone() else {
-            return;
-        };
-        self.snapshot_local("pre-commit");
-        self.last_write_note = Some(match session.create_commit(&self.write_message) {
-            Ok(result) => format!("commit {}", result.short_oid),
-            Err(error) => format!("commit: {error}"),
-        });
-        self.refresh();
-    }
-
     /// Load local branches and keep the selected branch when it still exists.
     fn load_branches(&mut self) {
         let previous = self
@@ -3541,7 +3536,7 @@ impl RootView {
                 cx.notify();
             }
             "c" if self.surface == Surface::Status => {
-                self.git.commit_index();
+                self.git.submit_index(false);
                 cx.notify();
             }
             "a" if self.surface == Surface::WriteMerge => {
@@ -3604,6 +3599,9 @@ impl RootView {
                 self.input = None;
                 self.input_text.clear();
             }
+            "enter" if self.input == Some(InputKind::CommitMessage) && self.surface == Surface::Status => {
+                self.input_text.push('\n');
+            }
             "enter" => {
                 let kind = self.input.take();
                 let text = self.input_text.trim().to_string();
@@ -3618,7 +3616,7 @@ impl RootView {
                     Some(InputKind::CommitMessage) => {
                         if !text.is_empty() {
                             self.git.write_message = text;
-                            self.git.commit_index();
+                            self.git.submit_index(false);
                         }
                         self.set_surface(Surface::Status, cx);
                     }
@@ -3742,6 +3740,9 @@ impl RootView {
                     }
                 }
             }
+        }
+        if self.input == Some(InputKind::CommitMessage) {
+            self.git.write_message.clone_from(&self.input_text);
         }
         cx.notify();
     }
@@ -4881,7 +4882,17 @@ impl RootView {
                     .py_1()
                     .text_xs()
                     .text_color(rgb(ui::muted()))
-                    .child("□ Amend last commit"),
+                    .id("workspace-amend")
+                    .gap_1()
+                    .cursor_pointer()
+                    .child(ui::checkbox(self.git.amend.is_some()))
+                    .child(commit::label("amend"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.git.toggle_amend();
+                        this.input = Some(InputKind::CommitMessage);
+                        this.input_text = this.git.write_message.clone();
+                        cx.notify();
+                    })),
             )
             .child(
                 div()
@@ -4903,26 +4914,49 @@ impl RootView {
                         cx.notify();
                     })),
             )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .px_2()
-                    .pb_2()
-                    .child(
-                        ui::button("workspace-commit-button", "Commit", true).on_click(cx.listener(|this, _, _, cx| {
-                            this.git.commit_index();
-                            cx.notify();
-                        })),
-                    )
-                    .child(
-                        ui::button("workspace-commit-push", "Commit and Push…", false).on_click(cx.listener(|this, _, _, cx| {
-                            this.git.last_write_note = Some("push: not implemented yet".to_string());
-                            cx.notify();
-                        })),
-                    ),
-            )
+            .child(self.push_controls(cx))
+            .when(self.git.push_review.is_none() && !self.git.push_running, |panel| {
+                panel.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .px_2()
+                        .pb_2()
+                        .child(
+                            ui::button(
+                                "workspace-commit-button",
+                                if self.git.amend.is_some() {
+                                    commit::label("amend.action")
+                                } else {
+                                    "Commit"
+                                },
+                                true,
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.input = None;
+                                this.git.submit_index(false);
+                                cx.notify();
+                            })),
+                        )
+                        .child(
+                            ui::button(
+                                "workspace-commit-push",
+                                if self.git.amend.is_some() {
+                                    commit::label("amend.push")
+                                } else {
+                                    "Commit and Push…"
+                                },
+                                false,
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.input = None;
+                                this.git.submit_index(true);
+                                cx.notify();
+                            })),
+                        ),
+                )
+            })
     }
 
     fn git_console_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
