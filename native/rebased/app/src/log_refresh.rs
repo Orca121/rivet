@@ -1,0 +1,228 @@
+use std::collections::{HashMap, HashSet};
+
+use super::{px, CommitSummary, GitPanel, LogTable, TableState, COMMIT_LOG_PAGE};
+
+pub(super) fn select(previous: &[usize], anchor: usize, target: usize, range: bool, toggle: bool) -> Vec<usize> {
+    let mut selected = if toggle { previous.to_vec() } else { Vec::new() };
+    if range {
+        selected.extend(anchor.min(target)..=anchor.max(target));
+        selected.sort_unstable();
+        selected.dedup();
+    } else {
+        match selected.binary_search(&target) {
+            Ok(index) => {
+                selected.remove(index);
+            }
+            Err(index) => selected.insert(index, target),
+        }
+    }
+    selected
+}
+
+#[derive(Default)]
+pub(super) struct Selection {
+    commits: Vec<String>,
+    active: Option<String>,
+    anchor: Option<String>,
+}
+
+impl Selection {
+    pub(super) fn capture(panel: &GitPanel) -> Self {
+        let oid = |index: usize| panel.commits.get(index.checked_sub(panel.log_start)?).map(|c| c.oid.clone());
+        Self {
+            commits: panel.selected_commits.iter().copied().filter_map(oid).collect(),
+            active: panel.selected.and_then(oid),
+            anchor: panel.log_anchor.and_then(oid),
+        }
+    }
+
+    pub(super) fn restore(self, panel: &mut GitPanel) {
+        let mut indices = Vec::new();
+        let mut active = None;
+        let mut anchor = None;
+        if !self.commits.is_empty() {
+            let rows: HashMap<_, _> = panel
+                .commits
+                .iter()
+                .enumerate()
+                .map(|(i, c)| (c.oid.as_str(), panel.log_start + i))
+                .collect();
+            indices.extend(self.commits.iter().filter_map(|oid| rows.get(oid.as_str()).copied()));
+            indices.sort_unstable();
+            active = self.active.as_deref().and_then(|oid| rows.get(oid).copied());
+            anchor = self.anchor.as_deref().and_then(|oid| rows.get(oid).copied());
+        }
+        if indices.is_empty() && !panel.commits.is_empty() {
+            indices.push(panel.log_start);
+        }
+        panel.load_commit_set(&indices);
+        panel.selected = active.or_else(|| indices.last().copied());
+        panel.log_anchor = anchor.or(panel.selected);
+    }
+}
+
+pub(super) fn page_start(panel: &GitPanel, total: usize) -> usize {
+    let shift = total as isize - panel.log_total as isize;
+    let last = panel.selected_commits.iter().copied().max().or(panel.selected);
+    if panel.log_start == 0 && last.is_none_or(|row| row.saturating_add_signed(shift) < COMMIT_LOG_PAGE) {
+        return 0;
+    }
+    panel.log_start.saturating_add_signed(shift).min(total.saturating_sub(1))
+}
+
+pub(super) fn restore_scroll(table: &TableState<LogTable>, panel: &GitPanel) {
+    let scroll = table.vertical_scroll_handle.0.borrow();
+    let old = &table.delegate().commits;
+    let Some(size) = scroll.last_item_size.filter(|_| !old.is_empty()) else {
+        return;
+    };
+    let height = size.contents.height / old.len() as f32;
+    let mut offset = scroll.base_handle.offset();
+    if height <= px(0.) || offset.y >= px(0.) {
+        return;
+    }
+    let rows = panel.selected_commits.iter().filter_map(|index| index.checked_sub(panel.log_start));
+    let shift = scroll_shift(old, &panel.commits, rows, -offset.y / height, size.item.height / height);
+    offset.y = (offset.y - height * shift).min(px(0.));
+    scroll.base_handle.set_offset(offset);
+}
+
+fn scroll_shift(old: &[CommitSummary], new: &[CommitSummary], selected: impl Iterator<Item = usize>, top: f32, height: f32) -> f32 {
+    if top < 1.0 || new.is_empty() {
+        return 0.0;
+    }
+    let first = top.floor() as usize;
+    let selected: HashSet<_> = selected.filter_map(|row| new.get(row).map(|c| c.oid.as_str())).collect();
+    let visible_selection = (first..old.len().min((top + height).ceil() as usize)).find(|&row| selected.contains(old[row].oid.as_str()));
+    for row in visible_selection.into_iter().chain(std::iter::once(first)) {
+        if let Some(commit) = old.get(row) {
+            if let Some(next) = new.iter().position(|other| other.oid == commit.oid) {
+                return next as f32 - row as f32;
+            }
+        }
+    }
+    0.0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{create_fixture, fixture_commit, fixture_git, RepositorySession};
+    use std::path::PathBuf;
+
+    struct TempRepo(PathBuf);
+
+    #[test]
+    fn modifier_clicks_toggle_extend_and_add_ranges() {
+        assert_eq!(select(&[1, 4], 4, 2, false, true), [1, 2, 4]);
+        assert_eq!(select(&[1, 2, 4], 4, 2, false, true), [1, 4]);
+        assert!(select(&[2], 2, 2, false, true).is_empty());
+        assert_eq!(select(&[1, 4], 4, 2, true, false), [2, 3, 4]);
+        assert_eq!(select(&[1, 4], 4, 2, true, true), [1, 2, 3, 4]);
+    }
+
+    impl Drop for TempRepo {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn fixture() -> (TempRepo, GitPanel) {
+        let repo = TempRepo(create_fixture().unwrap());
+        let mut panel = GitPanel::empty();
+        panel.session = Some(RepositorySession::open(&repo.0).unwrap());
+        panel.refresh();
+        assert_eq!(panel.log_total, 3, "{:?}", panel.error);
+        (repo, panel)
+    }
+
+    #[test]
+    fn refresh_preserves_selection_and_reverse_range_anchor_after_insert() {
+        let (repo, mut panel) = fixture();
+        panel.load_commit_set(&[0, 1]);
+        panel.selected = Some(0);
+        panel.log_anchor = Some(1);
+        let before = panel.commits.clone();
+        fixture_commit(&repo.0, "New head").unwrap();
+        panel.refresh();
+        assert_eq!(panel.selected_commits, [1, 2]);
+        assert_eq!(panel.selected, Some(1));
+        assert_eq!(panel.log_anchor, Some(2));
+        assert_eq!(panel.multi_detail[0].summary.oid, before[0].oid);
+        assert_eq!(panel.multi_detail[1].summary.oid, before[1].oid);
+    }
+
+    #[test]
+    fn refresh_counts_only_matching_commits_and_clears_empty_results() {
+        let (repo, mut panel) = fixture();
+        panel.apply_log_filter("Extend notes");
+        let selected = panel.selected_commit_oid().unwrap();
+        fixture_commit(&repo.0, "Unrelated").unwrap();
+        panel.refresh();
+        assert_eq!(panel.log_total, 1);
+        assert_eq!(panel.selected_commit_oid(), Some(selected));
+        panel.apply_log_filter("no-such-subject");
+        panel.refresh();
+        assert_eq!(panel.log_total, 0);
+        assert!(panel.selected_commits.is_empty());
+        assert!(panel.selected.is_none() && panel.log_anchor.is_none());
+        assert!(panel.detail.is_none() && panel.multi_detail.is_empty());
+        assert!(panel.diff.is_empty() && panel.diff_page.is_none());
+        panel.clear_log_filter();
+        assert_eq!(panel.log_total, 4);
+        assert_eq!(panel.selected, Some(0));
+    }
+
+    #[test]
+    fn amend_invalidates_table_and_replaces_missing_selection() {
+        let (repo, mut panel) = fixture();
+        let old = panel.selected_commit_oid().unwrap();
+        let revision = panel.log_revision;
+        fixture_git(
+            &repo.0,
+            &[
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.invalid",
+                "commit",
+                "--amend",
+                "-m",
+                "Changed",
+            ],
+        )
+        .unwrap();
+        panel.refresh();
+        assert_eq!(panel.log_total, 3);
+        assert_ne!(panel.log_revision, revision);
+        assert_ne!(panel.selected_commit_oid(), Some(old));
+        assert_eq!(panel.detail.unwrap().summary.subject, "Changed");
+    }
+
+    #[test]
+    fn refresh_follows_page_boundary_after_prepend() {
+        let mut panel = GitPanel::empty();
+        panel.log_total = COMMIT_LOG_PAGE * 2;
+        panel.selected = Some(COMMIT_LOG_PAGE - 1);
+        assert_eq!(page_start(&panel, panel.log_total + 1), 1);
+        panel.selected_commits = vec![COMMIT_LOG_PAGE - 2, COMMIT_LOG_PAGE - 1];
+        panel.selected = Some(COMMIT_LOG_PAGE - 2);
+        assert_eq!(page_start(&panel, panel.log_total + 1), 1);
+        panel.selected_commits.clear();
+        panel.log_start = COMMIT_LOG_PAGE;
+        panel.selected = Some(COMMIT_LOG_PAGE + 3);
+        assert_eq!(page_start(&panel, panel.log_total + 1), COMMIT_LOG_PAGE + 1);
+        assert_eq!(page_start(&panel, 0), 0);
+    }
+
+    #[test]
+    fn viewport_follows_visible_selection_then_first_visible_commit() {
+        let (_, panel) = fixture();
+        let old = &panel.commits;
+        let mut new = old.clone();
+        new.swap(1, 2);
+        assert_eq!(scroll_shift(old, &new, [1].into_iter(), 1.25, 2.0), -1.0);
+        assert_eq!(scroll_shift(old, &new, [0].into_iter(), 1.25, 2.0), 1.0);
+        assert_eq!(scroll_shift(old, &new, [1].into_iter(), 0.0, 3.0), 0.0);
+    }
+}

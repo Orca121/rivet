@@ -31,7 +31,10 @@ use std::time::Instant;
 
 mod github;
 mod gitlab;
+mod idea_import;
+mod log_refresh;
 mod skin;
+mod terminal;
 mod ui;
 
 use gpui::{
@@ -127,7 +130,6 @@ enum InputKind {
     GitLabComment,
     GitLabTitle,
     GitLabBody,
-    TerminalCommand,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -504,26 +506,6 @@ fn repo_index_path(repo: &Path) -> PathBuf {
 }
 
 /// Per-repository file for the bookmark list.
-fn strip_ansi(text: &str) -> String {
-    let mut result = String::with_capacity(text.len());
-    let mut chars = text.chars().peekable();
-    while let Some(character) = chars.next() {
-        if character == '\u{1b}' {
-            if chars.peek() == Some(&'[') {
-                chars.next();
-                for next in chars.by_ref() {
-                    if next.is_ascii_alphabetic() {
-                        break;
-                    }
-                }
-            }
-            continue;
-        }
-        result.push(character);
-    }
-    result
-}
-
 fn repo_bookmarks_path(repo: &Path) -> PathBuf {
     default_path()
         .parent()
@@ -644,6 +626,7 @@ fn main() {
             move |window, cx| {
                 let view = cx.new(|cx| RootView::new(session_marker.clone(), startup_note, restore_recent, cx));
                 let focus = view.read(cx).focus_handle.clone();
+                window.set_window_title("Rebased");
                 window.focus(&focus, cx);
                 view
             },
@@ -654,6 +637,9 @@ fn main() {
 }
 
 struct LogTable {
+    root: WeakEntity<RootView>,
+    selected: Vec<usize>,
+    revision: u64,
     commits: Vec<CommitSummary>,
     graph_rows: Vec<GraphRow>,
     log_start: usize,
@@ -661,6 +647,30 @@ struct LogTable {
 }
 
 impl TableDelegate for LogTable {
+    fn render_tr(&mut self, row: usize, _: &mut Window, _: &mut Context<TableState<Self>>) -> gpui::Stateful<gpui::Div> {
+        let index = self.log_start + row;
+        let selected = self.selected.binary_search(&index).is_ok();
+        let root = self.root.clone();
+        div()
+            .id(("log-row", row))
+            .when(selected, |row| row.bg(rgb(ui::selection())))
+            .on_mouse_down(MouseButton::Left, move |event, window, cx| {
+                let Some(root) = root.upgrade() else { return };
+                let range = event.modifiers.shift;
+                let toggle = event.modifiers.secondary(cx);
+                root.update(cx, |this, cx| {
+                    this.input = None;
+                    this.log_focused = true;
+                    window.focus(&this.focus_handle, cx);
+                    if range || toggle {
+                        this.change_log_selection(index, range, toggle, cx);
+                    } else if this.git.selected == Some(index) && this.git.selected_commits.len() > 1 {
+                        this.select_commit(index, cx);
+                    }
+                });
+            })
+    }
+
     fn columns_count(&self, _: &App) -> usize {
         5
     }
@@ -748,6 +758,10 @@ impl Focusable for WorkspacePanel {
 }
 
 impl BasePanel for WorkspacePanel {
+    fn closable(&self, _: &App) -> bool {
+        false
+    }
+
     fn panel_name(&self) -> &'static str {
         match self.kind {
             WorkspacePanelKind::Commit => "RivetCommit",
@@ -771,7 +785,7 @@ impl DockPanel for WorkspacePanel {
     }
 
     fn title_bar(&self, _: &App) -> bool {
-        false
+        true
     }
 }
 
@@ -828,17 +842,16 @@ struct RootView {
     detail_expanded: HashSet<String>,
     detail_selected: Option<String>,
     log_speed_search: String,
-    log_anchor: Option<usize>,
+    log_focused: bool,
     kit_dark: Option<bool>,
     log_table: Option<gpui::Entity<TableState<LogTable>>>,
-    log_table_key: String,
     log_table_subscription: Option<gpui::Subscription>,
     workspace_dock: Option<gpui::Entity<DockArea>>,
     workspace_skin: Option<Rc<DockSkin>>,
     log_popup: Option<LogPopup>,
     console_tab: usize,
-    terminal_output: Vec<String>,
-    terminal_history: Vec<String>,
+    terminal: Option<gpui::Entity<terminal::Terminal>>,
+    indexing: Option<rebased_core::CancelToken>,
     welcome_selected: usize,
     welcome_note: Option<String>,
     clone_pending_url: Option<String>,
@@ -858,13 +871,13 @@ struct RootView {
     focus_handle: FocusHandle,
     status_scroll: UniformListScrollHandle,
     untracked_scroll: UniformListScrollHandle,
-    commit_scroll: UniformListScrollHandle,
     diff_scroll: UniformListScrollHandle,
     write_diff_scroll: UniformListScrollHandle,
     merge_scroll: ScrollHandle,
 }
 impl Drop for RootView {
     fn drop(&mut self) {
+        self.cancel_indexing();
         let _ = std::fs::remove_file(&self.session_marker);
     }
 }
@@ -887,6 +900,9 @@ struct GitPanel {
     graph_rows: Vec<GraphRow>,
     log_total: usize,
     log_start: usize,
+    log_revision: u64,
+    preserve_log_view: bool,
+    log_anchor: Option<usize>,
     selected: Option<usize>,
     selected_commits: Vec<usize>,
     multi_detail: Vec<CommitDetail>,
@@ -943,6 +959,9 @@ struct GitPanel {
     project_preview: String,
     local_history: Option<LocalHistory>,
     intellij_history: Option<IntelliJHistory>,
+    imported: Option<LocalHistory>,
+    importing: bool,
+    local_path: Option<String>,
     local_revisions: Vec<FileRevision>,
     local_selected: Option<usize>,
     local_note: Option<String>,
@@ -991,6 +1010,9 @@ impl GitPanel {
             graph_rows: Vec::new(),
             log_total: 0,
             log_start: 0,
+            log_revision: 0,
+            preserve_log_view: false,
+            log_anchor: None,
             selected: None,
             selected_commits: Vec::new(),
             multi_detail: Vec::new(),
@@ -1045,6 +1067,9 @@ impl GitPanel {
             project_preview: String::new(),
             local_history: None,
             intellij_history: None,
+            imported: None,
+            importing: false,
+            local_path: None,
             local_revisions: Vec::new(),
             local_selected: None,
             local_note: None,
@@ -1088,9 +1113,12 @@ impl GitPanel {
                 panel.intellij_history = std::env::var_os("REBASED_INTELLIJ_HISTORY")
                     .map(PathBuf::from)
                     .and_then(|dir| IntelliJHistory::open(&dir).ok());
+                panel.imported = idea_import::active(&repo_history_dir(path)).unwrap_or_else(|error| {
+                    panel.local_note = Some(error);
+                    None
+                });
                 panel.snapshot_local("open");
                 panel.text_index = Some(repo_index_path(path));
-                panel.text_index_ready = panel.text_index.as_ref().is_some_and(|index| index.exists());
                 panel.bookmarks = Bookmarks::open(&repo_bookmarks_path(path)).ok();
                 let remotes = list_remotes(path).unwrap_or_default();
                 let fetch_remote = remotes.iter().find(|remote| remote.direction == "fetch");
@@ -1256,36 +1284,7 @@ impl GitPanel {
     }
 
     fn reload_log_query(&mut self) {
-        if self.log_query().is_empty() {
-            self.clear_log_filter();
-            return;
-        }
-        let Some(session) = self.session.clone() else {
-            return;
-        };
-        let query = self.log_query();
-        match session.log_query_count(&query) {
-            Ok(total) => self.log_total = total,
-            Err(error) => {
-                self.error = Some(format!("count: {error}"));
-                return;
-            }
-        }
-        match session.log_query(0, COMMIT_LOG_PAGE.min(self.log_total.max(1)), &query) {
-            Ok(commits) => {
-                self.log_start = 0;
-                self.selected = if commits.is_empty() { None } else { Some(0) };
-                self.commits = commits;
-                self.rebuild_graph_rows();
-                self.detail = None;
-                self.diff.clear();
-                self.diff_page = None;
-                if !self.commits.is_empty() {
-                    self.load_commit(0);
-                }
-            }
-            Err(error) => self.error = Some(format!("filter: {error}")),
-        }
+        self.refresh_log(false);
     }
 
     fn clear_log_filter(&mut self) {
@@ -1294,7 +1293,7 @@ impl GitPanel {
         self.log_author_filters.clear();
         self.log_since_days = None;
         self.log_paths_filter.clear();
-        self.refresh();
+        self.reload_log_query();
     }
 
     fn load_shelf(&mut self) {
@@ -1357,6 +1356,8 @@ impl GitPanel {
     fn run_search(&mut self, query: &str) {
         self.search_query = query.to_string();
         self.search_symbol_hits.clear();
+        self.search_files_hits.clear();
+        self.search_text_hits.clear();
         if self.text_index_ready {
             let Some(index) = self.text_index.clone() else {
                 return;
@@ -1485,23 +1486,14 @@ impl GitPanel {
     }
 
     /// Build the persistent text index and rerun the current query.
-    fn build_text_index(&mut self) {
-        let Some(index) = self.text_index.clone() else {
-            return;
-        };
-        let repo = self.repo_path.clone();
-        match build_text_index(&repo, &index, None) {
-            Ok(stats) => {
-                self.text_index_ready = true;
-                let query = self.search_query.clone();
-                self.run_search(&query);
-                self.text_index_note = Some(format!(
-                    "built index: {} file(s), {} skipped, {} byte(s)",
-                    stats.files, stats.skipped, stats.bytes
-                ));
-            }
-            Err(error) => self.text_index_note = Some(format!("index: {error}")),
-        }
+    fn set_indexing(&mut self, enabled: bool) {
+        self.text_index_ready = enabled && self.text_index.as_ref().is_some_and(|index| index.is_file());
+        self.text_index_note = (!enabled).then(|| "Indexing is disabled in Settings".into());
+        self.search_symbol_hits.clear();
+        self.search_text_hits.clear();
+        self.search_files_hits.clear();
+        self.search_preview.clear();
+        self.search_selected = None;
     }
 
     fn selected_commit_oid(&self) -> Option<String> {
@@ -1962,19 +1954,49 @@ impl GitPanel {
         }
     }
 
-    fn load_local(&mut self) {
-        let Some(path) = self.selected_status_path_name() else {
-            self.local_revisions.clear();
-            self.local_selected = None;
-            return;
-        };
-        let revisions = self
+    fn history_paths(&self) -> Vec<String> {
+        let mut paths: Vec<_> = self
             .local_history
-            .as_ref()
-            .map(|history| history.file_revisions(&path))
-            .unwrap_or_default();
-        self.local_revisions = revisions;
-        self.local_selected = if self.local_revisions.is_empty() { None } else { Some(0) };
+            .iter()
+            .chain(self.imported.iter())
+            .flat_map(|history| history.paths())
+            .map(str::to_owned)
+            .collect();
+        paths.sort_unstable();
+        paths.dedup();
+        paths
+    }
+
+    fn move_history_path(&mut self, delta: isize) {
+        let paths = self.history_paths();
+        if paths.is_empty() {
+            return;
+        }
+        let current = paths.iter().position(|path| Some(path) == self.local_path.as_ref()).unwrap_or(0);
+        let next = (current as isize + delta).rem_euclid(paths.len() as isize) as usize;
+        self.local_path = Some(paths[next].clone());
+        self.load_local();
+    }
+
+    fn load_local(&mut self) {
+        if self.local_path.is_none() {
+            self.local_path = self.selected_status_path_name().or_else(|| self.history_paths().into_iter().next());
+        }
+        self.local_revisions.clear();
+        self.local_selected = None;
+        let Some(path) = &self.local_path else { return };
+        if let Some(history) = &self.local_history {
+            self.local_revisions = history.file_revisions(path);
+        }
+        if let Some(imported) = &self.imported {
+            self.local_revisions
+                .extend(imported.file_revisions(path).into_iter().map(|mut revision| {
+                    revision.blob = revision.blob.map(|id| format!("idea:{id}"));
+                    revision
+                }));
+            self.local_revisions.sort_by_key(|item| std::cmp::Reverse(item.timestamp_ms));
+        }
+        self.local_selected = (!self.local_revisions.is_empty()).then_some(0);
     }
 
     fn revert_local(&mut self) {
@@ -1989,17 +2011,25 @@ impl GitPanel {
             return;
         };
         let repo = self.repo_path.clone();
-        let result = self
-            .local_history
-            .as_ref()
-            .map(|history| history.revert_file(&repo, &revision.path, &blob))
-            .unwrap_or_else(|| Err("local history is not open".to_string()));
+        let result = (|| {
+            let native = self.local_history.as_mut().ok_or("Local history is not open")?;
+            native.snapshot_paths(&repo, std::slice::from_ref(&revision.path), "before revert")?;
+            if let Some(id) = blob.strip_prefix("idea:") {
+                self.imported
+                    .as_ref()
+                    .ok_or("Imported history is disabled")?
+                    .revert_file(&repo, &revision.path, id)?;
+            } else {
+                native.revert_file(&repo, &revision.path, &blob)?;
+            }
+            native.snapshot_paths(&repo, std::slice::from_ref(&revision.path), "revert")?;
+            Ok::<_, String>(())
+        })();
         self.local_note = Some(match result {
             Ok(()) => format!("reverted {} to snapshot {}", revision.path, revision.snapshot),
             Err(error) => format!("revert: {error}"),
         });
         self.refresh();
-        self.snapshot_local("revert");
         self.load_local();
     }
 
@@ -2125,17 +2155,34 @@ impl GitPanel {
             }
             Err(error) => self.error = Some(format!("status: {error}")),
         }
-        self.log_total = session.commit_count_fast().unwrap_or(0);
-        if self.log_total == 0 {
-            self.commits.clear();
-            self.log_start = 0;
-            self.selected = None;
-            self.detail = None;
-            self.diff.clear();
+        self.refresh_log(true);
+    }
+
+    fn refresh_log(&mut self, preserve: bool) {
+        let Some(session) = &self.session else {
             return;
-        }
-        if self.load_log_page(0) {
-            self.load_commit(0);
+        };
+        let query = self.log_query();
+        let count = if query.is_empty() {
+            session.commit_count_fast()
+        } else {
+            session.log_query_count(&query)
+        };
+        let total = match count {
+            Ok(total) => total,
+            Err(error) => {
+                self.error = Some(format!("count: {error}"));
+                return;
+            }
+        };
+        let (start, selection) = if preserve {
+            (log_refresh::page_start(self, total), log_refresh::Selection::capture(self))
+        } else {
+            (0, log_refresh::Selection::default())
+        };
+        if self.load_log_page(start, total) {
+            self.preserve_log_view = preserve;
+            selection.restore(self);
         }
     }
 
@@ -2143,15 +2190,12 @@ impl GitPanel {
     ///
     /// The method returns false when the Git read fails. The caller keeps the
     /// current page in that case.
-    fn load_log_page(&mut self, start: usize) -> bool {
+    fn load_log_page(&mut self, start: usize, total: usize) -> bool {
         let Some(session) = self.session.clone() else {
             return false;
         };
-        if self.log_total == 0 {
-            return false;
-        }
-        let start = start.min(self.log_total - 1);
-        let limit = page_limit_for(self.log_total, start, COMMIT_LOG_PAGE);
+        let start = start.min(total.saturating_sub(1));
+        let limit = page_limit_for(total, start, COMMIT_LOG_PAGE);
         let query = self.log_query();
         let result = if query.is_empty() {
             session.log(start, limit)
@@ -2163,6 +2207,9 @@ impl GitPanel {
                 self.commits = commits;
                 self.rebuild_graph_rows();
                 self.log_start = start;
+                self.log_total = total;
+                self.log_revision += 1;
+                self.preserve_log_view = false;
                 true
             }
             Err(error) => {
@@ -2185,7 +2232,7 @@ impl GitPanel {
     fn ensure_loaded(&mut self, index: usize) -> bool {
         if index < self.log_start || index >= self.log_start.saturating_add(self.commits.len()) {
             let start = page_start_for(index, COMMIT_LOG_PAGE);
-            return self.load_log_page(start);
+            return self.load_log_page(start, self.log_total);
         }
         true
     }
@@ -2198,22 +2245,24 @@ impl GitPanel {
                 self.selected = None;
                 self.selected_commits.clear();
                 self.multi_detail.clear();
+                self.detail = None;
+                self.diff.clear();
+                self.diff_page = None;
             }
             return;
         }
         let Some(session) = self.session.clone() else {
             return;
         };
-        let mut details = Vec::new();
-        for index in indices.iter().take(50) {
-            self.ensure_loaded(*index);
-            let Some(summary) = self.commits.get(index.saturating_sub(self.log_start)).cloned() else {
-                continue;
-            };
-            if let Ok(detail) = session.commit_detail(&summary.oid) {
-                details.push(detail);
-            }
-        }
+        let summaries: Vec<_> = indices
+            .iter()
+            .take(50)
+            .filter_map(|index| self.commits.get(index.checked_sub(self.log_start)?))
+            .collect();
+        let details = session.selected_details(&summaries).unwrap_or_else(|error| {
+            self.error = Some(format!("Selected commits: {error}"));
+            Vec::new()
+        });
         self.selected = indices.last().copied();
         self.selected_commits = indices.to_vec();
         self.detail = details.first().cloned();
@@ -2730,6 +2779,7 @@ fn fixture_commit(dir: &Path, message: &str) -> Result<(), String> {
 
 fn fixture_git(dir: &Path, args: &[&str]) -> Result<(), String> {
     let output = Command::new("git")
+        .env("GIT_OPTIONAL_LOCKS", "0")
         .arg("-C")
         .arg(dir)
         .args(args)
@@ -2746,38 +2796,23 @@ fn fixture_git(dir: &Path, args: &[&str]) -> Result<(), String> {
 }
 
 impl RootView {
-    fn run_terminal(&mut self, command: &str) {
-        let command = command.trim();
-        if command.is_empty() {
-            return;
+    fn ensure_terminal(&mut self, cx: &mut Context<Self>) -> gpui::Entity<terminal::Terminal> {
+        if self.terminal.as_ref().is_none_or(|terminal| terminal.read(cx).exited()) {
+            let path = self.git.repo_path.clone();
+            self.terminal = Some(cx.new(|cx| terminal::Terminal::new(path, cx)));
         }
-        self.terminal_output.push(format!("$ {command}"));
-        self.terminal_history.push(command.to_string());
-        #[cfg(windows)]
-        let child = Command::new("cmd").args(["/C", command]).current_dir(&self.git.repo_path).output();
-        #[cfg(not(windows))]
-        let child = Command::new("sh").args(["-lc", command]).current_dir(&self.git.repo_path).output();
-        match child {
-            Ok(output) => {
-                let text = format!(
-                    "{}{}",
-                    String::from_utf8_lossy(&output.stdout),
-                    String::from_utf8_lossy(&output.stderr)
-                );
-                for line in strip_ansi(&text).lines().take(200) {
-                    self.terminal_output.push(line.to_string());
-                }
-                if !output.status.success() {
-                    self.terminal_output.push(format!("exit: {}", output.status));
-                }
-            }
-            Err(error) => self.terminal_output.push(format!("terminal: {error}")),
+        self.terminal.clone().expect("terminal initialized")
+    }
+
+    fn show_console_tab(&mut self, tab: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.console_tab = tab;
+        if tab == 2 {
+            let terminal = self.ensure_terminal(cx);
+            window.focus(&terminal.read(cx).focus_handle(cx), cx);
+        } else {
+            window.focus(&self.focus_handle, cx);
         }
-        if self.terminal_output.len() > 400 {
-            let excess = self.terminal_output.len() - 400;
-            self.terminal_output.drain(0..excess);
-        }
-        self.console_tab = 2;
+        cx.notify();
     }
 
     fn new(session_marker: PathBuf, startup_note: Option<String>, restore_recent: bool, cx: &mut Context<Self>) -> Self {
@@ -2802,7 +2837,7 @@ impl RootView {
         if resolved.is_none() && std::env::var_os("REBASED_FIXTURE").is_some() {
             resolved = create_fixture().ok();
         }
-        let (git, surface) = match resolved {
+        let (mut git, surface) = match resolved {
             Some(path) => {
                 settings.push_recent(path.clone());
                 settings.save(&settings_path).ok();
@@ -2810,6 +2845,7 @@ impl RootView {
             }
             None => (GitPanel::empty(), Surface::Welcome),
         };
+        git.set_indexing(settings.enable_indexing);
         let log_layout = if settings.log_in_editor {
             LogLayout::EditorArea
         } else {
@@ -2843,17 +2879,16 @@ impl RootView {
             detail_expanded: HashSet::new(),
             detail_selected: None,
             log_speed_search: String::new(),
-            log_anchor: None,
+            log_focused: false,
             kit_dark: None,
             log_table: None,
-            log_table_key: String::new(),
             log_table_subscription: None,
             workspace_dock: None,
             workspace_skin: None,
             log_popup: None,
             console_tab: 1,
-            terminal_output: vec!["Terminal — click the Terminal tab, then type a command".to_string()],
-            terminal_history: Vec::new(),
+            terminal: None,
+            indexing: None,
             welcome_selected: 0,
             welcome_note: None,
             clone_pending_url: None,
@@ -2873,13 +2908,15 @@ impl RootView {
             focus_handle: cx.focus_handle(),
             status_scroll: UniformListScrollHandle::new(),
             untracked_scroll: UniformListScrollHandle::new(),
-            commit_scroll: UniformListScrollHandle::new(),
             diff_scroll: UniformListScrollHandle::new(),
             write_diff_scroll: UniformListScrollHandle::new(),
             merge_scroll: ScrollHandle::new(),
         };
         if let Some(command) = std::env::var_os("REBASED_TERMINAL_COMMAND") {
-            view.run_terminal(&command.to_string_lossy());
+            view.console_tab = 2;
+            view.surface = Surface::Status;
+            view.ensure_terminal(cx)
+                .update(cx, |term, cx| term.write(format!("{}\r", command.to_string_lossy()).as_bytes(), cx));
         }
         view
     }
@@ -2938,8 +2975,99 @@ impl RootView {
         cx.notify();
     }
 
+    fn cancel_indexing(&mut self) {
+        if let Some(token) = self.indexing.take() {
+            token.cancel();
+        }
+    }
+
+    fn start_indexing(&mut self, incremental: bool, cx: &mut Context<Self>) {
+        if !self.settings.enable_indexing || self.indexing.is_some() {
+            return;
+        }
+        let Some(index) = self.git.text_index.clone() else { return };
+        let repo = self.git.repo_path.clone();
+        let token = rebased_core::CancelToken::new();
+        self.indexing = Some(token.clone());
+        self.git.text_index_note = Some("Updating index...".into());
+        cx.spawn(async move |this, cx| {
+            let cancel = token.clone();
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    if incremental {
+                        rebased_core::text_index::refresh_text_index(&repo, &index, Some(&cancel))
+                    } else {
+                        build_text_index(&repo, &index, Some(&cancel))
+                    }
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if token.is_cancelled() {
+                    return;
+                }
+                this.indexing = None;
+                match result {
+                    Ok(stats) => {
+                        this.git.text_index_ready = true;
+                        this.git.text_index_note =
+                            Some(format!("{} files, {} reused, {} skipped", stats.files, stats.reused, stats.skipped));
+                        if this.surface == Surface::Search {
+                            let query = this.git.search_query.clone();
+                            this.git.run_search(&query);
+                        }
+                    }
+                    Err(error) => this.git.text_index_note = Some(format!("Index: {error}")),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn toggle_history_import(&mut self, cx: &mut Context<Self>) {
+        if self.git.importing || self.git.session.is_none() {
+            return;
+        }
+        let repo = self.git.repo_path.clone();
+        let base = repo_history_dir(&repo);
+        self.git.importing = true;
+        self.git.local_note = Some("Checking IntelliJ history...".into());
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let path = repo.clone();
+            let result = cx
+                .background_executor()
+                .spawn(async move { idea_import::toggle(&base, &path) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.git.repo_path != repo {
+                    return;
+                }
+                this.git.importing = false;
+                this.git.local_note = Some(match result {
+                    Ok(imported) => {
+                        let note = imported.as_ref().map_or_else(
+                            || "Import disabled. Native history is unchanged.".to_owned(),
+                            |history| format!("{} verified IntelliJ revisions", history.snapshots().len()),
+                        );
+                        this.git.imported = imported;
+                        this.git.local_path = None;
+                        this.git.load_local();
+                        note
+                    }
+                    Err(error) => format!("Import: {error}"),
+                });
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     fn set_surface(&mut self, surface: Surface, cx: &mut Context<Self>) {
         self.surface = surface;
+        self.log_focused = surface == Surface::CommitLog;
         if surface != Surface::Commit {
             self.input = None;
             self.input_text.clear();
@@ -2958,13 +3086,19 @@ impl RootView {
             Surface::History => self.git.load_file_history(),
             Surface::Shelf => self.git.load_shelf(),
             Surface::Search => {
+                if self.git.text_index_ready {
+                    self.start_indexing(true, cx);
+                }
                 self.input = Some(InputKind::SearchQuery);
                 self.input_text = self.git.search_query.clone();
                 self.git.load_search_preview();
             }
             Surface::Rebase => self.git.load_rebase(),
             Surface::Project => self.git.load_project(),
-            Surface::LocalHistory => self.git.load_local(),
+            Surface::LocalHistory => {
+                self.git.local_path = None;
+                self.git.load_local();
+            }
             Surface::Bookmarks => self.git.load_bookmark_preview(),
             Surface::Tags => self.git.load_tags(),
             Surface::GitHub => self.git.load_github(),
@@ -2983,16 +3117,25 @@ impl RootView {
     /// move the selection. Enter opens the selected item. On Branches, `n`
     /// starts a new branch name. On Settings, Space toggles the selected row.
     /// Escape returns to the parent surface.
-    fn handle_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+    fn handle_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let modifiers = event.keystroke.modifiers;
         if event.keystroke.key == "f2" || (modifiers.control && event.keystroke.key == "t") {
-            self.console_tab = 2;
-            self.input = Some(InputKind::TerminalCommand);
-            self.input_text.clear();
-            cx.notify();
+            if self
+                .terminal
+                .as_ref()
+                .is_some_and(|term| term.read(cx).focus_handle(cx).is_focused(window))
+            {
+                window.focus(&self.focus_handle, cx);
+            } else {
+                if self.surface != Surface::Status {
+                    self.set_surface(Surface::Status, cx);
+                }
+                self.show_console_tab(2, window, cx);
+            }
             return;
         }
-        if modifiers.control && self.surface == Surface::CommitLog && event.keystroke.key == "a" {
+        let log_active = self.surface == Surface::CommitLog || (self.surface == Surface::Status && self.log_focused);
+        if modifiers.secondary(cx) && log_active && self.input.is_none() && event.keystroke.key == "a" {
             self.select_all_log(cx);
             return;
         }
@@ -3012,7 +3155,7 @@ impl RootView {
             cx.notify();
             return;
         }
-        if self.surface == Surface::CommitLog {
+        if log_active {
             let key = event.keystroke.key.as_str();
             if key == "/" || key == "slash" || key == "oem_2" {
                 self.log_speed_search.clear();
@@ -3032,7 +3175,7 @@ impl RootView {
                 return;
             }
         }
-        if modifiers.shift && self.surface == Surface::CommitLog && matches!(event.keystroke.key.as_str(), "up" | "down") {
+        if modifiers.shift && log_active && matches!(event.keystroke.key.as_str(), "up" | "down") {
             self.extend_log_selection(if event.keystroke.key == "down" { 1 } else { -1 }, cx);
             return;
         }
@@ -3141,8 +3284,8 @@ impl RootView {
             }
             "up" | "k" => self.move_selection(-1, cx),
             "down" | "j" => self.move_selection(1, cx),
-            "left" if self.surface == Surface::CommitLog => self.select_log_related(true, cx),
-            "right" if self.surface == Surface::CommitLog => self.select_log_related(false, cx),
+            "left" if log_active => self.select_log_related(true, cx),
+            "right" if log_active => self.select_log_related(false, cx),
             "home" => self.jump_selection(false, cx),
             "end" => self.jump_selection(true, cx),
             "pageup" => match self.surface {
@@ -3157,7 +3300,7 @@ impl RootView {
             },
             "enter" => match self.surface {
                 Surface::Welcome => self.open_selected_recent(cx),
-                Surface::CommitLog => {
+                Surface::CommitLog | Surface::Status if log_active => {
                     if let Some(index) = self.git.selected {
                         self.git.load_commit(index);
                         if let Some(page) = self.git.diff_page.as_mut() {
@@ -3258,13 +3401,18 @@ impl RootView {
                 self.git.run_rebase();
                 cx.notify();
             }
+            "i" if self.surface == Surface::LocalHistory => self.toggle_history_import(cx),
+            "left" | "right" if self.surface == Surface::LocalHistory => {
+                self.git.move_history_path(if event.keystroke.key == "left" { -1 } else { 1 });
+                cx.notify();
+            }
             "s" if self.surface == Surface::LocalHistory => {
                 self.git.snapshot_local("manual");
                 self.git.load_local();
                 cx.notify();
             }
             "i" if self.surface == Surface::Search => {
-                self.git.build_text_index();
+                self.start_indexing(false, cx);
                 cx.notify();
             }
             "c" if self.surface == Surface::GitHub => {
@@ -3488,12 +3636,6 @@ impl RootView {
                         }
                         cx.notify();
                     }
-                    Some(InputKind::TerminalCommand) => {
-                        if !text.is_empty() {
-                            self.run_terminal(&text);
-                        }
-                        cx.notify();
-                    }
                     Some(InputKind::GitLabComment) => {
                         if !text.is_empty() {
                             self.git.comment_selected_mr(&text);
@@ -3598,7 +3740,13 @@ impl RootView {
 
     /// Open a repository path and remember it in the recent list.
     fn open_repository(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        self.terminal = None;
+        self.console_tab = 1;
+        self.cancel_indexing();
         self.git = GitPanel::open(&path, "recent");
+        self.git.set_indexing(self.settings.enable_indexing);
+        self.log_table = None;
+        self.log_table_subscription = None;
         self.settings.push_recent(path);
         let _ = self.settings.save(&self.settings_path);
         self.set_surface(Surface::Status, cx);
@@ -3767,7 +3915,11 @@ impl RootView {
                 };
             }
             1 => self.settings.store_project_settings = !self.settings.store_project_settings,
-            2 => self.settings.enable_indexing = !self.settings.enable_indexing,
+            2 => {
+                self.cancel_indexing();
+                self.settings.enable_indexing = !self.settings.enable_indexing;
+                self.git.set_indexing(self.settings.enable_indexing);
+            }
             3 => self.settings.theme = self.settings.theme.next(),
             _ => {}
         }
@@ -3802,7 +3954,7 @@ impl RootView {
 
     fn move_selection(&mut self, delta: isize, cx: &mut Context<Self>) {
         match self.surface {
-            Surface::Status => {
+            Surface::Status if !self.log_focused => {
                 if self.git.status.is_empty() {
                     return;
                 }
@@ -3812,7 +3964,7 @@ impl RootView {
                 self.status_scroll.scroll_to_item(next, ScrollStrategy::Center);
                 cx.notify();
             }
-            Surface::CommitLog => {
+            Surface::CommitLog | Surface::Status => {
                 if self.git.log_total == 0 {
                     return;
                 }
@@ -3961,7 +4113,7 @@ impl RootView {
 
     fn jump_selection(&mut self, to_end: bool, cx: &mut Context<Self>) {
         match self.surface {
-            Surface::Status => {
+            Surface::Status if !self.log_focused => {
                 if self.git.status.is_empty() {
                     return;
                 }
@@ -3970,7 +4122,7 @@ impl RootView {
                 self.status_scroll.scroll_to_item(index, ScrollStrategy::Center);
                 cx.notify();
             }
-            Surface::CommitLog => {
+            Surface::CommitLog | Surface::Status => {
                 if self.git.log_total == 0 {
                     return;
                 }
@@ -4144,22 +4296,25 @@ impl RootView {
         }
     }
 
+    fn change_log_selection(&mut self, target: usize, range: bool, toggle: bool, cx: &mut Context<Self>) {
+        let anchor = self.git.log_anchor.or(self.git.selected).unwrap_or(target);
+        let indices = log_refresh::select(&self.git.selected_commits, anchor, target, range, toggle);
+        self.git.load_commit_set(&indices);
+        if indices.binary_search(&target).is_ok() {
+            self.git.selected = Some(target);
+        }
+        self.git.log_anchor = if range { Some(anchor) } else { self.git.selected };
+        self.reveal_log_selection(cx);
+    }
+
     fn extend_log_selection(&mut self, delta: isize, cx: &mut Context<Self>) {
         if self.git.commits.is_empty() {
             return;
         }
-        let anchor = self.log_anchor.unwrap_or_else(|| self.git.selected.unwrap_or(self.git.log_start));
-        let current = self.git.selected.unwrap_or(anchor) as isize;
-        let first = self.git.log_start as isize;
-        let last = (self.git.log_start + self.git.commits.len() - 1) as isize;
-        let target = (current + delta).clamp(first, last) as usize;
-        let (start, end) = if anchor <= target { (anchor, target) } else { (target, anchor) };
-        let indices: Vec<usize> = (start..=end).collect();
-        self.git.load_commit_set(&indices);
-        let row = target.saturating_sub(self.git.log_start);
-        self.git.selected = Some(target);
-        self.commit_scroll.scroll_to_item(row, ScrollStrategy::Center);
-        cx.notify();
+        let first = self.git.log_start;
+        let last = first + self.git.commits.len() - 1;
+        let target = self.git.selected.unwrap_or(first).saturating_add_signed(delta).clamp(first, last);
+        self.change_log_selection(target, true, false, cx);
     }
 
     fn select_all_log(&mut self, cx: &mut Context<Self>) {
@@ -4168,26 +4323,25 @@ impl RootView {
         }
         let indices: Vec<usize> = (self.git.log_start..self.git.log_start + self.git.commits.len()).collect();
         self.git.load_commit_set(&indices);
-        self.git.selected = indices.last().copied();
-        self.log_anchor = indices.first().copied();
-        let row = self.git.commits.len().saturating_sub(1);
-        self.commit_scroll.scroll_to_item(row, ScrollStrategy::Center);
+        self.git.log_anchor = indices.first().copied();
         cx.notify();
     }
 
     fn select_commit(&mut self, index: usize, cx: &mut Context<Self>) {
-        self.log_anchor = Some(index);
         self.git.load_commit(index);
-        if let Some(table) = &self.log_table {
-            let row = index.saturating_sub(self.git.log_start);
-            table.update(cx, |state, cx| {
-                if state.selected_row() != Some(row) {
-                    state.set_selected_row(row, cx);
+        self.git.log_anchor = self.git.selected;
+        self.reveal_log_selection(cx);
+    }
+
+    fn reveal_log_selection(&self, cx: &mut Context<Self>) {
+        if let (Some(table), Some(selected)) = (&self.log_table, self.git.selected) {
+            let state = table.read(cx);
+            if state.delegate().revision == self.git.log_revision {
+                if let Some(row) = selected.checked_sub(self.git.log_start) {
+                    state.vertical_scroll_handle.scroll_to_item(row, ScrollStrategy::Top);
                 }
-            });
+            }
         }
-        let row = index.saturating_sub(self.git.log_start);
-        self.commit_scroll.scroll_to_item(row, ScrollStrategy::Center);
         cx.notify();
     }
 
@@ -4634,15 +4788,21 @@ impl RootView {
         div()
             .flex()
             .flex_col()
-            .w(px(self.commit_pane_width))
-            .flex_none()
+            .when(self.workspace_dock.is_some(), |view| view.w_full().min_w_0())
+            .when(self.workspace_dock.is_none(), |view| {
+                view.w(px(self.commit_pane_width))
+                    .flex_none()
+                    .child(ui::tool_window_header("Commit", "icons/commit.svg"))
+            })
             .h_full()
-            .bg(rgb(ui::panel()))
-            .child(
-                ui::tool_window_header("Commit", "icons/commit.svg")
-                    .child(div().text_color(rgb(ui::muted())).child("↻"))
-                    .child(div().text_color(rgb(ui::muted())).child("⇅")),
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| {
+                    this.log_focused = false;
+                    window.focus(&this.focus_handle, cx);
+                }),
             )
+            .bg(rgb(ui::panel()))
             .child(ui::separator(true))
             .child(
                 div()
@@ -4736,8 +4896,8 @@ impl RootView {
         div()
             .flex()
             .flex_col()
-            .h(px(150.0))
-            .flex_none()
+            .when(self.surface == Surface::Status, |view| view.h_full().min_h_0())
+            .when(self.surface != Surface::Status, |view| view.h(px(150.0)).flex_none())
             .bg(rgb(ui::panel()))
             .child(ui::separator(true))
             .child(
@@ -4752,40 +4912,26 @@ impl RootView {
                         "console-tab-git",
                         "Git",
                         self.console_tab == 0,
-                        cx.listener(|this, _, _, cx| {
-                            this.console_tab = 0;
-                            cx.notify();
-                        }),
+                        cx.listener(|this, _, window, cx| this.show_console_tab(0, window, cx)),
                     ))
                     .child(ui::tab(
                         "console-tab-console",
                         "Console",
                         self.console_tab == 1,
-                        cx.listener(|this, _, _, cx| {
-                            this.console_tab = 1;
-                            cx.notify();
-                        }),
+                        cx.listener(|this, _, window, cx| this.show_console_tab(1, window, cx)),
                     ))
                     .child(ui::tab(
                         "console-tab-terminal",
                         "Terminal",
                         self.console_tab == 2,
-                        cx.listener(|this, _, _, cx| {
-                            this.console_tab = 2;
-                            this.input = Some(InputKind::TerminalCommand);
-                            this.input_text.clear();
-                            cx.notify();
-                        }),
+                        cx.listener(|this, _, window, cx| this.show_console_tab(2, window, cx)),
                     ))
                     .child(div().flex_1())
                     .child(ui::icon_button(
                         "console-more",
                         "icons/more.svg",
                         false,
-                        cx.listener(|this, _, _, cx| {
-                            this.console_tab = (this.console_tab + 1) % 3;
-                            cx.notify();
-                        }),
+                        cx.listener(|this, _, window, cx| this.show_console_tab((this.console_tab + 1) % 3, window, cx)),
                     )),
             )
             .child(ui::separator(true))
@@ -4799,11 +4945,7 @@ impl RootView {
                     .text_xs()
                     .text_color(rgb(ui::fg()))
                     .child(if self.console_tab == 2 {
-                        let mut body = div().flex().flex_col().gap_1();
-                        for line in &self.terminal_output {
-                            body = body.child(line.clone());
-                        }
-                        body.into_any_element()
+                        div().size_full().min_h_0().children(self.terminal.clone()).into_any_element()
                     } else if self.console_tab == 1 {
                         div()
                             .child(format!("$ git status --porcelain  ({branch})"))
@@ -5709,7 +5851,7 @@ impl RootView {
     }
 
     fn local_history_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let path = self.git.selected_status_path_name().unwrap_or_default();
+        let path = self.git.local_path.clone().unwrap_or_default();
         let revisions = &self.git.local_revisions;
         let list = uniform_list(
             "local-history-revisions",
@@ -5758,7 +5900,7 @@ impl RootView {
                 div()
                     .text_xs()
                     .text_color(rgb(ui::muted()))
-                    .child("Up/Down selects · Enter reverts · s snapshots current changes · Esc back"),
+                    .child("Left/Right changes file | Up/Down selects | Enter reverts | S snapshots | I imports or toggles IntelliJ history | Esc back"),
             )
             .child(div().text_xs().text_color(rgb(ui::muted())).child(note))
             .child(div().text_xs().text_color(rgb(ui::muted())).child({
@@ -6004,7 +6146,6 @@ impl RootView {
                         .child(self.git.github_note.clone().unwrap_or_default()),
                 );
         let placeholder = match self.input {
-            Some(InputKind::TerminalCommand) => "Terminal command, then Enter",
             Some(InputKind::GitLabComment) => "Type a merge request comment, then Enter",
             Some(InputKind::GitLabTitle) => "Merge request title, then Enter",
             Some(InputKind::GitLabBody) => "Merge request body, then Enter (empty is allowed)",
@@ -7301,34 +7442,66 @@ impl Focusable for RootView {
 
 impl RootView {
     fn sync_log_table(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let key = format!(
-            "{}:{}:{}:{}:{:?}:{:?}:{:?}",
-            self.git.log_start,
-            self.git.commits.len(),
-            self.git.log_total,
-            self.git.log_filter.clone().unwrap_or_default(),
-            self.git.log_branch_filters,
-            self.git.log_author_filters,
-            self.git.log_paths_filter
-        );
-        if self.log_table_key == key && self.log_table.is_some() {
-            return;
+        let head = self
+            .git
+            .branches
+            .iter()
+            .find(|branch| branch.current)
+            .map_or("", |branch| branch.name.as_str());
+        let row = self.git.selected.and_then(|index| index.checked_sub(self.git.log_start));
+        if let Some(table) = &self.log_table {
+            let state = table.read(cx);
+            let current = state.delegate();
+            if current.revision == self.git.log_revision && current.head_branch == head {
+                if current.selected != self.git.selected_commits || state.selected_row() != row {
+                    table.update(cx, |state, cx| {
+                        state.delegate_mut().selected.clone_from(&self.git.selected_commits);
+                        if state.selected_row() != row {
+                            match row {
+                                Some(row) => state.set_selected_row(row, cx),
+                                None => state.clear_selection(cx),
+                            }
+                        }
+                        cx.notify();
+                    });
+                }
+                return;
+            }
         }
         let delegate = LogTable {
+            root: cx.entity().downgrade(),
+            selected: self.git.selected_commits.clone(),
+            revision: self.git.log_revision,
             commits: self.git.commits.clone(),
             graph_rows: self.git.graph_rows.clone(),
             log_start: self.git.log_start,
-            head_branch: self
-                .git
-                .branches
-                .iter()
-                .find(|branch| branch.current)
-                .map(|branch| branch.name.clone())
-                .unwrap_or_default(),
+            head_branch: head.to_owned(),
         };
-        let table = cx.new(|cx| TableState::new(delegate, window, cx));
-        if let Some(selected) = self.git.selected {
-            let row = selected.saturating_sub(self.git.log_start);
+        let selected = row;
+        if let Some(table) = &self.log_table {
+            table.update(cx, |state, cx| {
+                let preserve = self.git.preserve_log_view || state.delegate().revision == delegate.revision;
+                if preserve {
+                    log_refresh::restore_scroll(state, &self.git);
+                }
+                *state.delegate_mut() = delegate;
+                if state.selected_row() != selected {
+                    match selected {
+                        Some(row) => state.set_selected_row(row, cx),
+                        None => state.clear_selection(cx),
+                    }
+                }
+                if !preserve || state.delegate().commits.is_empty() {
+                    state
+                        .vertical_scroll_handle
+                        .scroll_to_item_strict(selected.unwrap_or(0), ScrollStrategy::Top);
+                }
+                cx.notify();
+            });
+            return;
+        }
+        let table = cx.new(|cx| TableState::new(delegate, window, cx).select_on_modifier_click(false));
+        if let Some(row) = selected {
             table.update(cx, |state, cx| state.set_selected_row(row, cx));
         }
         self.log_table_subscription = Some(cx.subscribe_in(&table, window, |this, _, event, _, cx| {
@@ -7337,11 +7510,13 @@ impl RootView {
                 if this.git.selected != Some(global) {
                     this.select_commit(global, cx);
                 }
-                this.surface = Surface::CommitLog;
+            } else if let TableEvent::DoubleClickedRow(row) = event {
+                let global = this.git.log_start + *row;
+                this.select_commit(global, cx);
+                this.set_surface(Surface::CommitDiff, cx);
             }
         }));
         self.log_table = Some(table);
-        self.log_table_key = key;
     }
 }
 
@@ -7403,7 +7578,7 @@ impl Render for RootView {
             .text_color(rgb(ui::fg()))
             .font_family(ui::FONT_UI)
             .track_focus(&self.focus_handle)
-            .on_key_down(cx.listener(|this, event, _, cx| this.handle_key(event, cx)))
+            .on_key_down(cx.listener(|this, event, window, cx| this.handle_key(event, window, cx)))
             .child(self.shell_top_bar(cx))
             .child(
                 div()
@@ -7430,9 +7605,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn strips_terminal_escape_sequences() {
-        assert_eq!(strip_ansi("\u{1b}[31mred\u{1b}[0m plain"), "red plain");
-        assert_eq!(strip_ansi("no escapes"), "no escapes");
+    fn disabled_index_does_not_read_a_persisted_index() {
+        let mut git = GitPanel::empty();
+        git.text_index = Some(std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml"));
+        git.set_indexing(true);
+        assert!(git.text_index_ready);
+        git.set_indexing(false);
+        assert!(!git.text_index_ready);
+        assert!(git.text_index_note.is_some());
     }
 
     #[test]

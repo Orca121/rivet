@@ -192,7 +192,6 @@ impl AssetSource for Assets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
         let bytes: Option<&'static [u8]> = match path {
             "logo.svg" => Some(include_bytes!("../assets/logo.svg")),
-            "icons/logo-mark.svg" => Some(include_bytes!("../assets/icons/logo-mark.svg")),
             "icons/vcs.svg" => Some(include_bytes!("../assets/icons/vcs.svg")),
             "icons/project.svg" => Some(include_bytes!("../assets/icons/project.svg")),
             "icons/branch.svg" => Some(include_bytes!("../assets/icons/branch.svg")),
@@ -228,24 +227,9 @@ pub fn load_fonts(cx: &mut App) {
     ]);
 }
 
-/// The product mark: an accent square with the branch glyph.
+/// The Rebased application icon.
 pub fn logo(size: f32) -> impl IntoElement {
-    div()
-        .w(px(size))
-        .h(px(size))
-        .flex_none()
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(size * 0.22))
-        .bg(rgb(accent()))
-        .child(
-            svg()
-                .path("icons/logo-mark.svg")
-                .w(px(size * 0.62))
-                .h(px(size * 0.62))
-                .text_color(rgb(0xffffff)),
-        )
+    gpui::img("logo.svg").w(px(size)).h(px(size)).flex_none()
 }
 
 /// A 16 px icon from the embedded IntelliJ New UI set.

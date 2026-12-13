@@ -4,6 +4,15 @@ This workspace is the native rewrite of Rebased. It stays under
 `native/rebased/` and does not change the original IntelliJ or Rebased code.
 The original JVM application remains the default release until M6.
 
+## UI reference
+
+Use the original Rebased application as the reference for JetBrains New UI
+appearance and behavior. Keep its product-specific defaults, including the
+Log in the editor area. Compare layout, spacing, icons and typography in both
+themes. Check keyboard shortcuts, focus, selection and scroll position during
+the same workflow in both applications. Use GPUI Kit components with the
+Rebased theme and interaction rules.
+
 ## Crate map
 
 - `core` has no UI dependency. It holds the Git CLI adapter, the repository
@@ -12,9 +21,26 @@ The original JVM application remains the default release until M6.
 - `app` renders the GPUI surfaces: welcome and clone, status, log, commit,
   diff, merge, branches, stash, shelf, blame, file history, search, rebase,
   project view, local history, bookmarks, tags, credentials, settings, multi
-  repository, GitHub pull requests and read-only GitLab merge requests.
+  repository, GitHub pull requests and GitLab merge requests.
 - `app/src/github.rs` uses the `gh` CLI for pull requests. It does not store a
   token. `core/src/bin/probe.rs` measures memory and frame times.
+
+## Native workflows
+
+- Open Terminal in the console or press F2. F2 returns focus to the workspace.
+  Shift+Page Up and Shift+Page Down scroll the terminal history. The shell
+  persists across tab changes. Opening another repository ends the session.
+- In Log, use Ctrl+click to toggle a row and Shift+click to select a range.
+  Ctrl+A selects the loaded page. Details cover the first 50 selected commits.
+- Search uses the indexing switch in Settings. Press I outside the query field
+  to build an index. Opening Search refreshes an existing index in the background.
+- For Local History migration, use copies of LocalHistory and caches/content.dat
+  from the same closed IDE instance. Set REBASED_INTELLIJ_HISTORY to the copied
+  directory and REBASED_INTELLIJ_VFS to the copied content.dat file.
+  Press I in Local History to import revisions matching this repository path.
+  Press I again to hide or restore that imported timeline. Left and Right
+  switch files. Enter writes the selected revision to the work tree after
+  a backup. Disabling the import does not undo work tree edits.
 
 ## Current status
 
