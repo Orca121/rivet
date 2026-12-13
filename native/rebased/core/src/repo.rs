@@ -606,25 +606,26 @@ impl RepositorySession {
             .map_err(|_| RepoError::Format(format!("unexpected `git rev-list --count` output: {}", text.trim())))
     }
 
-    /// Count the commits with the commit graph when the graph covers the head.
-    ///
-    /// The method reads the graph file and checks the head object ID in it. A
-    /// repository without a graph, or a graph that lacks the head, falls back
-    /// to `commit_count`. The graph count equals `git rev-list --count` for
-    /// the commits that reach the head, because Git writes the graph with
-    /// `--reachable`.
+    /// Count only commits reachable from HEAD. Use Git when the graph cannot represent the active history.
     pub fn commit_count_fast(&self) -> Result<usize, RepoError> {
         let Some(head) = self.head_revision()? else {
             return Ok(0);
         };
         let git_dir = run_git(&self.path, &["rev-parse", "--absolute-git-dir"])?;
         let git_dir = String::from_utf8_lossy(&git_dir).trim().to_string();
-        let graph = crate::commit_graph::CommitGraph::open(Path::new(&git_dir))
-            .map_err(|message| RepoError::Format(format!("commit graph: {message}")))?;
-        match graph {
-            Some(graph) if graph.lookup(&head).is_some() => Ok(graph.len()),
-            _ => self.commit_count(),
+        let git_dir = Path::new(&git_dir);
+        if self.facts.shallow || git_dir.join("info/grafts").exists() || std::env::var_os("GIT_REPLACE_REF_BASE").is_some() {
+            return self.commit_count();
         }
+        if let Ok(Some(graph)) = crate::commit_graph::CommitGraph::open(git_dir) {
+            let replacements = run_git(&self.path, &["for-each-ref", "--count=1", "--format=%(refname)", "refs/replace"])?;
+            if replacements.is_empty() {
+                if let Some(count) = graph.reachable_count(&head) {
+                    return Ok(count);
+                }
+            }
+        }
+        self.commit_count()
     }
 
     /// Read the commit graph of the repository when the file exists.
@@ -1248,6 +1249,19 @@ mod tests {
         let topology = session.disk_topology().unwrap();
         assert!(topology.commit_graph_bytes.expect("the size is reported") > 0);
         assert_eq!(topology.objects_dir, topology.common_dir.join("objects"));
+    }
+
+    #[test]
+    fn m2_fast_count_excludes_other_tips_and_honors_replacements() {
+        let (dir, session) = init_with_commits("graph_tips");
+        raw_git(dir.path(), &["branch", "other", "HEAD"]);
+        raw_git(dir.path(), &["switch", "--detach", "HEAD~1"]);
+        raw_git(dir.path(), &["commit-graph", "write", "--reachable"]);
+        assert_eq!(session.commit_graph().unwrap().unwrap().len(), 3);
+        assert_eq!(session.commit_count_fast().unwrap(), 2);
+        raw_git(dir.path(), &["replace", "HEAD", "HEAD~1"]);
+        assert_eq!(session.commit_count_fast().unwrap(), session.commit_count().unwrap());
+        assert_eq!(session.commit_count_fast().unwrap(), 1);
     }
 
     #[test]

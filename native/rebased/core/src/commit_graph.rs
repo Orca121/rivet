@@ -214,10 +214,38 @@ impl CommitGraph {
 
     /// Parent object IDs of the commit at `index`.
     pub fn parents(&self, index: usize) -> Option<Vec<String>> {
-        let (first, second) = self.parent_slots(index)?;
         let mut parents = Vec::new();
+        self.visit_parents(index, |parent| {
+            parents.push(self.oid(parent)?);
+            Some(())
+        })?;
+        Some(parents)
+    }
+
+    pub(crate) fn reachable_count(&self, head: &str) -> Option<usize> {
+        let root = self.lookup(head)?;
+        let mut seen = vec![false; self.count];
+        seen[root] = true;
+        let mut stack = vec![root];
+        let mut count = 0;
+        while let Some(index) = stack.pop() {
+            count += 1;
+            self.visit_parents(index, |parent| {
+                let marked = seen.get_mut(parent)?;
+                if !*marked {
+                    *marked = true;
+                    stack.push(parent);
+                }
+                Some(())
+            })?;
+        }
+        Some(count)
+    }
+
+    fn visit_parents(&self, index: usize, mut visit: impl FnMut(usize) -> Option<()>) -> Option<()> {
+        let (first, second) = self.parent_slots(index)?;
         if first != NO_PARENT {
-            parents.push(self.oid(first as usize)?);
+            visit(first as usize)?;
         }
         if second & 0x8000_0000 != 0 {
             // The remaining parents live in the extra edge list.
@@ -229,16 +257,16 @@ impl CommitGraph {
                 }
                 let encoded = read_u32(&self.bytes, cursor);
                 let parent = (encoded & 0x7fff_ffff) as usize;
-                parents.push(self.oid(parent)?);
+                visit(parent)?;
                 if encoded & 0x8000_0000 != 0 {
                     break;
                 }
                 cursor += 4;
             }
         } else if second != NO_PARENT {
-            parents.push(self.oid(second as usize)?);
+            visit(second as usize)?;
         }
-        Some(parents)
+        Some(())
     }
 
     /// Generation number (topological level) of the commit at `index`.
