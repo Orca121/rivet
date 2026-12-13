@@ -36,6 +36,7 @@ mod log_refresh;
 mod skin;
 mod terminal;
 mod ui;
+mod workspace;
 
 use gpui::{
     base::Table,
@@ -661,6 +662,7 @@ impl TableDelegate for LogTable {
                 root.update(cx, |this, cx| {
                     this.input = None;
                     this.log_focused = true;
+                    this.surface = Surface::CommitLog;
                     window.focus(&this.focus_handle, cx);
                     if range || toggle {
                         this.change_log_selection(index, range, toggle, cx);
@@ -729,6 +731,7 @@ impl TableDelegate for LogTable {
 #[derive(Clone, Copy)]
 enum WorkspacePanelKind {
     Commit,
+    Diff,
     Log,
     Console,
 }
@@ -765,6 +768,7 @@ impl BasePanel for WorkspacePanel {
     fn panel_name(&self) -> &'static str {
         match self.kind {
             WorkspacePanelKind::Commit => "RivetCommit",
+            WorkspacePanelKind::Diff => "RivetDiff",
             WorkspacePanelKind::Log => "RivetLog",
             WorkspacePanelKind::Console => "RivetConsole",
         }
@@ -775,6 +779,7 @@ impl DockPanel for WorkspacePanel {
     fn title(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         match self.kind {
             WorkspacePanelKind::Commit => "Commit",
+            WorkspacePanelKind::Diff => "Diff",
             WorkspacePanelKind::Log => "Log",
             WorkspacePanelKind::Console => "Console",
         }
@@ -796,7 +801,11 @@ impl Render for WorkspacePanel {
         };
         match self.kind {
             WorkspacePanelKind::Commit => root.update(cx, |root, cx| root.commit_pane(cx).into_any_element()),
-            WorkspacePanelKind::Log => root.update(cx, |root, cx| root.commit_log_panel(cx, false).into_any_element()),
+            WorkspacePanelKind::Diff => root.update(cx, |root, cx| root.commit_diff_panel(cx).into_any_element()),
+            WorkspacePanelKind::Log => root.update(cx, |root, cx| {
+                root.commit_log_panel(cx, root.log_layout == LogLayout::ToolWindow)
+                    .into_any_element()
+            }),
             WorkspacePanelKind::Console => root.update(cx, |root, cx| root.git_console_panel(cx).into_any_element()),
         }
     }
@@ -846,7 +855,8 @@ struct RootView {
     log_table: Option<gpui::Entity<TableState<LogTable>>>,
     log_table_subscription: Option<gpui::Subscription>,
     workspace_dock: Option<gpui::Entity<DockArea>>,
-    workspace_skin: Option<Rc<DockSkin>>,
+    workspace: Option<workspace::Workspace>,
+    workspace_target: Option<WorkspacePanelKind>,
     log_popup: Option<LogPopup>,
     console_tab: usize,
     terminal: Option<gpui::Entity<terminal::Terminal>>,
@@ -2819,6 +2829,7 @@ impl RootView {
 
     fn show_console_tab(&mut self, tab: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.console_tab = tab;
+        self.workspace_target = Some(WorkspacePanelKind::Console);
         if tab == 2 {
             let terminal = self.ensure_terminal(cx);
             window.focus(&terminal.read(cx).focus_handle(cx), cx);
@@ -2885,12 +2896,13 @@ impl RootView {
             detail_expanded: HashSet::new(),
             detail_selected: None,
             log_speed_search: String::new(),
-            log_focused: false,
+            log_focused: surface == Surface::CommitLog,
             kit_dark: None,
             log_table: None,
             log_table_subscription: None,
             workspace_dock: None,
-            workspace_skin: None,
+            workspace: None,
+            workspace_target: (surface == Surface::CommitLog).then_some(WorkspacePanelKind::Log),
             log_popup: None,
             console_tab: 1,
             terminal: None,
@@ -2920,6 +2932,7 @@ impl RootView {
         };
         if let Some(command) = std::env::var_os("REBASED_TERMINAL_COMMAND") {
             view.console_tab = 2;
+            view.workspace_target = Some(WorkspacePanelKind::Console);
             view.surface = Surface::Status;
             view.ensure_terminal(cx)
                 .update(cx, |term, cx| term.write(format!("{}\r", command.to_string_lossy()).as_bytes(), cx));
@@ -3073,6 +3086,12 @@ impl RootView {
 
     fn set_surface(&mut self, surface: Surface, cx: &mut Context<Self>) {
         self.surface = surface;
+        self.workspace_target = match surface {
+            Surface::CommitLog => Some(WorkspacePanelKind::Log),
+            Surface::CommitDiff => Some(WorkspacePanelKind::Diff),
+            Surface::Status => Some(WorkspacePanelKind::Commit),
+            _ => None,
+        };
         self.log_focused = surface == Surface::CommitLog;
         if surface != Surface::Commit {
             self.input = None;
@@ -3178,7 +3197,7 @@ impl RootView {
                 self.speed_search_log(cx);
                 return;
             }
-            if key.chars().count() == 1 {
+            if key.chars().count() == 1 && (!self.log_speed_search.is_empty() || !key.as_bytes()[0].is_ascii_digit()) {
                 self.log_speed_search.push_str(key);
                 self.speed_search_log(cx);
                 return;
@@ -4808,6 +4827,7 @@ impl RootView {
                 MouseButton::Left,
                 cx.listener(|this, _, window, cx| {
                     this.log_focused = false;
+                    this.surface = Surface::Status;
                     window.focus(&this.focus_handle, cx);
                 }),
             )
@@ -4905,8 +4925,8 @@ impl RootView {
         div()
             .flex()
             .flex_col()
-            .when(self.surface == Surface::Status, |view| view.h_full().min_h_0())
-            .when(self.surface != Surface::Status, |view| view.h(px(150.0)).flex_none())
+            .h_full()
+            .min_h_0()
             .bg(rgb(ui::panel()))
             .child(ui::separator(true))
             .child(
@@ -5014,19 +5034,8 @@ impl RootView {
             container = container.child(div().text_xs().text_color(rgb(ui::muted())).child(note.clone()));
         }
         match self.surface {
-            Surface::Status => {
+            Surface::Status | Surface::CommitLog | Surface::CommitDiff => {
                 container = container.child(self.git_workspace_panel(cx));
-            }
-            Surface::CommitLog => match self.log_layout {
-                LogLayout::EditorArea => {
-                    container = container.child(self.commit_log_panel(cx, false));
-                }
-                LogLayout::ToolWindow => {
-                    container = container.child(self.commit_log_panel(cx, true)).child(self.git_console_panel(cx));
-                }
-            },
-            Surface::CommitDiff => {
-                container = container.child(self.commit_diff_panel(cx));
             }
             Surface::WriteDiff => {
                 container = container.child(self.write_diff_panel(cx));
@@ -6402,13 +6411,6 @@ impl RootView {
             }
         }
 
-        let tabs = ui::tool_window_tabs(&[("Log", true)], "icons/commit.svg", 40.0).child(ui::icon_button(
-            "log-close",
-            "icons/close.svg",
-            false,
-            cx.listener(|this, _, _, cx| this.set_surface(Surface::Status, cx)),
-        ));
-
         let search = div()
             .id("log-search")
             .flex_1()
@@ -6519,7 +6521,15 @@ impl RootView {
                 "icons/more.svg",
                 false,
                 cx.listener(|this, _, _, cx| this.set_surface(Surface::Settings, cx)),
-            ));
+            ))
+            .when(show_branches, |bar| {
+                bar.child(ui::icon_button(
+                    "hide-log",
+                    "icons/close.svg",
+                    false,
+                    cx.listener(|this, _, window, cx| this.hide_log(window, cx)),
+                ))
+            });
 
         let mut log_body = div().flex().flex_row().flex_1().min_h_0().min_w_0().overflow_hidden();
         if show_branches {
@@ -6531,6 +6541,7 @@ impl RootView {
                     .row_count(self.git.log_total)
                     .column_count(5)
                     .w(px(self.log_list_width))
+                    .max_w(gpui::relative(if show_branches { 0.51 } else { 0.64 }))
                     .min_w_0()
                     .h_full()
                     .flex_none()
@@ -6579,7 +6590,7 @@ impl RootView {
             .min_w_0()
             .overflow_hidden()
             .bg(rgb(ui::panel()))
-            .child(tabs)
+            .w_full()
             .child(toolbar)
             .child(ui::separator(true))
             .child(log_body)
@@ -6884,7 +6895,8 @@ impl RootView {
             );
         }
         div()
-            .w(px(280.0))
+            .w(px(230.0))
+            .max_w(gpui::relative(0.23))
             .flex_none()
             .h_full()
             .flex()
@@ -6970,6 +6982,7 @@ impl RootView {
                                         let row = rows[index].clone();
                                         div()
                                             .flex()
+                                            .w_full()
                                             .items_start()
                                             .h(px(20.0))
                                             .text_xs()
@@ -7013,6 +7026,7 @@ impl RootView {
                                     .collect::<Vec<_>>()
                             })
                         })
+                        .w_full()
                         .track_scroll(&self.diff_scroll)
                         .h_full(),
                     ),
@@ -7550,37 +7564,6 @@ impl RootView {
             }
         }));
         self.log_table = Some(table);
-    }
-}
-
-impl RootView {
-    fn sync_workspace_dock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.workspace_dock.is_some() {
-            return;
-        }
-        let (dock, skin) = DockSkin::dock_area("rivet-workspace", Some(1), window, cx);
-        let weak = cx.entity().downgrade();
-        let commit = cx.new(|cx| WorkspacePanel::new(weak.clone(), WorkspacePanelKind::Commit, cx));
-        let log = cx.new(|cx| WorkspacePanel::new(weak.clone(), WorkspacePanelKind::Log, cx));
-        let console = cx.new(|cx| WorkspacePanel::new(weak.clone(), WorkspacePanelKind::Console, cx));
-        dock.update(cx, |area, cx| {
-            area.set_center(
-                DockLayout::h_split()
-                    .child(DockLayout::tabs().panel_view(panel_handle(commit), cx), Some(px(300.0)))
-                    .child(DockLayout::tabs().panel_view(panel_handle(log), cx), None),
-                window,
-                cx,
-            );
-            area.set_dock(
-                DockPlacement::Bottom,
-                DockLayout::tabs().panel_view(panel_handle(console), cx),
-                window,
-                cx,
-            );
-            area.set_dock_size(DockPlacement::Bottom, px(150.0), window, cx);
-        });
-        self.workspace_dock = Some(dock);
-        self.workspace_skin = Some(skin);
     }
 }
 

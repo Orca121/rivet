@@ -383,29 +383,6 @@ pub fn table_row(
         .children(cells)
 }
 
-/// A tool window tab bar. The caller adds the trailing actions.
-pub fn tool_window_tabs(tabs: &[(&'static str, bool)], icon_path: &'static str, height: f32) -> Div {
-    let mut bar = div().flex().items_center().h(px(height)).px_1().gap_1().bg(rgb(chrome()));
-    for (label, active) in tabs {
-        bar = bar.child(
-            div()
-                .flex()
-                .items_center()
-                .h(px(height - 4.0))
-                .px_3()
-                .gap_1()
-                .rounded_sm()
-                .cursor_pointer()
-                .bg(if *active { rgb(panel()) } else { rgb(chrome()) })
-                .text_sm()
-                .text_color(rgb(if *active { fg() } else { muted() }))
-                .child(icon(icon_path))
-                .child(*label),
-        );
-    }
-    bar.child(div().flex_1())
-}
-
 /// A one pixel horizontal or vertical separator.
 pub fn separator(horizontal: bool) -> impl IntoElement {
     if horizontal {
