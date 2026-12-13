@@ -480,6 +480,10 @@ impl RootView {
             (false, true, false, "1") => self.set_surface(Surface::Project, cx),
             (false, true, false, "9") => self.toggle_git(window, cx),
             (false, true, false, "f12") => self.toggle_console(2, window, cx),
+            (true, false, false, "f4") if self.diff_open && self.log_layout == LogLayout::EditorArea => {
+                self.diff_open = false;
+                self.workspace_selected(WorkspacePanelKind::Log, window, cx);
+            }
             (true, false, false, "k") => self.set_surface(Surface::Status, cx),
             (true, false, true, "k") => self.review_push(cx),
             (true, true, false, "s") => self.set_surface(Surface::Settings, cx),

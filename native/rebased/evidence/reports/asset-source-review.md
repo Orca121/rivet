@@ -181,3 +181,47 @@ The following files keep their original headers. Paths in the first column are r
 | `terminal_dark.svg` | `plugins/terminal/resources/icons/expui/toolwindow/terminal_dark.svg` | Apache-2.0 header |
 | `terminal@20x20.svg` | `plugins/terminal/resources/icons/expui/toolwindow/terminal@20x20.svg` | Apache-2.0 header |
 | `terminal@20x20_dark.svg` | `plugins/terminal/resources/icons/expui/toolwindow/terminal@20x20_dark.svg` | Apache-2.0 header |
+| `diff.svg` | `platform/icons/src/expui/vcs/diff.svg` | Apache-2.0 header |
+| `diff_dark.svg` | `platform/icons/src/expui/vcs/diff_dark.svg` | Apache-2.0 header |
+| `fetch.svg` | `platform/icons/src/expui/vcs/fetch.svg` | Apache-2.0 header |
+| `fetch_dark.svg` | `platform/icons/src/expui/vcs/fetch_dark.svg` | Apache-2.0 header |
+| `changes.svg` | `platform/icons/src/expui/vcs/changes.svg` | Apache-2.0 header |
+| `changes_dark.svg` | `platform/icons/src/expui/vcs/changes_dark.svg` | Apache-2.0 header |
+| `merge.svg` | `platform/icons/src/expui/vcs/merge.svg` | Apache-2.0 header |
+| `merge_dark.svg` | `platform/icons/src/expui/vcs/merge_dark.svg` | Apache-2.0 header |
+| `revert.svg` | `platform/icons/src/expui/vcs/revert.svg` | Apache-2.0 header |
+| `revert_dark.svg` | `platform/icons/src/expui/vcs/revert_dark.svg` | Apache-2.0 header |
+| `shelve.svg` | `platform/icons/src/expui/vcs/shelve.svg` | Apache-2.0 header |
+| `shelve_dark.svg` | `platform/icons/src/expui/vcs/shelve_dark.svg` | Apache-2.0 header |
+| `unshelve.svg` | `platform/icons/src/expui/vcs/unshelve.svg` | Apache-2.0 header |
+| `unshelve_dark.svg` | `platform/icons/src/expui/vcs/unshelve_dark.svg` | Apache-2.0 header |
+| `showUnversionedFiles.svg` | `platform/icons/src/expui/vcs/showUnversionedFiles.svg` | Apache-2.0 header |
+| `showUnversionedFiles_dark.svg` | `platform/icons/src/expui/vcs/showUnversionedFiles_dark.svg` | Apache-2.0 header |
+| `arrowLeft.svg` | `platform/icons/src/expui/vcs/arrowLeft.svg` | Apache-2.0 header |
+| `arrowLeft_dark.svg` | `platform/icons/src/expui/vcs/arrowLeft_dark.svg` | Apache-2.0 header |
+| `arrowRight.svg` | `platform/icons/src/expui/vcs/arrowRight.svg` | Apache-2.0 header |
+| `arrowRight_dark.svg` | `platform/icons/src/expui/vcs/arrowRight_dark.svg` | Apache-2.0 header |
+| `add.svg` | `platform/icons/src/expui/general/add.svg` | Apache-2.0 header |
+| `add_dark.svg` | `platform/icons/src/expui/general/add_dark.svg` | Apache-2.0 header |
+| `copy.svg` | `platform/icons/src/expui/general/copy.svg` | Apache-2.0 header |
+| `copy_dark.svg` | `platform/icons/src/expui/general/copy_dark.svg` | Apache-2.0 header |
+| `delete.svg` | `platform/icons/src/expui/general/delete.svg` | Apache-2.0 header |
+| `delete_dark.svg` | `platform/icons/src/expui/general/delete_dark.svg` | Apache-2.0 header |
+| `locate.svg` | `platform/icons/src/expui/general/locate.svg` | Apache-2.0 header |
+| `locate_dark.svg` | `platform/icons/src/expui/general/locate_dark.svg` | Apache-2.0 header |
+| `show.svg` | `platform/icons/src/expui/general/show.svg` | Apache-2.0 header |
+| `show_dark.svg` | `platform/icons/src/expui/general/show_dark.svg` | Apache-2.0 header |
+| `softWrap.svg` | `platform/icons/src/expui/general/softWrap.svg` | Apache-2.0 header |
+| `softWrap_dark.svg` | `platform/icons/src/expui/general/softWrap_dark.svg` | Apache-2.0 header |
+| `undo.svg` | `platform/icons/src/expui/general/undo.svg` | Apache-2.0 header |
+| `undo_dark.svg` | `platform/icons/src/expui/general/undo_dark.svg` | Apache-2.0 header |
+| `redo.svg` | `platform/icons/src/expui/general/redo.svg` | Apache-2.0 header |
+| `redo_dark.svg` | `platform/icons/src/expui/general/redo_dark.svg` | Apache-2.0 header |
+| `tree.svg` | `platform/icons/src/expui/general/tree.svg` | Apache-2.0 header |
+| `tree_dark.svg` | `platform/icons/src/expui/general/tree_dark.svg` | Apache-2.0 header |
+| `pin.svg` | `platform/icons/src/expui/general/pin.svg` | Apache-2.0 header |
+| `pin_dark.svg` | `platform/icons/src/expui/general/pin_dark.svg` | Apache-2.0 header |
+
+The native `refMarker.svg` is a new outline for a Git reference.
+The vertical Branches caption uses outlines from the embedded Inter Regular under the SIL Open Font License 1.1.
+The outline conversion used ttf-parser 0.25.1 under MIT or Apache-2.0. No runtime crate was added.

@@ -139,6 +139,7 @@ impl TabGroupRenderer for Tabs {
             .flex_none()
             .items_center()
             .gap(px(3.0))
+            .rounded_t(px(m::ISLAND))
             .px(px(m::GUTTER))
             .border_b_1()
             .border_color(rgb(ui::border()))
@@ -157,6 +158,11 @@ impl TabGroupRenderer for Tabs {
                 active_id = Some(id);
                 active_placement = placement;
             }
+            let shared_editor = placement == Some(DockPlacement::Center) && group.panels().len() > 1;
+            let is_diff = matches!(kind, WorkspacePanelKind::Diff);
+            if is_diff && shared_editor && !active && root.as_ref().is_some_and(|r| !r.read(cx).diff_open) {
+                continue;
+            }
             let tool = placement.is_some_and(|p| p != DockPlacement::Center);
             let single = tool && group.panels().len() == 1;
             let owner = self.root.clone();
@@ -164,6 +170,24 @@ impl TabGroupRenderer for Tabs {
             let zoom = group.clone();
             let drop_here = group.clone();
             let title = kind.label();
+            let label = if is_diff {
+                root.as_ref()
+                    .and_then(|r| {
+                        let state = r.read(cx);
+                        state.detail_selected.clone().or_else(|| {
+                            state
+                                .git
+                                .detail
+                                .as_ref()
+                                .and_then(|d| (d.changed_paths.len() == 1).then(|| d.changed_paths[0].clone()))
+                        })
+                    })
+                    .map(|name| format!("{}  {}", tr("repo.diff"), name.rsplit('/').next().unwrap_or(&name)))
+                    .unwrap_or_else(|| title.into())
+            } else {
+                title.to_string()
+            };
+            let close = self.root.clone();
             let tab = ui::interactive(("workspace-tab", ix))
                 .h(px(28.0))
                 .px(px(7.0))
@@ -174,13 +198,26 @@ impl TabGroupRenderer for Tabs {
                 .when(single, |el| el.font_weight(gpui::FontWeight::SEMIBOLD))
                 .when(!tool, |el| {
                     el.child(ui::icon(match kind {
-                        WorkspacePanelKind::Log => "icons/branch.svg",
+                        WorkspacePanelKind::Log => "icons/vcs.svg",
                         WorkspacePanelKind::Commit => "icons/commit.svg",
-                        WorkspacePanelKind::Diff => "icons/file.svg",
+                        WorkspacePanelKind::Diff => "icons/diff.svg",
                         WorkspacePanelKind::Console => "icons/vcs.svg",
                     }))
                 })
-                .child(title)
+                .child(div().max_w(px(250.0)).truncate().child(label))
+                .when(is_diff && shared_editor, |el| {
+                    el.child(
+                        ui::action("close-diff", "icons/close.svg", tr("close"), false)
+                            .size(px(18.0))
+                            .on_click(move |_, window, cx| {
+                                cx.stop_propagation();
+                                let _ = close.update(cx, |this, cx| {
+                                    this.diff_open = false;
+                                    this.workspace_selected(WorkspacePanelKind::Log, window, cx);
+                                });
+                            }),
+                    )
+                })
                 .on_click(move |event, window, cx| {
                     select.select_tab(ix, window, cx);
                     let _ = owner.update(cx, |this, cx| this.workspace_selected(kind, window, cx));

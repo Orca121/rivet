@@ -1,0 +1,369 @@
+//! The file tree and message split in the Git Log.
+use super::*;
+use gpui::{
+    component::menu::{ContextMenuExt, PopupMenuItem as Item},
+    AnyElement, ClipboardItem,
+};
+use log_rows::ref_mark;
+use log_view::LogUi;
+use rebased_core::ReferenceKind;
+use ui::{message as tr, metrics as m};
+
+fn all_folders(nodes: &[DetailFileNode], out: &mut HashSet<String>) {
+    for node in nodes.iter().filter(|n| n.dir) {
+        out.insert(node.path.clone());
+        all_folders(&node.children, out);
+    }
+}
+
+impl RootView {
+    fn file_entry(&self, node: &DetailFileNode, depth: usize, cx: &mut Context<Self>) -> AnyElement {
+        let expanded = self.detail_expanded.contains(&node.path);
+        let selected = self.detail_selected.as_deref() == Some(node.path.as_str());
+        let path = node.path.clone();
+        let copy = path.clone();
+        let diff = path.clone();
+        let folder = node.dir;
+        let owner = cx.weak_entity();
+        ui::interactive(format!("log-file-{path}"))
+            .justify_start()
+            .w_full()
+            .h(px(m::TREE_ROW))
+            .gap(px(5.0))
+            .pl(px(4.0 + 16.0 * depth as f32))
+            .pr_1()
+            .text_size(px(m::BODY))
+            .when(selected, |el| el.bg(rgb(ui::selection())))
+            .when(!folder, |el| {
+                el.text_color(rgb(if ui::palette() == ui::Palette::DARK { 0x69a6fa } else { 0x185dcc }))
+            })
+            .child(div().size(px(13.0)).flex_none().when(folder, |el| {
+                el.child(ui::tinted_icon(
+                    if expanded {
+                        "icons/chevronDown.svg"
+                    } else {
+                        "icons/chevronRight.svg"
+                    },
+                    13.0,
+                    ui::palette().icon,
+                ))
+            }))
+            .child(ui::icon(if folder { "icons/folder.svg" } else { "icons/file.svg" }))
+            .child(div().truncate().child(node.name.clone()))
+            .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                if folder {
+                    if !this.detail_expanded.remove(&path) {
+                        this.detail_expanded.insert(path.clone());
+                    }
+                } else {
+                    this.log_focused = false;
+                    if this.detail_selected.as_ref() != Some(&path) {
+                        this.detail_selected = Some(path.clone());
+                        this.git.load_file_diff(&path);
+                    }
+                    if event.click_count() == 2 || matches!(event, gpui::ClickEvent::Keyboard(_)) {
+                        this.workspace_selected(WorkspacePanelKind::Diff, window, cx);
+                    }
+                }
+                cx.notify();
+            }))
+            .context_menu(move |menu, _, _| {
+                let owner = owner.clone();
+                let diff = diff.clone();
+                let copy = copy.clone();
+                let menu = if folder {
+                    menu
+                } else {
+                    menu.item(Item::new(tr("show.diff")).on_click(move |_, window, cx| {
+                        let _ = owner.update(cx, |this, cx| {
+                            this.detail_selected = Some(diff.clone());
+                            this.git.load_file_diff(&diff);
+                            this.workspace_selected(WorkspacePanelKind::Diff, window, cx);
+                        });
+                    }))
+                };
+                menu.item(
+                    Item::new(tr("copy.path")).on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()))),
+                )
+            })
+            .into_any_element()
+    }
+
+    fn file_rows(&self, nodes: &[DetailFileNode], depth: usize, rows: &mut Vec<AnyElement>, cx: &mut Context<Self>) {
+        for node in nodes {
+            rows.push(self.file_entry(node, depth, cx));
+            if node.dir && self.detail_expanded.contains(&node.path) {
+                self.file_rows(&node.children, depth + 1, rows, cx);
+            }
+        }
+    }
+
+    fn log_files(&self, ui: &LogUi, cx: &mut Context<Self>) -> AnyElement {
+        let mut paths = if self.git.selected_commits.len() > 1 {
+            self.git
+                .multi_detail
+                .iter()
+                .flat_map(|detail| detail.changed_paths.iter().cloned())
+                .collect::<Vec<_>>()
+        } else {
+            self.git.detail.as_ref().map(|d| d.changed_paths.clone()).unwrap_or_default()
+        };
+        paths.sort();
+        paths.dedup();
+        let count = paths.len();
+        let tree = if ui.tree {
+            build_detail_tree(&paths)
+        } else {
+            paths
+                .into_iter()
+                .map(|path| DetailFileNode {
+                    name: path.clone(),
+                    path,
+                    dir: false,
+                    children: vec![],
+                })
+                .collect()
+        };
+        let selected = self.detail_selected.clone();
+        let tools = div()
+            .flex()
+            .items_center()
+            .h(px(m::ACTION_BAR))
+            .flex_none()
+            .gap(px(1.0))
+            .child(
+                ui::action("log-files-diff", "icons/diff.svg", tr("show.diff"), false).on_click(cx.listener(move |this, _, window, cx| {
+                    if let Some(path) = &selected {
+                        this.git.load_file_diff(path);
+                    }
+                    this.workspace_selected(WorkspacePanelKind::Diff, window, cx);
+                })),
+            )
+            .child(
+                ui::action("log-tree", "icons/showAsTree.svg", tr("tree"), ui.tree).on_click(cx.listener(|this, _, _, cx| {
+                    if let Some(ui) = &mut this.log_ui {
+                        ui.tree = !ui.tree;
+                    }
+                    cx.notify();
+                })),
+            )
+            .child(div().flex_1())
+            .child(
+                ui::action("expand-files", "icons/expandAll.svg", tr("expand"), false).on_click(cx.listener(|this, _, _, cx| {
+                    if let Some(ui) = &mut this.log_ui {
+                        ui.files_open = true;
+                    }
+                    if let Some(d) = &this.git.detail {
+                        all_folders(&build_detail_tree(&d.changed_paths), &mut this.detail_expanded);
+                    }
+                    cx.notify();
+                })),
+            )
+            .child(
+                ui::action("collapse-files", "icons/collapseAll.svg", tr("collapse"), false).on_click(cx.listener(|this, _, _, cx| {
+                    this.detail_expanded.clear();
+                    if let Some(ui) = &mut this.log_ui {
+                        ui.files_open = false;
+                    }
+                    cx.notify();
+                })),
+            );
+        let caption = if count == 1 { tr("file") } else { tr("files") };
+        let root = ui::interactive("log-file-root")
+            .justify_start()
+            .w_full()
+            .h(px(m::TREE_ROW))
+            .gap_2()
+            .pl_1()
+            .child(ui::icon(if ui.files_open {
+                "icons/chevronDown.svg"
+            } else {
+                "icons/chevronRight.svg"
+            }))
+            .child(ui::icon("icons/folder.svg"))
+            .child(div().text_color(rgb(ui::muted())).child(format!("{count} {caption}")))
+            .on_click(cx.listener(|this, _, _, cx| {
+                if let Some(ui) = &mut this.log_ui {
+                    ui.files_open = !ui.files_open;
+                }
+                cx.notify();
+            }));
+        let mut rows = Vec::new();
+        if ui.files_open {
+            self.file_rows(&tree, 1, &mut rows, cx);
+        }
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .px(px(5.0))
+            .child(tools)
+            .child(
+                div()
+                    .id("log-files")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .child(root)
+                    .children(rows),
+            )
+            .into_any_element()
+    }
+
+    fn summary_text(&self, ui: &LogUi, cx: &mut Context<Self>) -> AnyElement {
+        let mut body = div()
+            .id("log-message")
+            .flex()
+            .flex_col()
+            .w_full()
+            .h_full()
+            .gap(px(9.0))
+            .p(px(13.0))
+            .overflow_y_scroll()
+            .text_size(px(m::BODY))
+            .text_color(rgb(ui::fg()));
+        if self.git.selected_commits.len() > 1 {
+            let count = self.git.selected_commits.len();
+            body = body.child(
+                div()
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .child(format!("{count} {}", tr("selected.commits"))),
+            );
+            for d in &self.git.multi_detail {
+                body = body.child(div().truncate().child(format!("{}  {}", d.summary.short_oid, d.summary.subject)));
+            }
+            if count > self.git.multi_detail.len() {
+                body = body.child(
+                    div()
+                        .text_color(rgb(ui::muted()))
+                        .child(format!("{} {}", tr("displayed"), self.git.multi_detail.len())),
+                );
+            }
+            return body.into_any_element();
+        }
+        let Some(detail) = self.git.detail.as_ref() else {
+            return body.into_any_element();
+        };
+        let row = &detail.summary;
+        let hash = row.oid.clone();
+        let hash_copy = hash.clone();
+        let subject = div()
+            .font_family(ui::FONT_MONO)
+            .font_weight(gpui::FontWeight::MEDIUM)
+            .child(row.subject.clone());
+        body = body.child(subject);
+        let body_text = detail.body.strip_prefix(&row.subject).unwrap_or(&detail.body).trim();
+        if !body_text.is_empty() {
+            body = body.child(div().font_family(ui::FONT_MONO).child(body_text.to_string()));
+        }
+        let short = row.oid.chars().take(8).collect::<String>();
+        let mut authors = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .mt(px(6.0))
+            .gap(px(4.0))
+            .child(
+                div()
+                    .id("copy-hash")
+                    .cursor_pointer()
+                    .hover(|s| s.underline())
+                    .child(short)
+                    .on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(hash_copy.clone()))),
+            )
+            .child(row.author_name.clone());
+        if !row.author_email.is_empty() {
+            let email = row.author_email.clone();
+            authors = authors.child(
+                div()
+                    .id("copy-author")
+                    .cursor_pointer()
+                    .text_color(rgb(0x538fea))
+                    .hover(|s| s.underline())
+                    .child(format!("<{email}>"))
+                    .on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(email.clone()))),
+            );
+        }
+        body = body.child(authors.child(format!("{} {}", tr("on"), row.local_time)));
+        let mut labels = div().flex().flex_wrap().items_center().gap(px(6.0));
+        let head = self.git.branches.iter().any(|b| b.current && b.oid == hash);
+        if head {
+            labels = labels.child(div().flex().gap_1().child(ref_mark(ReferenceKind::Tag)).child("HEAD"));
+        }
+        for reference in self.git.log_refs.iter().filter(|r| r.oid == hash) {
+            let branch = reference.refname.clone();
+            labels = labels.child(
+                div()
+                    .id(format!("ref-detail-{branch}"))
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .cursor_pointer()
+                    .child(ref_mark(reference.kind))
+                    .child(reference.name.clone())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.git.browse_log_branch(&branch);
+                        cx.notify();
+                    })),
+            );
+        }
+        body = body.child(labels);
+        let mut names = ui.containing.clone();
+        if head {
+            if let Some(branch) = self.git.branches.iter().find(|b| b.current) {
+                if let Some(index) = names.iter().position(|n| n == &branch.name) {
+                    names.swap(0, index);
+                }
+            }
+            names.insert(0, "HEAD".into());
+        }
+        if !names.is_empty() {
+            let title = format!("{} {} {}", tr("in"), names.len(), tr("branches.lower"));
+            let list = names.join(", ");
+            body = body.child(div().child(format!("{title}  {list}")));
+        }
+        body.into_any_element()
+    }
+
+    pub(super) fn log_details(&self, ui: &LogUi, cx: &mut Context<Self>) -> AnyElement {
+        let splitter = ui::horizontal_splitter(
+            "log-summary-split",
+            cx.listener(|this, event: &MouseDownEvent, _, _| {
+                if let Some(ui) = &mut this.log_ui {
+                    ui.summary_drag = Some((f32::from(event.position.y), ui.summary_height));
+                }
+            }),
+            cx.listener(|this, event: &gpui::DragMoveEvent<ui::SplitHandle>, _, cx| {
+                if let Some(ui) = &mut this.log_ui {
+                    if let Some((start, height)) = ui.summary_drag {
+                        ui.summary_height = (height + start - f32::from(event.event.position.y)).clamp(76., 590.);
+                        cx.notify();
+                    }
+                }
+            }),
+        );
+        div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .w(px(self.log_detail_width))
+            .max_w(gpui::relative(0.39))
+            .h_full()
+            .min_h_0()
+            .min_w_0()
+            .overflow_hidden()
+            .bg(rgb(ui::panel()))
+            .child(self.log_files(ui, cx))
+            .child(splitter)
+            .child(
+                div()
+                    .h(px(ui.summary_height))
+                    .max_h(gpui::relative(0.55))
+                    .flex_none()
+                    .overflow_hidden()
+                    .child(self.summary_text(ui, cx)),
+            )
+            .into_any_element()
+    }
+}

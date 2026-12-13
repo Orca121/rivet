@@ -214,23 +214,6 @@ impl RootView {
         });
     }
 
-    pub(super) fn hide_log(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let (Some(workspace), Some(dock)) = (&self.workspace, &self.workspace_dock) {
-            dock.update(cx, |area, cx| {
-                for placement in [DockPlacement::Bottom, DockPlacement::Left, DockPlacement::Right] {
-                    if area
-                        .layout(placement)
-                        .is_some_and(|tree| tree.find_panel_node(workspace.log).is_some())
-                        && area.is_dock_open(placement)
-                    {
-                        area.toggle_dock(placement, window, cx);
-                    }
-                }
-            });
-        }
-        self.set_surface(Surface::CommitDiff, cx);
-    }
-
     fn create_workspace(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.workspace = None;
         let mode = self.log_layout;

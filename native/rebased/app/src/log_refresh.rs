@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use super::{px, CommitSummary, GitPanel, LogTable, TableState, COMMIT_LOG_PAGE};
+use super::{px, CommitSummary, GitPanel, LogTable, COMMIT_LOG_PAGE};
 
 pub(super) fn select(previous: &[usize], anchor: usize, target: usize, range: bool, toggle: bool) -> Vec<usize> {
     let mut selected = if toggle { previous.to_vec() } else { Vec::new() };
@@ -70,19 +70,19 @@ pub(super) fn page_start(panel: &GitPanel, total: usize) -> usize {
     panel.log_start.saturating_add_signed(shift).min(total.saturating_sub(1))
 }
 
-pub(super) fn restore_scroll(table: &TableState<LogTable>, panel: &GitPanel) {
+pub(super) fn restore_scroll(table: &LogTable, panel: &GitPanel) {
     let scroll = table.vertical_scroll_handle.0.borrow();
-    let old = &table.delegate().commits;
+    let old = &table.commits;
     let Some(size) = scroll.last_item_size.filter(|_| !old.is_empty()) else {
         return;
     };
-    let height = size.contents.height / table.delegate().total.max(1) as f32;
+    let height = size.contents.height / table.total.max(1) as f32;
     let mut offset = scroll.base_handle.offset();
     if height <= px(0.) || offset.y >= px(0.) {
         return;
     }
     let rows = panel.selected_commits.iter().filter_map(|index| index.checked_sub(panel.log_start));
-    let start = table.delegate().log_start;
+    let start = table.log_start;
     let shift = if start == panel.log_start {
         scroll_shift(
             old,
@@ -92,7 +92,7 @@ pub(super) fn restore_scroll(table: &TableState<LogTable>, panel: &GitPanel) {
             size.item.height / height,
         )
     } else {
-        panel.log_total as f32 - table.delegate().total as f32
+        panel.log_total as f32 - table.total as f32
     };
     offset.y = (offset.y - height * shift).min(px(0.));
     scroll.base_handle.set_offset(offset);

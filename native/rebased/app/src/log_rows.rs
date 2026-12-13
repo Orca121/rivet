@@ -1,0 +1,380 @@
+//! Virtual Git Log rows, commit actions, and branch lanes.
+use super::*;
+use gpui::{
+    component::{
+        menu::{ContextMenuExt, PopupMenuItem as Item},
+        scroll::Scrollbar,
+        tooltip::Tooltip,
+    },
+    fill, AnyElement, ClipboardItem,
+};
+use rebased_core::{LogReference, ReferenceKind};
+use ui::{message as tr, metrics as m};
+
+pub(super) struct LogTable {
+    pub(super) total: usize,
+    pub(super) session: Option<RepositorySession>,
+    pub(super) query: LogQuery,
+    pub(super) requested: Option<usize>,
+    pub(super) loading: bool,
+    pub(super) root: WeakEntity<RootView>,
+    pub(super) selected: Vec<usize>,
+    pub(super) revision: u64,
+    pub(super) commits: Vec<CommitSummary>,
+    pub(super) graph_rows: Vec<GraphRow>,
+    pub(super) log_start: usize,
+    pub(super) vertical_scroll_handle: UniformListScrollHandle,
+    head_oid: String,
+    refs: std::sync::Arc<Vec<LogReference>>,
+    labels: BTreeMap<String, Vec<usize>>,
+    focused: bool,
+    pub(super) author_width: f32,
+    show_refs: bool,
+}
+
+fn graph_width(row: &GraphRow) -> f32 {
+    22.0 + 14.0 * row.width.saturating_sub(1).min(13) as f32
+}
+
+fn graph_canvas(row: GraphRow, head: bool, continuation: bool) -> impl IntoElement {
+    let width = graph_width(&row);
+    let palette = ui::palette();
+    let colors = [palette.graph, 0x8c73b7, 0xc49747, 0x6ea67a, 0xb45f91, 0x6489cd];
+    canvas(
+        |_, _, _| (),
+        move |bounds, _, window, _| {
+            let x = |lane: usize| f32::from(bounds.origin.x) + 9.0 + 14.0 * lane as f32;
+            let top = f32::from(bounds.origin.y);
+            let bottom = top + f32::from(bounds.size.height);
+            let middle = (top + bottom) * 0.5;
+            let color = |lane: usize| colors[lane % colors.len()];
+            let mut stroke = |start: usize, from: f32, end: usize, to: f32, ink: u32| {
+                let mut path = PathBuilder::stroke(px(1.8));
+                path.move_to(point(px(x(start)), px(from)));
+                if start == end {
+                    path.line_to(point(px(x(end)), px(to)));
+                } else {
+                    path.curve_to(point(px(x(end)), px(to)), point(px(x(start)), px(to)));
+                }
+                if let Ok(path) = path.build() {
+                    window.paint_path(path, rgb(ink));
+                }
+            };
+            for &lane in &row.before {
+                let to = if lane != row.lane && row.after.contains(&lane) {
+                    bottom
+                } else {
+                    middle
+                };
+                stroke(lane, top, lane, to, color(lane));
+            }
+            if continuation && row.before.is_empty() && !head {
+                stroke(row.lane, top, row.lane, middle, color(row.lane));
+            }
+            for &lane in &row.parents {
+                stroke(row.lane, middle, lane, bottom, color(lane));
+            }
+            let mut circle = |radius: f32, ink: u32| {
+                let bounds = Bounds::new(
+                    point(px(x(row.lane) - radius), px(middle - radius)),
+                    size(px(2.0 * radius), px(2.0 * radius)),
+                );
+                window.paint_quad(fill(bounds, rgb(ink)).corner_radii(px(radius)));
+            };
+            if head {
+                circle(6.5, color(row.color));
+                circle(4.5, palette.log);
+                circle(2.5, color(row.color));
+            } else {
+                circle(4.0, color(row.color));
+            }
+        },
+    )
+    .w(px(width))
+    .h(px(m::LOG_ROW))
+    .flex_none()
+}
+
+fn ref_color(kind: ReferenceKind) -> u32 {
+    match kind {
+        ReferenceKind::Local => ui::success(),
+        ReferenceKind::Remote => 0x5190cf,
+        ReferenceKind::Tag => 0xc49537,
+    }
+}
+
+pub(super) fn ref_mark(kind: ReferenceKind) -> impl IntoElement {
+    ui::tinted_icon("icons/refMarker.svg", 15.0, ref_color(kind))
+}
+
+impl LogTable {
+    fn row(&self, global: usize) -> AnyElement {
+        let Some(index) = global.checked_sub(self.log_start) else {
+            return placeholder();
+        };
+        let Some(commit) = self.commits.get(index) else {
+            return placeholder();
+        };
+        let selected = self.selected.binary_search(&global).is_ok();
+        let head = self.head_oid == commit.oid;
+        let p = ui::palette();
+        let mut row = div()
+            .id(("git-log", global))
+            .h(px(m::LOG_ROW))
+            .w_full()
+            .min_w_0()
+            .overflow_hidden()
+            .flex()
+            .items_center()
+            .pl(px(5.0))
+            .pr(px(5.0))
+            .text_size(px(m::BODY))
+            .text_color(rgb(p.fg))
+            .rounded(px(4.0))
+            .when(selected, |el| el.bg(rgb(if self.focused { p.selection } else { p.inactive })))
+            .when(!selected, |el| el.hover(move |s| s.bg(rgb(p.hover))));
+        if let Some(graph) = self.graph_rows.get(index) {
+            row = row.child(graph_canvas(graph.clone(), head, global > 0 && index == 0));
+        }
+        let text = commit.subject.clone();
+        row = row.child(
+            div()
+                .id(("subject", global))
+                .truncate()
+                .flex_1()
+                .min_w_0()
+                .child(text.clone())
+                .tooltip(move |window, cx| Tooltip::new(text.clone()).build(window, cx)),
+        );
+        if self.show_refs {
+            if let Some(refs) = self.labels.get(&commit.oid) {
+                let mut marks = div().flex().items_center().flex_none().mr(px(7.0));
+                for (i, &pos) in refs.iter().take(3).enumerate() {
+                    marks = marks.child(div().when(i > 0, |el| el.ml(px(-7.0))).child(ref_mark(self.refs[pos].kind)));
+                }
+                let reference = &self.refs[refs[0]];
+                let tip = refs.iter().map(|&pos| self.refs[pos].name.as_str()).collect::<Vec<_>>().join(", ");
+                row = row.child(
+                    marks
+                        .id(("refs", global))
+                        .child(
+                            div()
+                                .ml(px(3.0))
+                                .max_w(px(110.0))
+                                .truncate()
+                                .text_size(px(m::SMALL))
+                                .text_color(rgb(p.muted))
+                                .child(reference.name.clone()),
+                        )
+                        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx)),
+                );
+            }
+        }
+        let root = self.root.clone();
+        let choose = move |event: &MouseDownEvent, window: &mut Window, cx: &mut App| {
+            let extend = event.modifiers.shift;
+            let toggle = event.modifiers.secondary(cx);
+            let _ = root.update(cx, |this, cx| {
+                this.input = None;
+                this.log_focused = true;
+                this.surface = Surface::CommitLog;
+                window.focus(&this.focus_handle, cx);
+                this.detail_selected = None;
+                if event.button == MouseButton::Right && selected {
+                    cx.notify();
+                    return;
+                }
+                if extend || toggle {
+                    this.change_log_selection(global, extend, toggle, cx);
+                } else if this.git.selected != Some(global) || this.git.selected_commits.len() > 1 {
+                    this.select_commit(global, cx);
+                } else {
+                    cx.notify();
+                }
+            });
+        };
+        let open = self.root.clone();
+        let owner = self.root.clone();
+        let hash = commit.oid.clone();
+        let subject = commit.subject.clone();
+        let author = commit.author_name.clone();
+        row.child(
+            div()
+                .id(("author", global))
+                .flex_none()
+                .w(px(self.author_width))
+                .pr(px(8.0))
+                .truncate()
+                .child(author.clone())
+                .tooltip(move |window, cx| Tooltip::new(author.clone()).build(window, cx)),
+        )
+        .child(div().w(px(116.0)).flex_none().truncate().child(commit.local_time.clone()))
+        .on_mouse_down(MouseButton::Left, choose.clone())
+        .on_mouse_down(MouseButton::Right, choose)
+        .on_click(move |event, window, cx| {
+            if event.click_count() == 2 {
+                let _ = open.update(cx, |this, cx| this.workspace_selected(WorkspacePanelKind::Diff, window, cx));
+            }
+        })
+        .context_menu(move |menu, _, _| {
+            let diff = owner.clone();
+            let hash = hash.clone();
+            let message = subject.clone();
+            let parent = owner.clone();
+            let child = owner.clone();
+            menu.min_w(px(201.0))
+                .item(Item::new(tr("show.diff")).on_click(move |_, window, cx| {
+                    let _ = diff.update(cx, |this, cx| this.workspace_selected(WorkspacePanelKind::Diff, window, cx));
+                }))
+                .separator()
+                .item(Item::new(tr("copy.hash")).on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(hash.clone()))))
+                .item(
+                    Item::new(tr("copy.subject"))
+                        .on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(message.clone()))),
+                )
+                .separator()
+                .item(Item::new(tr("parent")).on_click(move |_, _, cx| {
+                    let _ = parent.update(cx, |this, cx| this.select_log_related(true, cx));
+                }))
+                .item(Item::new(tr("child")).on_click(move |_, _, cx| {
+                    let _ = child.update(cx, |this, cx| this.select_log_related(false, cx));
+                }))
+        })
+        .into_any_element()
+    }
+}
+
+fn placeholder() -> AnyElement {
+    div().h(px(m::LOG_ROW)).w_full().into_any_element()
+}
+
+pub(super) fn author_width(commits: &[CommitSummary]) -> f32 {
+    let letters = commits.iter().take(80).map(|c| c.author_name.chars().count()).max().unwrap_or(6);
+    (letters as f32 * 7.6 + 12.0).clamp(46.0, 145.0)
+}
+
+impl Render for LogTable {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let list = uniform_list(
+            "git-log-rows",
+            self.total,
+            cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
+                this.request_viewport(range.clone(), cx);
+                range.map(|index| this.row(index)).collect()
+            }),
+        )
+        .track_scroll(&self.vertical_scroll_handle)
+        .size_full();
+        div()
+            .relative()
+            .flex()
+            .flex_col()
+            .size_full()
+            .min_w_0()
+            .min_h_0()
+            .overflow_hidden()
+            .bg(rgb(ui::palette().log))
+            .child(div().flex_1().min_h_0().pr(px(13.0)).child(list))
+            .child(Scrollbar::vertical(&self.vertical_scroll_handle).viewport_from_layout())
+            .when(self.total == 0, |el| {
+                el.child(
+                    div()
+                        .absolute()
+                        .top(px(30.0))
+                        .left(px(24.0))
+                        .text_color(rgb(ui::muted()))
+                        .child(tr("log.empty")),
+                )
+            })
+    }
+}
+
+impl RootView {
+    pub(super) fn sync_log_table(&mut self, cx: &mut Context<Self>) {
+        let focused = self.surface == Surface::CommitLog || self.log_focused;
+        let head = self
+            .git
+            .branches
+            .iter()
+            .find(|b| b.current)
+            .map(|b| b.oid.as_str())
+            .unwrap_or_default();
+        let show_refs = self.log_show_refs;
+        if let Some(table) = &self.log_table {
+            let page = table.read(cx);
+            if page.revision == self.git.log_revision && page.head_oid == head && std::sync::Arc::ptr_eq(&self.git.log_refs, &page.refs) {
+                if page.selected != self.git.selected_commits || page.focused != focused || page.show_refs != show_refs {
+                    table.update(cx, |page, cx| {
+                        page.selected.clone_from(&self.git.selected_commits);
+                        page.focused = focused;
+                        page.show_refs = show_refs;
+                        cx.notify();
+                    });
+                }
+                return;
+            }
+        }
+        let mut labels: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+        let current = self.git.branches.iter().find(|b| b.current).map(|b| b.refname.as_str());
+        for (index, r) in self.git.log_refs.iter().enumerate() {
+            let list = labels.entry(r.oid.clone()).or_default();
+            if current == Some(r.refname.as_str()) {
+                list.insert(0, index);
+            } else {
+                list.push(index);
+            }
+        }
+        let mut page = LogTable {
+            total: self.git.log_total,
+            session: self.git.session.clone(),
+            query: self.git.log_query(),
+            requested: None,
+            loading: false,
+            root: cx.weak_entity(),
+            selected: self.git.selected_commits.clone(),
+            revision: self.git.log_revision,
+            commits: self.git.commits.clone(),
+            graph_rows: self.git.graph_rows.clone(),
+            log_start: self.git.log_start,
+            vertical_scroll_handle: UniformListScrollHandle::new(),
+            author_width: author_width(&self.git.commits),
+            head_oid: head.to_string(),
+            refs: self.git.log_refs.clone(),
+            labels,
+            focused,
+            show_refs,
+        };
+        let selected = self.git.selected.unwrap_or(0);
+        if let Some(table) = &self.log_table {
+            table.update(cx, |old, cx| {
+                let preserve = self.git.preserve_log_view || old.revision == page.revision;
+                if preserve {
+                    log_refresh::restore_scroll(old, &self.git);
+                }
+                page.vertical_scroll_handle = old.vertical_scroll_handle.clone();
+                if !preserve || page.commits.is_empty() {
+                    page.vertical_scroll_handle.scroll_to_item_strict(selected, ScrollStrategy::Top);
+                }
+                *old = page;
+                cx.notify();
+            });
+        } else {
+            if selected > 0 {
+                page.vertical_scroll_handle.scroll_to_item_strict(selected, ScrollStrategy::Top);
+            }
+            self.log_table = Some(cx.new(|_| page));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn m1_graph_and_date_columns_leave_space_for_the_subject() {
+        let root = layout_graph_lanes(&[("root", &[])]).remove(0);
+        assert_eq!(graph_width(&root), 22.0);
+        assert_eq!(graph_width(&GraphRow { width: usize::MAX, ..root }), 204.0);
+        assert!((46.0..=145.0).contains(&author_width(&[])));
+    }
+}

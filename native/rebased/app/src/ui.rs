@@ -11,8 +11,8 @@ use gpui::component::tooltip::Tooltip;
 use gpui::prelude::FluentBuilder;
 
 use gpui::{
-    div, px, rgb, svg, App, AppContext, AssetSource, ClickEvent, Context, CursorStyle, Div, DragMoveEvent, FontWeight, InteractiveElement,
-    IntoElement, MouseButton, MouseDownEvent, ParentElement, Render, Result, SharedString, StatefulInteractiveElement, Styled, Window,
+    div, px, rgb, svg, App, AppContext, AssetSource, ClickEvent, Context, CursorStyle, Div, DragMoveEvent, InteractiveElement, IntoElement,
+    MouseButton, MouseDownEvent, ParentElement, Render, Result, SharedString, StatefulInteractiveElement, Styled, Window,
 };
 
 /// The UI font used by the original New UI.
@@ -518,20 +518,23 @@ pub fn splitter<T: Clone + 'static>(
         .on_drag_move(on_drag_move)
 }
 
-/// The header of a tool window: icon, title and room for actions.
-pub fn tool_window_header(title: impl Into<SharedString>, icon_path: &'static str) -> Div {
+pub fn horizontal_splitter(
+    id: &'static str,
+    on_start: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+    on_move: impl Fn(&DragMoveEvent<SplitHandle>, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
     div()
+        .id(id)
+        .h(px(6.0))
+        .w_full()
+        .flex_none()
         .flex()
         .items_center()
-        .h(px(metrics::HEADER))
-        .px_2()
-        .gap_2()
-        .bg(rgb(chrome()))
-        .text_size(px(metrics::BODY))
-        .font_weight(FontWeight::SEMIBOLD)
-        .child(icon(icon_path))
-        .child(title.into())
-        .child(div().flex_1())
+        .cursor(CursorStyle::ResizeUpDown)
+        .child(div().h(px(1.0)).w_full().bg(rgb(border())))
+        .on_mouse_down(MouseButton::Left, on_start)
+        .on_drag(SplitHandle, |_, _, _, cx| cx.new(|_| SplitPreview))
+        .on_drag_move(on_move)
 }
 
 #[cfg(test)]

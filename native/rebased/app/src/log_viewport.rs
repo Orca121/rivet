@@ -26,7 +26,7 @@ fn load_page(
 }
 
 impl LogTable {
-    pub(super) fn request_viewport(&mut self, rows: Range<usize>, cx: &mut Context<TableState<Self>>) {
+    pub(super) fn request_viewport(&mut self, rows: Range<usize>, cx: &mut Context<Self>) {
         let loaded = self.log_start..self.log_start + self.commits.len();
         let target = viewport_start(rows, loaded, self.total);
         if target == self.requested {
@@ -43,7 +43,7 @@ impl LogTable {
         cx.spawn(async move |this, cx| loop {
             cx.background_executor().timer(std::time::Duration::from_millis(40)).await;
             let Ok(Some(start)) = this.update(cx, |state, _| {
-                let table = state.delegate_mut();
+                let table = state;
                 if table.revision != revision {
                     return None;
                 }
@@ -59,7 +59,7 @@ impl LogTable {
                 .spawn(async move { load_page(&session, &query, start) })
                 .await;
             let again = this.update(cx, |state, cx| {
-                let table = state.delegate_mut();
+                let table = state;
                 if table.revision != revision {
                     return false;
                 }
@@ -71,6 +71,7 @@ impl LogTable {
                 table.requested = None;
                 match result {
                     Ok((commits, graph)) => {
+                        table.author_width = log_rows::author_width(&commits);
                         table.commits = commits;
                         table.graph_rows = graph;
                         table.log_start = start;

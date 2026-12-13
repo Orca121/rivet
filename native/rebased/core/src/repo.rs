@@ -601,6 +601,75 @@ impl RepositorySession {
         parse_log(&String::from_utf8_lossy(&output))
     }
 
+    fn log_hash(&self, query: &LogQuery) -> Result<Option<String>, RepoError> {
+        let Some(text) = query.text.as_deref() else {
+            return Ok(None);
+        };
+        if query.regex || !(4..=64).contains(&text.len()) || !text.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Ok(None);
+        }
+        let hash = text.to_ascii_lowercase();
+        let candidate = Command::new("git")
+            .arg("-C")
+            .arg(&self.path)
+            .env("GIT_OPTIONAL_LOCKS", "0")
+            .args([
+                "rev-parse",
+                "--verify",
+                "--quiet",
+                "--end-of-options",
+                &format!("{hash}^{{commit}}"),
+            ])
+            .output()
+            .map_err(|err| RepoError::Spawn(err.to_string()))?;
+        let oid = String::from_utf8_lossy(&candidate.stdout).trim().to_owned();
+        Ok((candidate.status.success() && oid.starts_with(&hash)).then_some(oid))
+    }
+
+    fn filtered_log_args(&self, query: &LogQuery) -> Result<Vec<String>, RepoError> {
+        let starts = self.log_starts(query)?;
+        if starts.is_empty() {
+            return Ok(Vec::new());
+        }
+        if let Some(oid) = self.log_hash(query)? {
+            if !query.branches.is_empty() || !query.all_branches {
+                let mut reachable = false;
+                for tip in starts {
+                    let check = Command::new("git")
+                        .arg("-C")
+                        .arg(&self.path)
+                        .env("GIT_OPTIONAL_LOCKS", "0")
+                        .args(["merge-base", "--is-ancestor", &oid, &tip])
+                        .output()
+                        .map_err(|err| RepoError::Spawn(err.to_string()))?;
+                    match check.status.code() {
+                        Some(0) => {
+                            reachable = true;
+                            break;
+                        }
+                        Some(1) => {}
+                        _ => return Err(adapter_error("merge-base", String::from_utf8_lossy(&check.stderr).to_string())),
+                    }
+                }
+                if !reachable {
+                    return Ok(Vec::new());
+                }
+            }
+            let mut args = vec!["--no-walk".to_owned(), oid];
+            push_log_query_args(
+                &mut args,
+                &LogQuery {
+                    text: None,
+                    ..query.clone()
+                },
+            );
+            return Ok(args);
+        }
+        let mut args = starts;
+        push_log_query_args(&mut args, query);
+        Ok(args)
+    }
+
     fn log_starts(&self, query: &LogQuery) -> Result<Vec<String>, RepoError> {
         if !query.branches.is_empty() {
             if query.branches.iter().any(|name| name.is_empty() || name.starts_with('-')) {
@@ -621,7 +690,7 @@ impl RepositorySession {
         if limit == 0 {
             return Ok(Vec::new());
         }
-        let starts = self.log_starts(query)?;
+        let starts = self.filtered_log_args(query)?;
         if starts.is_empty() {
             return Ok(Vec::new());
         }
@@ -635,7 +704,6 @@ impl RepositorySession {
             format!("--max-count={limit}"),
         ];
         args.extend(starts);
-        push_log_query_args(&mut args, query);
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         let output = run_git(&self.path, &args)?;
         parse_log(&String::from_utf8_lossy(&output))
@@ -643,13 +711,12 @@ impl RepositorySession {
 
     /// Count the commits that match `query`.
     pub fn log_query_count(&self, query: &LogQuery) -> Result<usize, RepoError> {
-        let starts = self.log_starts(query)?;
+        let starts = self.filtered_log_args(query)?;
         if starts.is_empty() {
             return Ok(0);
         }
         let mut args = vec!["rev-list".to_string(), "--count".to_string()];
         args.extend(starts);
-        push_log_query_args(&mut args, query);
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         let output = run_git(&self.path, &args)?;
         Ok(String::from_utf8_lossy(&output).trim().parse().unwrap_or(0))
@@ -1430,6 +1497,30 @@ mod tests {
         assert!(containing.iter().any(|name| name == "origin/topic"));
         assert!(!containing.iter().any(|name| name == "release" || name == "origin/HEAD"));
         assert!(session.containing_branches("--all").is_err());
+    }
+
+    #[test]
+    fn gc_203_log_hash_search_uses_the_same_filter_for_counts_and_rows() {
+        let (dir, session) = init_with_commits("hash-filter");
+        let head = raw_git(dir.path(), &["rev-parse", "HEAD"]);
+        let mut query = LogQuery {
+            text: Some(head[..8].to_ascii_uppercase()),
+            all_branches: true,
+            ..Default::default()
+        };
+        assert_eq!(session.log_query_count(&query).unwrap(), 1);
+        assert_eq!(session.log_query(0, 2, &query).unwrap()[0].oid, head);
+        assert!(session.log_query(1, 1, &query).unwrap().is_empty());
+        query.branches = vec!["HEAD~1".into()];
+        assert_eq!(session.log_query_count(&query).unwrap(), 0);
+        assert!(session.log_query(0, 1, &query).unwrap().is_empty());
+        query.branches.clear();
+        query.authors = vec!["absent".into()];
+        assert_eq!(session.log_query_count(&query).unwrap(), 0);
+        query.authors.clear();
+        raw_git(dir.path(), &["commit", "--allow-empty", "-m", "deadbeefdeadbeef"]);
+        query.text = Some("deadbeefdeadbeef".into());
+        assert_eq!(session.log_query_count(&query).unwrap(), 1);
     }
 
     #[test]
