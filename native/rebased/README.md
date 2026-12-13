@@ -16,6 +16,11 @@ themes. Check keyboard shortcuts, focus, selection and scroll position during
 the same workflow in both applications. Use GPUI Kit components with the
 Rebased theme and interaction rules.
 
+Set `REBASED_START=controls` to open the component preview without a repository or settings file.
+Set `REBASED_THEME=light` for a light preview, or use the theme button.
+Use Tab and Shift+Tab to move between controls. Use Enter or Space to activate a focused button.
+Right-click a sample row to check the menu. The application uses Ctrl+Tab to cycle through pages.
+
 ## Crate map
 
 - `core` has no UI dependency. It holds the Git CLI adapter, the repository

@@ -119,3 +119,65 @@ match. The app loads no asset and no property bundle.
 
 Open points stay as before. The MPL-2.0 bundles, the Roboto font, the `joni`
 and `jcodings` jars, and the signed icons and marks stay outside the UI.
+
+## Native UI assets reviewed on 2026-12-13
+
+The following files keep their original headers. Paths in the first column are relative to `native/rebased/app/assets/icons`.
+
+| Asset | Source | License |
+|---|---|---|
+| `commit_dark.svg` | `platform/icons/src/expui/toolwindows/commit_dark.svg` | Apache-2.0 header |
+| `commit@20x20.svg` | `platform/icons/src/expui/toolwindows/commit@20x20.svg` | Apache-2.0 header |
+| `commit@20x20_dark.svg` | `platform/icons/src/expui/toolwindows/commit@20x20_dark.svg` | Apache-2.0 header |
+| `project_dark.svg` | `platform/icons/src/expui/toolwindows/project_dark.svg` | Apache-2.0 header |
+| `project@20x20.svg` | `platform/icons/src/expui/toolwindows/project@20x20.svg` | Apache-2.0 header |
+| `project@20x20_dark.svg` | `platform/icons/src/expui/toolwindows/project@20x20_dark.svg` | Apache-2.0 header |
+| `vcs_dark.svg` | `platform/icons/src/expui/toolwindows/vcs_dark.svg` | Apache-2.0 header |
+| `vcs@20x20.svg` | `platform/icons/src/expui/toolwindows/vcs@20x20.svg` | Apache-2.0 header |
+| `vcs@20x20_dark.svg` | `platform/icons/src/expui/toolwindows/vcs@20x20_dark.svg` | Apache-2.0 header |
+| `notifications.svg` | `platform/icons/src/expui/toolwindows/notifications.svg` | Apache-2.0 header |
+| `notifications_dark.svg` | `platform/icons/src/expui/toolwindows/notifications_dark.svg` | Apache-2.0 header |
+| `notifications@20x20.svg` | `platform/icons/src/expui/toolwindows/notifications@20x20.svg` | Apache-2.0 header |
+| `notifications@20x20_dark.svg` | `platform/icons/src/expui/toolwindows/notifications@20x20_dark.svg` | Apache-2.0 header |
+| `chevronRight.svg` | `platform/icons/src/expui/general/chevronRight.svg` | Apache-2.0 header |
+| `chevronRight_dark.svg` | `platform/icons/src/expui/general/chevronRight_dark.svg` | Apache-2.0 header |
+| `chevronLeft.svg` | `platform/icons/src/expui/general/chevronLeft.svg` | Apache-2.0 header |
+| `chevronLeft_dark.svg` | `platform/icons/src/expui/general/chevronLeft_dark.svg` | Apache-2.0 header |
+| `chevronDown.svg` | `platform/icons/src/expui/general/chevronDown.svg` | Apache-2.0 header |
+| `chevronDown_dark.svg` | `platform/icons/src/expui/general/chevronDown_dark.svg` | Apache-2.0 header |
+| `chevronUp.svg` | `platform/icons/src/expui/general/chevronUp.svg` | Apache-2.0 header |
+| `chevronUp_dark.svg` | `platform/icons/src/expui/general/chevronUp_dark.svg` | Apache-2.0 header |
+| `hide.svg` | `platform/icons/src/expui/general/hide.svg` | Apache-2.0 header |
+| `hide_dark.svg` | `platform/icons/src/expui/general/hide_dark.svg` | Apache-2.0 header |
+| `collapseAll.svg` | `platform/icons/src/expui/general/collapseAll.svg` | Apache-2.0 header |
+| `collapseAll_dark.svg` | `platform/icons/src/expui/general/collapseAll_dark.svg` | Apache-2.0 header |
+| `expandAll.svg` | `platform/icons/src/expui/general/expandAll.svg` | Apache-2.0 header |
+| `expandAll_dark.svg` | `platform/icons/src/expui/general/expandAll_dark.svg` | Apache-2.0 header |
+| `moreVertical.svg` | `platform/icons/src/expui/general/moreVertical.svg` | Apache-2.0 header |
+| `moreVertical_dark.svg` | `platform/icons/src/expui/general/moreVertical_dark.svg` | Apache-2.0 header |
+| `moreHorizontal.svg` | `platform/icons/src/expui/general/moreHorizontal.svg` | Apache-2.0 header |
+| `moreHorizontal_dark.svg` | `platform/icons/src/expui/general/moreHorizontal_dark.svg` | Apache-2.0 header |
+| `menu.svg` | `platform/icons/src/expui/general/menu.svg` | Apache-2.0 header |
+| `menu_dark.svg` | `platform/icons/src/expui/general/menu_dark.svg` | Apache-2.0 header |
+| `sortBy.svg` | `platform/icons/src/expui/general/sortBy.svg` | Apache-2.0 header |
+| `sortBy_dark.svg` | `platform/icons/src/expui/general/sortBy_dark.svg` | Apache-2.0 header |
+| `filter.svg` | `platform/icons/src/expui/general/filter.svg` | Apache-2.0 header |
+| `filter_dark.svg` | `platform/icons/src/expui/general/filter_dark.svg` | Apache-2.0 header |
+| `history.svg` | `platform/icons/src/expui/general/history.svg` | Apache-2.0 header |
+| `history_dark.svg` | `platform/icons/src/expui/general/history_dark.svg` | Apache-2.0 header |
+| `showAsTree.svg` | `platform/icons/src/expui/general/showAsTree.svg` | Apache-2.0 header |
+| `showAsTree_dark.svg` | `platform/icons/src/expui/general/showAsTree_dark.svg` | Apache-2.0 header |
+| `push.svg` | `platform/icons/src/expui/vcs/push.svg` | Apache-2.0 header |
+| `push_dark.svg` | `platform/icons/src/expui/vcs/push_dark.svg` | Apache-2.0 header |
+| `update.svg` | `platform/icons/src/expui/vcs/update.svg` | Apache-2.0 header |
+| `update_dark.svg` | `platform/icons/src/expui/vcs/update_dark.svg` | Apache-2.0 header |
+| `checked.svg` | `platform/icons/src/expui/actions/checked.svg` | Apache-2.0 header |
+| `checked_dark.svg` | `platform/icons/src/expui/actions/checked_dark.svg` | Apache-2.0 header |
+| `folder.svg` | `platform/icons/src/expui/nodes/folder.svg` | Apache-2.0 header |
+| `folder_dark.svg` | `platform/icons/src/expui/nodes/folder_dark.svg` | Apache-2.0 header |
+| `tag.svg` | `platform/icons/src/expui/nodes/tag.svg` | Apache-2.0 header |
+| `tag_dark.svg` | `platform/icons/src/expui/nodes/tag_dark.svg` | Apache-2.0 header |
+| `terminal.svg` | `plugins/terminal/resources/icons/expui/toolwindow/terminal.svg` | Apache-2.0 header |
+| `terminal_dark.svg` | `plugins/terminal/resources/icons/expui/toolwindow/terminal_dark.svg` | Apache-2.0 header |
+| `terminal@20x20.svg` | `plugins/terminal/resources/icons/expui/toolwindow/terminal@20x20.svg` | Apache-2.0 header |
+| `terminal@20x20_dark.svg` | `plugins/terminal/resources/icons/expui/toolwindow/terminal@20x20_dark.svg` | Apache-2.0 header |

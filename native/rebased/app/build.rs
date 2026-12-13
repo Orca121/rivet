@@ -1,8 +1,29 @@
 use std::{env, fs, path::PathBuf, process::Command};
 
+fn embed_icons(out: &std::path::Path) {
+    println!("cargo:rerun-if-changed=assets/icons");
+    let mut icons = fs::read_dir("assets/icons")
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .filter(|name| name.ends_with(".svg"))
+        .collect::<Vec<_>>();
+    icons.sort();
+    let mut source = String::from("&[\n");
+    for name in icons {
+        assert!(name.bytes().all(|b| b.is_ascii_alphanumeric() || b"_-.@".contains(&b)));
+        source.push_str(&format!(
+            r#"("icons/{name}", include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/icons/{name}")) as &[u8]),
+"#
+        ));
+    }
+    source.push(']');
+    fs::write(out.join("assets.rs"), source).unwrap();
+}
+
 fn main() {
     println!("cargo:rerun-if-changed=assets/logo.svg");
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    embed_icons(&out);
     let tree = resvg::usvg::Tree::from_data(include_bytes!("assets/logo.svg"), &Default::default()).unwrap();
     let sizes = [16u32, 20, 24, 32, 40, 48, 64, 96, 128, 256];
     let mut ico = vec![0, 0, 1, 0, sizes.len() as u8, 0];

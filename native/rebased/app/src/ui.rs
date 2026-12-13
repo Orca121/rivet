@@ -5,7 +5,10 @@
 //! depend on the original installation.
 
 use std::borrow::Cow;
-use std::sync::RwLock;
+use std::sync::{OnceLock, RwLock};
+
+use gpui::component::tooltip::Tooltip;
+use gpui::prelude::FluentBuilder;
 
 use gpui::{
     div, px, rgb, svg, App, AppContext, AssetSource, ClickEvent, Context, CursorStyle, Div, DragMoveEvent, FontWeight, InteractiveElement,
@@ -17,9 +20,48 @@ pub const FONT_UI: &str = "Inter";
 /// The monospace font used for diffs, logs and commit bodies.
 pub const FONT_MONO: &str = "JetBrains Mono";
 
+/// Dimensions in logical pixels. The window applies the display scale.
+pub mod metrics {
+    pub const TOOLBAR: f32 = 43.0;
+    pub const STRIPE: f32 = 40.0;
+    pub const STATUS: f32 = 30.0;
+    pub const HEADER: f32 = 40.0;
+    pub const ACTION_BAR: f32 = 38.0;
+    pub const CONTROL: f32 = 30.0;
+    pub const LOG_ROW: f32 = 26.0;
+    pub const TREE_ROW: f32 = 24.0;
+    pub const ICON: f32 = 16.0;
+    pub const STRIPE_ICON: f32 = 20.0;
+    pub const ISLAND: f32 = 10.0;
+    pub const GUTTER: f32 = 5.0;
+    pub const BODY: f32 = 13.0;
+    pub const SMALL: f32 = 12.0;
+    pub const RADIUS: f32 = 6.0;
+}
+
+const MESSAGES: &str = include_str!("../assets/ui.properties");
+
+pub fn message(key: &'static str) -> &'static str {
+    static STRINGS: OnceLock<std::collections::HashMap<&str, &str>> = OnceLock::new();
+    STRINGS
+        .get_or_init(|| MESSAGES.lines().filter_map(|line| line.split_once('=')).collect())
+        .get(key)
+        .copied()
+        .unwrap_or(key)
+}
+
 /// The colours of one theme.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Palette {
+    pub log: u32,
+    pub graph: u32,
+    pub icon: u32,
+    pub outline: u32,
+    pub inactive: u32,
+    pub disabled: u32,
+    pub pressed: u32,
+    pub accent_hover: u32,
+    pub accent_pressed: u32,
     /// Editor and content background.
     pub bg: u32,
     /// Top bar, tool window header and status bar.
@@ -57,18 +99,27 @@ pub struct Palette {
 impl Palette {
     /// The IntelliJ New UI dark palette.
     pub const DARK: Self = Self {
-        bg: 0x1e1f22,
-        chrome: 0x2b2d30,
-        panel: 0x1e1f22,
-        fg: 0xdfe1e5,
-        muted: 0x868a91,
-        border: 0x393b40,
-        accent: 0x3574f0,
+        log: 0x1d2336,
+        graph: 0x3d8a99,
+        icon: 0xbcbec4,
+        outline: 0x40434a,
+        inactive: 0x33353b,
+        disabled: 0x676b73,
+        pressed: 0x384059,
+        accent_hover: 0x4b80e6,
+        accent_pressed: 0x305db0,
+        bg: 0x191a1c,
+        chrome: 0x26282c,
+        panel: 0x191a1c,
+        fg: 0xd1d3d9,
+        muted: 0x8c8f95,
+        border: 0x26282c,
+        accent: 0x3871e1,
         accent_text: 0xffffff,
-        selection: 0x2e436e,
-        selection_dim: 0x253a5e,
-        button: 0x393b40,
-        hover: 0x2e3035,
+        selection: 0x2a4371,
+        selection_dim: 0x233558,
+        button: 0x26282c,
+        hover: 0x2d3344,
         error: 0xe55a5a,
         success: 0x62b543,
         add_bg: 0x1f3a29,
@@ -77,17 +128,26 @@ impl Palette {
 
     /// The IntelliJ New UI light palette.
     pub const LIGHT: Self = Self {
+        log: 0xf3f6ff,
+        graph: 0x278193,
+        icon: 0x6c707e,
+        outline: 0xb7bac3,
+        inactive: 0xe7e8ed,
+        disabled: 0xa0a4af,
+        pressed: 0xd2d7e0,
+        accent_hover: 0x285cc7,
+        accent_pressed: 0x204da9,
         bg: 0xffffff,
-        chrome: 0xf2f3f5,
-        panel: 0xf7f8fa,
-        fg: 0x1e1f22,
+        chrome: 0xe9eaee,
+        panel: 0xffffff,
+        fg: 0x000000,
         muted: 0x6c707e,
         border: 0xd1d3d9,
-        accent: 0x3574f0,
+        accent: 0x3871e1,
         accent_text: 0xffffff,
-        selection: 0xd4e2ff,
-        selection_dim: 0xbcd7ff,
-        button: 0xe8eaed,
+        selection: 0xd0dffe,
+        selection_dim: 0xe3ebfe,
+        button: 0xffffff,
         hover: 0xe9ecf0,
         error: 0xd13b3b,
         success: 0x1a7f37,
@@ -188,29 +248,26 @@ pub fn remove_bg() -> u32 {
 /// Embedded assets for `gpui::svg` and `gpui::img`.
 pub struct Assets;
 
+type EmbeddedIcon = (&'static str, &'static [u8]);
+const ICONS: &[EmbeddedIcon] = include!(concat!(env!("OUT_DIR"), "/assets.rs"));
+
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
-        let bytes: Option<&'static [u8]> = match path {
-            "logo.svg" => Some(include_bytes!("../assets/logo.svg")),
-            "icons/vcs.svg" => Some(include_bytes!("../assets/icons/vcs.svg")),
-            "icons/project.svg" => Some(include_bytes!("../assets/icons/project.svg")),
-            "icons/branch.svg" => Some(include_bytes!("../assets/icons/branch.svg")),
-            "icons/commit.svg" => Some(include_bytes!("../assets/icons/commit.svg")),
-            "icons/search.svg" => Some(include_bytes!("../assets/icons/search.svg")),
-            "icons/bookmarks.svg" => Some(include_bytes!("../assets/icons/bookmarks.svg")),
-            "icons/settings.svg" => Some(include_bytes!("../assets/icons/settings.svg")),
-            "icons/theme.svg" => Some(include_bytes!("../assets/icons/theme.svg")),
-            "icons/refresh.svg" => Some(include_bytes!("../assets/icons/refresh.svg")),
-            "icons/more.svg" => Some(include_bytes!("../assets/icons/more.svg")),
-            "icons/close.svg" => Some(include_bytes!("../assets/icons/close.svg")),
-            "icons/file.svg" => Some(include_bytes!("../assets/icons/file.svg")),
-            _ => None,
-        };
-        Ok(bytes.map(Cow::Borrowed))
+        if path == "logo.svg" {
+            return Ok(Some(Cow::Borrowed(include_bytes!("../assets/logo.svg"))));
+        }
+        Ok(ICONS
+            .binary_search_by_key(&path, |(name, _)| *name)
+            .ok()
+            .map(|i| Cow::Borrowed(ICONS[i].1)))
     }
 
-    fn list(&self, _path: &str) -> Result<Vec<SharedString>> {
-        Ok(Vec::new())
+    fn list(&self, path: &str) -> Result<Vec<SharedString>> {
+        Ok(ICONS
+            .iter()
+            .filter(|(name, _)| name.starts_with(path))
+            .map(|(name, _)| (*name).into())
+            .collect())
     }
 }
 
@@ -232,54 +289,100 @@ pub fn logo(size: f32) -> impl IntoElement {
     gpui::img("logo.svg").w(px(size)).h(px(size)).flex_none()
 }
 
-/// A 16 px icon from the embedded IntelliJ New UI set.
-pub fn icon(path: &'static str) -> impl IntoElement {
-    svg().path(path).w(px(16.0)).h(px(16.0)).text_color(rgb(fg()))
+pub fn tinted_icon(path: &'static str, size: f32, color: u32) -> impl IntoElement {
+    svg().path(path).size(px(size)).flex_none().text_color(rgb(color))
 }
 
-/// A 32 px tool-window button that holds an embedded icon.
+pub fn icon(path: &'static str) -> impl IntoElement {
+    tinted_icon(path, metrics::ICON, palette().icon)
+}
+
+pub fn interactive(id: impl Into<gpui::ElementId>) -> gpui::Stateful<Div> {
+    let p = palette();
+    div()
+        .id(id.into())
+        .tab_index(0)
+        .flex()
+        .items_center()
+        .justify_center()
+        .flex_none()
+        .rounded(px(metrics::RADIUS))
+        .cursor_pointer()
+        .text_size(px(metrics::BODY))
+        .border_1()
+        .border_color(gpui::transparent_black())
+        .hover(move |s| s.bg(rgb(p.hover)))
+        .active(move |s| s.bg(rgb(p.pressed)))
+        .focus_visible(move |s| s.border_color(rgb(p.accent)))
+}
+
+pub fn action(id: impl Into<gpui::ElementId>, path: &'static str, tip: impl Into<SharedString>, active: bool) -> gpui::Stateful<Div> {
+    let tip = tip.into();
+    interactive(id)
+        .size(px(metrics::LOG_ROW))
+        .when(active, |el| el.bg(rgb(selection_dim())))
+        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+        .child(icon(path))
+}
+
+pub fn stripe_button(path: &'static str, tip: &'static str, active: bool) -> gpui::Stateful<Div> {
+    let p = palette();
+    interactive(path)
+        .size(px(metrics::CONTROL))
+        .when(active, |el| {
+            el.bg(rgb(p.accent))
+                .hover(move |s| s.bg(rgb(p.accent_hover)))
+                .focus_visible(move |s| s.border_color(rgb(p.accent_text)))
+        })
+        .tooltip(move |window, cx| Tooltip::new(tip).build(window, cx))
+        .child(tinted_icon(path, metrics::STRIPE_ICON, if active { p.accent_text } else { p.icon }))
+}
+
 pub fn icon_button(
     id: impl Into<SharedString>,
     icon_path: &'static str,
     active: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
-    div()
-        .id(id.into())
-        .w(px(32.0))
-        .h(px(32.0))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded_sm()
-        .cursor_pointer()
-        .bg(if active { rgb(accent()) } else { rgb(chrome()) })
-        .child(icon(icon_path))
-        .on_click(on_click)
+    let tip = icon_path.trim_start_matches("icons/").trim_end_matches(".svg");
+    action(id.into(), icon_path, message(tip), active).on_click(on_click)
 }
 
-/// A compact IntelliJ style push button.
-///
-/// The caller attaches the click handler, so the primitive stays free of view
-/// specific state.
 pub fn button(id: impl Into<SharedString>, label: impl Into<SharedString>, primary: bool) -> gpui::Stateful<Div> {
-    div()
-        .id(id.into())
-        .px_3()
-        .py_1()
-        .rounded_sm()
-        .text_xs()
-        .cursor_pointer()
-        .bg(rgb(if primary { accent() } else { button_bg() }))
-        .text_color(rgb(if primary { palette().accent_text } else { fg() }))
+    let p = palette();
+    interactive(id.into())
+        .h(px(metrics::CONTROL))
+        .px(px(13.0))
+        .border_color(rgb(if primary { p.accent } else { p.outline }))
+        .bg(rgb(if primary { p.accent } else { p.button }))
+        .text_color(rgb(if primary { p.accent_text } else { p.fg }))
+        .when(primary, |el| {
+            el.hover(move |s| s.bg(rgb(p.accent_hover)))
+                .active(move |s| s.bg(rgb(p.accent_pressed)))
+                .focus_visible(move |s| s.border_color(rgb(p.accent_text)))
+        })
         .child(label.into())
 }
 
-/// A 14 px checkbox that the caller makes interactive.
+pub fn disabled_button(label: impl Into<SharedString>) -> Div {
+    let p = palette();
+    div()
+        .flex()
+        .items_center()
+        .h(px(metrics::CONTROL))
+        .px(px(13.0))
+        .rounded(px(metrics::RADIUS))
+        .border_1()
+        .border_color(rgb(p.outline))
+        .bg(rgb(p.button))
+        .text_color(rgb(p.disabled))
+        .child(label.into())
+}
+
 pub fn checkbox(checked: bool) -> impl IntoElement {
     div()
-        .w(px(14.0))
-        .h(px(14.0))
+        .size(px(14.0))
+        .flex_none()
         .flex()
         .items_center()
         .justify_center()
@@ -287,9 +390,7 @@ pub fn checkbox(checked: bool) -> impl IntoElement {
         .border_1()
         .border_color(rgb(if checked { accent() } else { muted() }))
         .bg(rgb(if checked { accent() } else { bg() }))
-        .text_size(px(10.0))
-        .text_color(rgb(0xffffff))
-        .child(if checked { "✓" } else { "" })
+        .when(checked, |el| el.child(tinted_icon("icons/checked.svg", 14.0, 0xffffff)))
 }
 
 /// One column of a table header.
@@ -308,17 +409,11 @@ pub fn tab(
     active: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
-    div()
-        .id(id.into())
-        .flex()
-        .items_center()
+    interactive(id.into())
         .h(px(28.0))
-        .px_3()
-        .rounded_sm()
-        .cursor_pointer()
-        .bg(rgb(if active { panel() } else { chrome() }))
-        .text_sm()
-        .text_color(rgb(if active { fg() } else { muted() }))
+        .px(px(10.0))
+        .when(active, |el| el.bg(rgb(selection_dim())))
+        .text_color(rgb(fg()))
         .child(label.into())
         .on_click(on_click)
 }
@@ -326,16 +421,10 @@ pub fn tab(
 /// A small filter or toolbar chip.
 pub fn chip(label: impl Into<SharedString>, active: bool) -> gpui::Stateful<Div> {
     let label = label.into();
-    div()
-        .id(label.clone())
-        .flex()
-        .items_center()
-        .h(px(24.0))
-        .px_2()
-        .rounded_sm()
-        .text_xs()
-        .cursor_pointer()
-        .bg(rgb(if active { selection() } else { button_bg() }))
+    interactive(label.clone())
+        .h(px(metrics::TREE_ROW))
+        .px(px(6.0))
+        .when(active, |el| el.bg(rgb(selection_dim())))
         .text_color(rgb(if active { fg() } else { muted() }))
         .child(label)
 }
@@ -345,11 +434,11 @@ pub fn table_header(columns: &[TableColumn]) -> Div {
     let mut row = div()
         .flex()
         .items_center()
-        .h(px(24.0))
+        .h(px(metrics::TREE_ROW))
         .px_2()
         .gap_2()
         .bg(rgb(chrome()))
-        .text_xs()
+        .text_size(px(metrics::SMALL))
         .text_color(rgb(muted()));
     for column in columns {
         row = row.child(div().w(px(column.width)).flex_none().overflow_hidden().child(column.title));
@@ -368,10 +457,10 @@ pub fn table_row(
         .id(id.into())
         .flex()
         .items_center()
-        .h(px(24.0))
+        .h(px(metrics::TREE_ROW))
         .px_2()
         .gap_2()
-        .text_xs()
+        .text_size(px(metrics::SMALL))
         .cursor_pointer()
         .bg(if selected {
             rgb(selection())
@@ -434,13 +523,39 @@ pub fn tool_window_header(title: impl Into<SharedString>, icon_path: &'static st
     div()
         .flex()
         .items_center()
-        .h(px(34.0))
+        .h(px(metrics::HEADER))
         .px_2()
         .gap_2()
         .bg(rgb(chrome()))
-        .text_sm()
+        .text_size(px(metrics::BODY))
         .font_weight(FontWeight::SEMIBOLD)
         .child(icon(icon_path))
         .child(title.into())
         .child(div().flex_1())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn m1_icons_are_resolvable_and_sorted() {
+        assert!(ICONS.windows(2).all(|pair| pair[0].0 < pair[1].0));
+        for name in ["project", "commit", "terminal", "vcs", "notifications"] {
+            for variant in ["", "_dark", "@20x20", "@20x20_dark"] {
+                let path = format!("icons/{name}{variant}.svg");
+                assert!(Assets.load(&path).unwrap().is_some(), "{path}");
+            }
+        }
+        assert!(Assets.load("icons/missing.svg").unwrap().is_none());
+    }
+
+    #[test]
+    fn m1_messages_are_unambiguous() {
+        let mut keys = std::collections::HashSet::new();
+        for line in MESSAGES.lines().filter(|s| !s.is_empty()) {
+            let (key, text) = line.split_once('=').unwrap();
+            assert!(keys.insert(key) && !text.is_empty(), "{line}");
+        }
+    }
 }

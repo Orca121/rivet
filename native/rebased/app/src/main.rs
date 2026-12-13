@@ -35,6 +35,7 @@ mod gitlab;
 mod idea_import;
 mod log_refresh;
 mod log_viewport;
+mod preview;
 mod settings_import;
 mod skin;
 mod terminal;
@@ -568,6 +569,10 @@ fn install_crash_hook(log_path: PathBuf) {
 }
 
 fn main() {
+    if std::env::var("REBASED_START").as_deref() == Ok("controls") {
+        preview::open();
+        return;
+    }
     let config_dir = default_path().parent().unwrap_or(Path::new(".")).to_path_buf();
     let crash_log = config_dir.join("crash.log");
     let session_marker = config_dir.join("session.marker");
@@ -632,7 +637,7 @@ fn main() {
                 let focus = view.read(cx).focus_handle.clone();
                 window.set_window_title("Rebased");
                 window.focus(&focus, cx);
-                view
+                cx.new(|cx| gpui::component::Root::new(view, window, cx))
             },
         )
         .detach_and_log_err(cx);
@@ -3162,6 +3167,45 @@ impl RootView {
     /// Escape returns to the parent surface.
     fn handle_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let modifiers = event.keystroke.modifiers;
+        if event.keystroke.key == "tab" && !modifiers.alt && !modifiers.platform {
+            if modifiers.control {
+                let next = match self.surface {
+                    Surface::Status => Surface::CommitLog,
+                    Surface::CommitLog => Surface::CommitDiff,
+                    Surface::CommitDiff => Surface::Commit,
+                    Surface::Commit => Surface::WriteDiff,
+                    Surface::WriteDiff => Surface::WriteMerge,
+                    Surface::WriteMerge => Surface::Branches,
+                    Surface::Branches => Surface::Stash,
+                    Surface::Stash => Surface::Blame,
+                    Surface::Blame => Surface::History,
+                    Surface::History => Surface::Shelf,
+                    Surface::Shelf => Surface::Search,
+                    Surface::Search => Surface::Rebase,
+                    Surface::Rebase => Surface::Project,
+                    Surface::Project => Surface::LocalHistory,
+                    Surface::LocalHistory => Surface::Multi,
+                    Surface::Multi => Surface::Bookmarks,
+                    Surface::Bookmarks => Surface::Tags,
+                    Surface::Tags => Surface::GitHub,
+                    Surface::GitHub => Surface::GitLab,
+                    Surface::GitLab => Surface::Credentials,
+                    Surface::Credentials => Surface::Settings,
+                    _ => Surface::Status,
+                };
+                self.set_surface(next, cx);
+                window.focus(&self.focus_handle, cx);
+            } else if modifiers.shift {
+                window.focus_prev(cx);
+            } else {
+                window.focus_next(cx);
+            }
+            cx.stop_propagation();
+            return;
+        }
+        if matches!(event.keystroke.key.as_str(), "space" | "enter") && !self.focus_handle.is_focused(window) && self.input.is_none() {
+            return;
+        }
         if event.keystroke.key == "f2" || (modifiers.control && event.keystroke.key == "t") {
             if self
                 .terminal
@@ -3298,33 +3342,6 @@ impl RootView {
                 }
             }
             "q" => self.set_surface(Surface::Bookmarks, cx),
-            "tab" => {
-                let next = match self.surface {
-                    Surface::Status => Surface::CommitLog,
-                    Surface::CommitLog => Surface::CommitDiff,
-                    Surface::CommitDiff => Surface::Commit,
-                    Surface::Commit => Surface::WriteDiff,
-                    Surface::WriteDiff => Surface::WriteMerge,
-                    Surface::WriteMerge => Surface::Branches,
-                    Surface::Branches => Surface::Stash,
-                    Surface::Stash => Surface::Blame,
-                    Surface::Blame => Surface::History,
-                    Surface::History => Surface::Shelf,
-                    Surface::Shelf => Surface::Search,
-                    Surface::Search => Surface::Rebase,
-                    Surface::Rebase => Surface::Project,
-                    Surface::Project => Surface::LocalHistory,
-                    Surface::LocalHistory => Surface::Multi,
-                    Surface::Multi => Surface::Bookmarks,
-                    Surface::Bookmarks => Surface::Tags,
-                    Surface::Tags => Surface::GitHub,
-                    Surface::GitHub => Surface::GitLab,
-                    Surface::GitLab => Surface::Credentials,
-                    Surface::Credentials => Surface::Settings,
-                    _ => Surface::Status,
-                };
-                self.set_surface(next, cx);
-            }
             "up" | "k" => self.move_selection(-1, cx),
             "down" | "j" => self.move_selection(1, cx),
             "left" if log_active => self.select_log_related(true, cx),
@@ -7654,7 +7671,6 @@ impl Render for RootView {
             ThemeMode::Light => false,
             ThemeMode::Dark => true,
         };
-        ui::set_palette(if dark { ui::Palette::DARK } else { ui::Palette::LIGHT });
         if self.kit_dark != Some(dark) {
             self.kit_dark = Some(dark);
             skin::install(cx, dark);
@@ -7673,6 +7689,7 @@ impl Render for RootView {
             .bg(rgb(ui::bg()))
             .text_color(rgb(ui::fg()))
             .font_family(ui::FONT_UI)
+            .text_size(px(ui::metrics::BODY))
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(|this, event, window, cx| this.handle_key(event, window, cx)))
             .child(self.shell_top_bar(cx))
