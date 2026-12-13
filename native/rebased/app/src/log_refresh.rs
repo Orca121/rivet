@@ -76,13 +76,24 @@ pub(super) fn restore_scroll(table: &TableState<LogTable>, panel: &GitPanel) {
     let Some(size) = scroll.last_item_size.filter(|_| !old.is_empty()) else {
         return;
     };
-    let height = size.contents.height / old.len() as f32;
+    let height = size.contents.height / table.delegate().total.max(1) as f32;
     let mut offset = scroll.base_handle.offset();
     if height <= px(0.) || offset.y >= px(0.) {
         return;
     }
     let rows = panel.selected_commits.iter().filter_map(|index| index.checked_sub(panel.log_start));
-    let shift = scroll_shift(old, &panel.commits, rows, -offset.y / height, size.item.height / height);
+    let start = table.delegate().log_start;
+    let shift = if start == panel.log_start {
+        scroll_shift(
+            old,
+            &panel.commits,
+            rows,
+            -offset.y / height - start as f32,
+            size.item.height / height,
+        )
+    } else {
+        panel.log_total as f32 - table.delegate().total as f32
+    };
     offset.y = (offset.y - height * shift).min(px(0.));
     scroll.base_handle.set_offset(offset);
 }

@@ -33,6 +33,7 @@ mod github;
 mod gitlab;
 mod idea_import;
 mod log_refresh;
+mod log_viewport;
 mod skin;
 mod terminal;
 mod ui;
@@ -638,6 +639,11 @@ fn main() {
 }
 
 struct LogTable {
+    total: usize,
+    session: Option<RepositorySession>,
+    query: LogQuery,
+    requested: Option<usize>,
+    loading: bool,
     root: WeakEntity<RootView>,
     selected: Vec<usize>,
     revision: u64,
@@ -645,11 +651,12 @@ struct LogTable {
     graph_rows: Vec<GraphRow>,
     log_start: usize,
     head_branch: String,
+    head_oid: String,
 }
 
 impl TableDelegate for LogTable {
     fn render_tr(&mut self, row: usize, _: &mut Window, _: &mut Context<TableState<Self>>) -> gpui::Stateful<gpui::Div> {
-        let index = self.log_start + row;
+        let index = row;
         let selected = self.selected.binary_search(&index).is_ok();
         let root = self.root.clone();
         div()
@@ -678,7 +685,11 @@ impl TableDelegate for LogTable {
     }
 
     fn rows_count(&self, _: &App) -> usize {
-        self.commits.len()
+        self.total
+    }
+
+    fn visible_rows_changed(&mut self, rows: std::ops::Range<usize>, _: &mut Window, cx: &mut Context<TableState<Self>>) {
+        self.request_viewport(rows, cx);
     }
 
     fn column(&self, index: usize, _: &App) -> Column {
@@ -692,10 +703,13 @@ impl TableDelegate for LogTable {
     }
 
     fn render_td(&mut self, row: usize, col: usize, _: &mut Window, _: &mut Context<TableState<Self>>) -> impl IntoElement {
+        let global = row;
+        let Some(row) = global.checked_sub(self.log_start) else {
+            return div().into_any_element();
+        };
         let Some(commit) = self.commits.get(row) else {
             return div().into_any_element();
         };
-        let global = self.log_start + row;
         match col {
             0 => match self.graph_rows.get(row) {
                 Some(graph) => graph_canvas(graph.clone()).into_any_element(),
@@ -703,7 +717,7 @@ impl TableDelegate for LogTable {
             },
             1 => div().overflow_hidden().child(commit.subject.clone()).into_any_element(),
             2 => {
-                if global == 0 && !self.head_branch.is_empty() {
+                if commit.oid == self.head_oid && !self.head_branch.is_empty() {
                     div()
                         .flex()
                         .items_center()
@@ -4365,9 +4379,7 @@ impl RootView {
         if let (Some(table), Some(selected)) = (&self.log_table, self.git.selected) {
             let state = table.read(cx);
             if state.delegate().revision == self.git.log_revision {
-                if let Some(row) = selected.checked_sub(self.git.log_start) {
-                    state.vertical_scroll_handle.scroll_to_item(row, ScrollStrategy::Top);
-                }
+                state.vertical_scroll_handle.scroll_to_item(selected, ScrollStrategy::Top);
             }
         }
         cx.notify();
@@ -6458,7 +6470,14 @@ impl RootView {
             [path] => format!("Path: {path}"),
             [first, ..] => format!("Path: {first} +{}", self.git.log_paths_filter.len() - 1),
         };
-        let (first, last) = window_labels(self.git.log_total, self.git.log_start, self.git.commits.len());
+        let (first, last) = self
+            .log_table
+            .as_ref()
+            .map(|table| {
+                let page = table.read(cx).delegate();
+                window_labels(page.total, page.log_start, page.commits.len())
+            })
+            .unwrap_or_default();
         let toolbar = div()
             .flex()
             .items_center()
@@ -7489,17 +7508,17 @@ impl Focusable for RootView {
 
 impl RootView {
     fn sync_log_table(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let head = self
+        let (head, oid) = self
             .git
             .branches
             .iter()
             .find(|branch| branch.current)
-            .map_or("", |branch| branch.name.as_str());
-        let row = self.git.selected.and_then(|index| index.checked_sub(self.git.log_start));
+            .map_or(("", ""), |branch| (branch.name.as_str(), branch.oid.as_str()));
+        let row = self.git.selected;
         if let Some(table) = &self.log_table {
             let state = table.read(cx);
             let current = state.delegate();
-            if current.revision == self.git.log_revision && current.head_branch == head {
+            if current.revision == self.git.log_revision && current.head_branch == head && current.head_oid == oid {
                 if current.selected != self.git.selected_commits || state.selected_row() != row {
                     table.update(cx, |state, cx| {
                         state.delegate_mut().selected.clone_from(&self.git.selected_commits);
@@ -7516,6 +7535,11 @@ impl RootView {
             }
         }
         let delegate = LogTable {
+            total: self.git.log_total,
+            session: self.git.session.clone(),
+            query: self.git.log_query(),
+            requested: None,
+            loading: false,
             root: cx.entity().downgrade(),
             selected: self.git.selected_commits.clone(),
             revision: self.git.log_revision,
@@ -7523,6 +7547,7 @@ impl RootView {
             graph_rows: self.git.graph_rows.clone(),
             log_start: self.git.log_start,
             head_branch: head.to_owned(),
+            head_oid: oid.to_owned(),
         };
         let selected = row;
         if let Some(table) = &self.log_table {
@@ -7532,6 +7557,10 @@ impl RootView {
                     log_refresh::restore_scroll(state, &self.git);
                 }
                 *state.delegate_mut() = delegate;
+                if preserve {
+                    let visible = state.visible_range().rows().clone();
+                    state.delegate_mut().request_viewport(visible, cx);
+                }
                 if state.selected_row() != selected {
                     match selected {
                         Some(row) => state.set_selected_row(row, cx),
@@ -7553,12 +7582,12 @@ impl RootView {
         }
         self.log_table_subscription = Some(cx.subscribe_in(&table, window, |this, _, event, _, cx| {
             if let TableEvent::SelectRow(row) = event {
-                let global = this.git.log_start + *row;
+                let global = *row;
                 if this.git.selected != Some(global) {
                     this.select_commit(global, cx);
                 }
             } else if let TableEvent::DoubleClickedRow(row) = event {
-                let global = this.git.log_start + *row;
+                let global = *row;
                 this.select_commit(global, cx);
                 this.set_surface(Surface::CommitDiff, cx);
             }
