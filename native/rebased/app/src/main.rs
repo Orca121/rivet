@@ -829,7 +829,6 @@ struct RootView {
     log_layout: LogLayout,
     log: VirtualLog,
     editor: Option<LargeFile>,
-    editor_bytes: usize,
     diff: Vec<DiffLine>,
     merge: MergeResult,
     git: GitPanel,
@@ -2816,12 +2815,6 @@ impl RootView {
     }
 
     fn new(session_marker: PathBuf, startup_note: Option<String>, restore_recent: bool, cx: &mut Context<Self>) -> Self {
-        let path = std::env::temp_dir().join("m0_gpui_10mb.txt");
-        let (editor, editor_bytes) = match SampleFile::write_10mb(&path).and_then(|n| LargeFile::open(&path).map(|f| (f, n))) {
-            Ok((f, n)) => (Some(f), n),
-            Err(_) => (None, 0),
-        };
-
         let settings_path = default_path();
         let mut settings = Settings::load(&settings_path);
         let cli = std::env::args().nth(1);
@@ -2865,8 +2858,7 @@ impl RootView {
             startup_note,
             log_layout,
             log: VirtualLog::new(DEFAULT_LOG_LINES),
-            editor,
-            editor_bytes,
+            editor: None,
             diff: diff_lines(DIFF_OLD, DIFF_NEW),
             merge: merge(MERGE_BASE, MERGE_OURS, MERGE_THEIRS),
             git,
@@ -3073,6 +3065,9 @@ impl RootView {
             self.input_text.clear();
         }
         match surface {
+            Surface::Editor if self.editor.is_none() => {
+                self.editor = open_editor_sample().ok();
+            }
             Surface::WriteDiff => self.git.sync_write_diff(),
             Surface::WriteMerge => self.git.enter_write_merge(),
             Surface::Merge => self.load_merge_view(cx),
@@ -7393,7 +7388,7 @@ impl RootView {
         match &self.editor {
             Some(f) => {
                 let count = f.line_count();
-                let bytes = self.editor_bytes;
+                let bytes = f.byte_len();
                 div()
                     .flex()
                     .flex_col()
@@ -7432,6 +7427,20 @@ impl RootView {
             cx.notify();
         }))
     }
+}
+
+fn open_editor_sample() -> std::io::Result<LargeFile> {
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!("rebased-editor-{}-{nonce}", std::process::id()));
+    std::fs::create_dir(&dir)?;
+    let path = dir.join("sample.txt");
+    let result = SampleFile::write_10mb(&path).and_then(|_| LargeFile::open(&path));
+    let _ = std::fs::remove_file(path);
+    let _ = std::fs::remove_dir(dir);
+    result
 }
 
 impl Focusable for RootView {
@@ -7602,6 +7611,13 @@ impl Render for RootView {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn m0_editor_sample_remains_readable_after_cleanup() {
+        let sample = super::open_editor_sample().unwrap();
+        assert!(sample.byte_len() >= 10 * 1024 * 1024);
+        assert!(sample.line(0).starts_with("00000000 "));
+    }
+
     use super::*;
 
     #[test]
