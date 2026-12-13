@@ -15,7 +15,14 @@ pub(super) struct Amendment {
     draft: String,
 }
 
-pub(super) struct PushReview {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Transfer {
+    Push,
+    Pull,
+}
+
+pub(super) struct RemoteReview {
+    operation: Transfer,
     repo: PathBuf,
     oid: String,
     branch: String,
@@ -23,27 +30,29 @@ pub(super) struct PushReview {
     selected: usize,
 }
 
-fn targets(repo: &Path) -> Result<Vec<(String, Vec<String>)>, String> {
+fn targets(repo: &Path, operation: Transfer) -> Result<Vec<(String, Vec<String>)>, String> {
+    let direction = if operation == Transfer::Pull { "fetch" } else { "push" };
     let mut remotes = BTreeMap::new();
-    for remote in list_remotes(repo)?.into_iter().filter(|remote| remote.direction == "push") {
+    for remote in list_remotes(repo)?.into_iter().filter(|remote| remote.direction == direction) {
         remotes.entry(remote.name).or_insert_with(Vec::new).push(remote.url);
     }
     Ok(remotes.into_iter().collect())
 }
 
-impl PushReview {
-    fn new(panel: &GitPanel, oid: String) -> Result<Self, String> {
+impl RemoteReview {
+    fn new(panel: &GitPanel, oid: String, operation: Transfer) -> Result<Self, String> {
         let branch = panel
             .branches
             .iter()
             .find(|branch| branch.current && branch.oid == oid)
             .ok_or_else(|| label("push.detached").to_string())?;
-        let targets = targets(&panel.repo_path)?;
+        let targets = targets(&panel.repo_path, operation)?;
         if targets.is_empty() {
-            return Err(label("push.none").into());
+            return Err(label("remote.none").into());
         }
         let selected = targets.iter().position(|(name, _)| name == "origin").unwrap_or(0);
         Ok(Self {
+            operation,
             repo: panel.repo_path.clone(),
             oid,
             branch: branch.name.clone(),
@@ -54,8 +63,21 @@ impl PushReview {
 
     fn confirm(self) -> String {
         let target = &self.targets[self.selected];
-        if !targets(&self.repo).is_ok_and(|remotes| remotes.contains(target)) {
+        if !targets(&self.repo, self.operation).is_ok_and(|remotes| remotes.contains(target)) {
             return label("push.changed").into();
+        }
+        if self.operation == Transfer::Pull {
+            let head_ok = RepositorySession::open(&self.repo)
+                .and_then(|session| session.branches())
+                .is_ok_and(|branches| branches.iter().any(|b| b.current && b.name == self.branch && b.oid == self.oid));
+            if !head_ok {
+                return label("remote.head.changed").into();
+            }
+            return match rebased_core::write_ops::pull_branch(&self.repo, &target.0, &self.branch) {
+                Ok(result) if result.status == MergeStatus::Conflicts => label("pull.conflicts").into(),
+                Ok(_) => format!("{} {}/{}", label("pull.done"), target.0, self.branch),
+                Err(_) => label("pull.failed").into(),
+            };
         }
         match push_reviewed(&self.repo, &target.0, &self.branch, &self.oid) {
             Ok(result) => format!("{} {}/{}", label("push.done"), result.remote, result.branch),
@@ -83,7 +105,7 @@ impl GitPanel {
 
     pub(super) fn submit_index(&mut self, review_push: bool) {
         let Some(session) = self.session.clone() else { return };
-        if self.push_review.is_some() || self.push_running {
+        if self.remote_review.is_some() || self.remote_running {
             return;
         }
         self.snapshot_local("pre-commit");
@@ -98,8 +120,8 @@ impl GitPanel {
                 self.load_branches();
                 self.last_write_note = Some(format!("commit {}", result.short_oid));
                 if review_push {
-                    match PushReview::new(self, result.oid) {
-                        Ok(review) => self.push_review = Some(review),
+                    match RemoteReview::new(self, result.oid, Transfer::Push) {
+                        Ok(review) => self.remote_review = Some(review),
                         Err(note) => self.last_write_note = Some(note),
                     }
                 }
@@ -111,14 +133,43 @@ impl GitPanel {
 }
 
 impl RootView {
-    pub(super) fn push_controls(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn review_push(&mut self, cx: &mut Context<Self>) {
+        self.review_remote(Transfer::Push, cx);
+    }
+    pub(super) fn review_update(&mut self, cx: &mut Context<Self>) {
+        self.review_remote(Transfer::Pull, cx);
+    }
+    fn review_remote(&mut self, operation: Transfer, cx: &mut Context<Self>) {
+        if self.git.remote_running || self.git.session.is_none() {
+            return;
+        }
+        self.git.load_branches();
+        self.set_surface(Surface::Status, cx);
+        let oid = self
+            .git
+            .branches
+            .iter()
+            .find(|b| b.current)
+            .map(|b| b.oid.clone())
+            .unwrap_or_default();
+        self.git.remote_review = None;
+        match RemoteReview::new(&self.git, oid, operation) {
+            Ok(review) => self.git.remote_review = Some(review),
+            Err(note) => self.git.last_write_note = Some(note),
+        }
+        cx.notify();
+    }
+
+    pub(super) fn remote_controls(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let mut bar = div().flex().flex_col().px_2().pb_2().gap_1().text_xs();
-        if let Some(review) = &self.git.push_review {
+        if let Some(review) = &self.git.remote_review {
             let remote = &review.targets[review.selected].0;
-            let target = format!("{} → {}/{}", &review.oid[..8], remote, review.branch);
+            let pull = review.operation == Transfer::Pull;
+            let arrow = if pull { "←" } else { "→" };
+            let target = format!("{} {arrow} {}/{}", &review.oid[..8], remote, review.branch);
             bar = bar
                 .child(ui::button("push-target", target, false).on_click(cx.listener(|this, _, _, cx| {
-                    if let Some(review) = &mut this.git.push_review {
+                    if let Some(review) = &mut this.git.remote_review {
                         review.selected = (review.selected + 1) % review.targets.len();
                         cx.notify();
                     }
@@ -128,34 +179,39 @@ impl RootView {
                         .flex()
                         .gap_2()
                         .child(
-                            ui::button("push-confirm", label("push.action"), true)
-                                .on_click(cx.listener(|this, _, _, cx| this.confirm_push(cx))),
+                            ui::button("push-confirm", label(if pull { "pull.action" } else { "push.action" }), true)
+                                .on_click(cx.listener(|this, _, _, cx| this.confirm_remote(cx))),
                         )
                         .child(
                             ui::button("push-cancel", label("push.cancel"), false).on_click(cx.listener(|this, _, _, cx| {
-                                this.git.push_review = None;
+                                this.git.remote_review = None;
                                 cx.notify();
                             })),
                         ),
                 );
-        } else if self.git.push_running {
-            bar = bar.child(label("push.working"));
+        } else if self.git.remote_running {
+            bar = bar.child(label("remote.working"));
         } else if let Some(note) = &self.git.last_write_note {
             bar = bar.child(div().truncate().child(note.lines().next().unwrap_or_default().to_string()));
         }
         bar
     }
 
-    fn confirm_push(&mut self, cx: &mut Context<Self>) {
-        let Some(review) = self.git.push_review.take() else { return };
+    fn confirm_remote(&mut self, cx: &mut Context<Self>) {
+        let Some(review) = self.git.remote_review.take() else { return };
         let path = review.repo.clone();
-        self.git.push_running = true;
+        let pull = review.operation == Transfer::Pull;
+        self.git.remote_running = true;
         cx.notify();
         cx.spawn(async move |this, cx| {
             let note = cx.background_executor().spawn(async move { review.confirm() }).await;
             let _ = this.update(cx, |this, cx| {
                 if this.git.repo_path == path {
-                    this.git.push_running = false;
+                    this.git.remote_running = false;
+                    if pull {
+                        this.git.refresh();
+                        this.git.load_branches();
+                    }
                     this.git.last_write_note = Some(note);
                     cx.notify();
                 }
@@ -189,9 +245,22 @@ mod tests {
         assert_eq!(panel.write_message, "draft");
         panel.submit_index(true);
         assert_eq!(panel.write_message, "draft");
-        assert!(panel.push_review.is_none());
+        assert!(panel.remote_review.is_none());
         assert_eq!(panel.session.as_ref().unwrap().commit_count().unwrap(), 3);
         std::fs::remove_dir_all(panel.repo_path).unwrap();
+    }
+
+    #[test]
+    fn m3_pull_review_rejects_a_head_change_before_contacting_the_remote() {
+        let mut panel = fixture();
+        let dir = panel.repo_path.clone();
+        fixture_git(&dir, &["remote", "add", "origin", "./absent.git"]).unwrap();
+        panel.load_branches();
+        let oid = panel.branches.iter().find(|b| b.current).unwrap().oid.clone();
+        let review = RemoteReview::new(&panel, oid, Transfer::Pull).unwrap();
+        fixture_git(&dir, &["switch", "-c", "other"]).unwrap();
+        assert_eq!(review.confirm(), label("remote.head.changed"));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -205,7 +274,7 @@ mod tests {
         panel.write_message = "fourth line".into();
         panel.submit_index(true);
         assert!(panel.write_message.is_empty(), "{:?}", panel.last_write_note);
-        let review = panel.push_review.take().unwrap();
+        let review = panel.remote_review.take().unwrap();
         let destination = RepositorySession::open(&remote).unwrap();
         assert!(destination.branches().unwrap().is_empty());
         fixture_git(&dir, &["remote", "set-url", "origin", "changed.git"]).unwrap();

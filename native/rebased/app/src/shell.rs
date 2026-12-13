@@ -1,0 +1,505 @@
+//! Main toolbar, selectors, tool window stripes, and status bar.
+use super::*;
+use gpui::{
+    component::{
+        button::{Button, ButtonVariants},
+        menu::{DropdownMenu, PopupMenu, PopupMenuItem as Item},
+    },
+    linear_color_stop, linear_gradient, Anchor, ElementId, IntoElement,
+};
+use ui::{message as tr, metrics as m};
+
+fn project_initials(name: &str) -> String {
+    let mut parts = name.split(|c: char| !c.is_alphanumeric()).filter(|s| !s.is_empty());
+    let first = parts.next().unwrap_or("R");
+    let next = parts.next().and_then(|s| s.chars().next()).or_else(|| first.chars().nth(1));
+    first.chars().take(1).chain(next).flat_map(char::to_uppercase).take(2).collect()
+}
+
+pub(super) fn trigger(id: impl Into<ElementId>, tip: &'static str) -> Button {
+    Button::new(id)
+        .ghost()
+        .compact()
+        .tab_index(0)
+        .h(px(m::CONTROL))
+        .px(px(6.0))
+        .rounded(px(m::RADIUS))
+        .text_size(px(m::BODY))
+        .tooltip(tip)
+}
+
+fn target(root: &WeakEntity<RootView>, key: &'static str, page: Surface) -> Item {
+    let root = root.clone();
+    Item::new(tr(key)).on_click(move |_, window, cx| {
+        let _ = root.update(cx, |this, cx| {
+            window.focus(&this.focus_handle, cx);
+            this.set_surface(page, cx);
+        });
+    })
+}
+
+fn pages(mut menu: PopupMenu, root: &WeakEntity<RootView>, entries: &[(&'static str, Surface)]) -> PopupMenu {
+    for &(name, surface) in entries {
+        menu = menu.item(target(root, name, surface));
+    }
+    menu
+}
+
+const GIT_PAGES: &[(&str, Surface)] = &[
+    ("commit", Surface::Status),
+    ("log", Surface::CommitLog),
+    ("branches", Surface::Branches),
+    ("stashes", Surface::Stash),
+    ("shelf", Surface::Shelf),
+    ("tags", Surface::Tags),
+    ("rebase", Surface::Rebase),
+    ("merge", Surface::WriteMerge),
+    ("credentials", Surface::Credentials),
+];
+
+const TOOLS: &[(&str, Surface)] = &[
+    ("project", Surface::Project),
+    ("bookmarks", Surface::Bookmarks),
+    ("search", Surface::Search),
+    ("file.history", Surface::History),
+    ("blame", Surface::Blame),
+    ("local.history", Surface::LocalHistory),
+    ("repositories", Surface::Multi),
+    ("github", Surface::GitHub),
+    ("gitlab", Surface::GitLab),
+];
+
+#[cfg(target_os = "windows")]
+fn caption_controls(zoomed: bool) -> impl IntoElement {
+    use gpui::WindowControlArea;
+    let p = ui::palette();
+    let base = |id: &'static str, kind, close| {
+        div()
+            .id(id)
+            .window_control_area(kind)
+            .w(px(47.0))
+            .h_full()
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .hover(move |s| s.bg(rgb(if close { 0xc42b1c } else { p.inactive })))
+            .active(move |s| s.bg(rgb(if close { 0xb62719 } else { p.pressed })))
+    };
+    let square = || div().size(px(10.0)).border_1().border_color(rgb(p.fg)).rounded(px(1.5));
+    div()
+        .flex()
+        .h_full()
+        .flex_none()
+        .child(base("win-min", WindowControlArea::Min, false).child(div().w(px(10.0)).h(px(1.0)).bg(rgb(p.fg))))
+        .child(
+            base("win-max", WindowControlArea::Max, false).child(
+                div()
+                    .size(px(12.0))
+                    .relative()
+                    .when(zoomed, |el| el.child(square().absolute().top_0().right_0()))
+                    .child(square().absolute().bottom_0().left_0().when(zoomed, |el| el.bg(rgb(p.chrome)))),
+            ),
+        )
+        .child(base("win-close", WindowControlArea::Close, true).child(ui::tinted_icon("icons/close.svg", m::ICON, p.fg)))
+}
+
+impl RootView {
+    fn main_menu(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let root = cx.weak_entity();
+        let editor = self.log_layout == LogLayout::EditorArea;
+        trigger("main-menu", tr("menu"))
+            .child(ui::icon("icons/menu.svg"))
+            .dropdown_menu(move |menu, window, cx| {
+                let git = root.clone();
+                let tools = root.clone();
+                let toggle = root.clone();
+                menu.min_w(px(220.0))
+                    .item(target(&root, "open", Surface::Welcome))
+                    .separator()
+                    .submenu(tr("git"), window, cx, move |menu, _, _| pages(menu, &git, GIT_PAGES))
+                    .submenu(tr("tools.title"), window, cx, move |menu, _, _| pages(menu, &tools, TOOLS))
+                    .item(target(&root, "search", Surface::Search))
+                    .separator()
+                    .item(Item::new(tr("log.editor")).checked(editor).on_click(move |_, window, cx| {
+                        let _ = toggle.update(cx, |this, cx| {
+                            this.toggle_setting(0, cx);
+                            this.set_surface(Surface::CommitLog, cx);
+                            window.focus(&this.focus_handle, cx);
+                        });
+                    }))
+                    .item(target(&root, "settings", Surface::Settings))
+                    .separator()
+                    .item(Item::new(tr("exit")).on_click(|_, window, _| window.remove_window()))
+            })
+    }
+
+    fn project_selector(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let project = self
+            .git
+            .repo_path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "Rebased".to_string());
+        let badge = div()
+            .size(px(m::STRIPE_ICON))
+            .flex_none()
+            .rounded(px(4.0))
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_size(px(m::SMALL))
+            .text_color(rgb(0xffffff))
+            .bg(rgb(0x3a9870))
+            .child(project_initials(&project));
+        let recent = self.settings.recent.clone();
+        let root = cx.weak_entity();
+        let selected = self.git.repo_path.clone();
+        trigger("project-selector", tr("project"))
+            .child(badge)
+            .child(div().max_w(px(180.0)).truncate().child(project))
+            .child(ui::icon("icons/chevronDown.svg"))
+            .dropdown_menu(move |menu, _, _| {
+                let mut menu = menu.min_w(px(245.0)).item(target(&root, "open", Surface::Welcome));
+                if !recent.is_empty() {
+                    menu = menu.separator().label(tr("recent"));
+                }
+                for path in recent.iter().take(15) {
+                    let open = path.clone();
+                    let owner = root.clone();
+                    menu = menu.item(
+                        Item::new(path.display().to_string())
+                            .checked(*path == selected)
+                            .on_click(move |_, window, cx| {
+                                let _ = owner.update(cx, |this, cx| {
+                                    this.open_repository(open.clone(), cx);
+                                    window.focus(&this.focus_handle, cx);
+                                });
+                            }),
+                    );
+                }
+                menu
+            })
+    }
+
+    fn branch_selector(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let current = self.git.branches.iter().find(|b| b.current).map(|b| b.name.clone());
+        let root = cx.weak_entity();
+        trigger("branch-selector", tr("branches"))
+            .child(ui::icon("icons/branch.svg"))
+            .child(
+                div()
+                    .max_w(px(212.0))
+                    .truncate()
+                    .child(current.clone().unwrap_or_else(|| tr("branch.none").into())),
+            )
+            .child(ui::icon("icons/chevronDown.svg"))
+            .dropdown_menu(move |menu, window, cx| {
+                let add = root.clone();
+                let mut menu = menu
+                    .min_w(px(220.0))
+                    .item(Item::new(tr("branch.new")).on_click(move |_, window, cx| {
+                        let _ = add.update(cx, |this, cx| {
+                            this.set_surface(Surface::Branches, cx);
+                            this.input = Some(InputKind::BranchName);
+                            this.input_text.clear();
+                            window.focus(&this.focus_handle, cx);
+                        });
+                    }))
+                    .item(target(&root, "branch.all", Surface::Branches));
+                let names = root
+                    .upgrade()
+                    .map(|r| r.read(cx).git.branches.iter().take(24).map(|b| b.name.clone()).collect::<Vec<_>>())
+                    .unwrap_or_default();
+                if !names.is_empty() {
+                    menu = menu.separator().label(tr("branch.local"));
+                }
+                for name in names {
+                    let active = current.as_ref() == Some(&name);
+                    let owner = root.clone();
+                    menu = menu.submenu(name.clone(), window, cx, move |menu, _, _| {
+                        let show = owner.clone();
+                        let switch = owner.clone();
+                        let browse_name = name.clone();
+                        let checkout_name = name.clone();
+                        menu.item(Item::new(tr("branch.show")).on_click(move |_, window, cx| {
+                            let _ = show.update(cx, |this, cx| {
+                                this.git.browse_log_branch(&browse_name);
+                                this.set_surface(Surface::CommitLog, cx);
+                                window.focus(&this.focus_handle, cx);
+                            });
+                        }))
+                        .item(Item::new(tr("checkout")).disabled(active).on_click(move |_, window, cx| {
+                            let _ = switch.update(cx, |this, cx| {
+                                this.git.switch_to_branch(&checkout_name);
+                                window.focus(&this.focus_handle, cx);
+                                cx.notify();
+                            });
+                        }))
+                    });
+                }
+                menu
+            })
+    }
+
+    pub(super) fn shell_top_bar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let p = ui::palette();
+        let tint = if p == ui::Palette::DARK { 0x344a3b } else { 0xcce8de };
+        let header = div()
+            .flex()
+            .items_center()
+            .flex_none()
+            .h(px(m::TOOLBAR))
+            .w_full()
+            .bg(linear_gradient(
+                90.,
+                linear_color_stop(rgb(tint), 0.),
+                linear_color_stop(rgb(p.chrome), 0.5),
+            ))
+            .child(div().w(px(m::STRIPE)).flex().justify_center().child(ui::logo(18.0)))
+            .child(self.main_menu(cx))
+            .child(div().w(px(14.0)))
+            .child(self.project_selector(cx))
+            .child(
+                ui::action("update-project", "icons/update.svg", tr("pull"), false)
+                    .size(px(m::CONTROL))
+                    .on_click(cx.listener(|this, _, _, cx| this.review_update(cx))),
+            )
+            .child(
+                ui::action("push-commits", "icons/push.svg", tr("push"), false)
+                    .size(px(m::CONTROL))
+                    .on_click(cx.listener(|this, _, _, cx| this.review_push(cx))),
+            )
+            .child(div().w(px(8.0)))
+            .child(self.branch_selector(cx))
+            .child(div().flex_1().h_full().when(cfg!(target_os = "windows"), |el| {
+                el.window_control_area(gpui::WindowControlArea::Drag)
+            }))
+            .child(
+                ui::action(
+                    "search-everywhere",
+                    "icons/search.svg",
+                    tr("search"),
+                    self.surface == Surface::Search,
+                )
+                .size(px(m::CONTROL))
+                .on_click(cx.listener(|this, _, _, cx| this.set_surface(Surface::Search, cx))),
+            )
+            .child(
+                ui::action(
+                    "open-settings",
+                    "icons/settings.svg",
+                    tr("settings"),
+                    self.surface == Surface::Settings,
+                )
+                .size(px(m::CONTROL))
+                .on_click(cx.listener(|this, _, _, cx| this.set_surface(Surface::Settings, cx))),
+            )
+            .child(div().w(px(8.0)));
+        #[cfg(target_os = "windows")]
+        let header = header.child(caption_controls(window.is_maximized()));
+        #[cfg(not(target_os = "windows"))]
+        let _ = window;
+        header
+    }
+
+    pub(super) fn shell_stripe(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let root = cx.weak_entity();
+        let commit = self.panel_visible(WorkspacePanelKind::Commit, cx);
+        let console = self.panel_visible(WorkspacePanelKind::Console, cx);
+        let log = self.log_layout == LogLayout::ToolWindow && self.panel_visible(WorkspacePanelKind::Log, cx);
+        let terminal = console && self.console_tab == 2;
+        div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .h_full()
+            .w(px(m::STRIPE))
+            .flex_none()
+            .gap(px(m::GUTTER))
+            .py(px(4.0))
+            .bg(rgb(ui::chrome()))
+            .child(
+                ui::stripe_button("icons/commit@20x20.svg", tr("commit"), commit)
+                    .on_click(cx.listener(|this, _, window, cx| this.toggle_commit(window, cx))),
+            )
+            .child(div().w(px(24.0)).h(px(1.0)).bg(rgb(ui::palette().outline)))
+            .child(
+                ui::stripe_button("icons/project@20x20.svg", tr("project"), self.surface == Surface::Project).on_click(cx.listener(
+                    |this, _, window, cx| {
+                        let page = if this.surface == Surface::Project {
+                            Surface::CommitLog
+                        } else {
+                            Surface::Project
+                        };
+                        this.set_surface(page, cx);
+                        window.focus(&this.focus_handle, cx);
+                    },
+                )),
+            )
+            .child(
+                trigger("all-tools", tr("tools"))
+                    .child(ui::icon("icons/moreHorizontal.svg"))
+                    .dropdown_menu(move |menu, _, _| pages(pages(menu, &root, TOOLS).separator(), &root, GIT_PAGES)),
+            )
+            .child(div().flex_1())
+            .child(
+                ui::stripe_button("icons/terminal@20x20.svg", tr("terminal"), terminal)
+                    .on_click(cx.listener(|this, _, window, cx| this.toggle_console(2, window, cx))),
+            )
+            .child(
+                ui::stripe_button("icons/vcs@20x20.svg", tr("git"), log || (console && !terminal))
+                    .on_click(cx.listener(|this, _, window, cx| this.toggle_git(window, cx))),
+            )
+    }
+
+    pub(super) fn shell_right_stripe(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let root = cx.weak_entity();
+        let notices = [
+            self.git.error.as_ref(),
+            self.startup_note.as_ref(),
+            self.git.last_write_note.as_ref(),
+            self.settings_note.as_ref(),
+        ]
+        .into_iter()
+        .flatten()
+        .cloned()
+        .collect::<Vec<_>>();
+        let important = self.git.error.is_some() || self.startup_note.is_some();
+        div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .h_full()
+            .w(px(m::STRIPE))
+            .flex_none()
+            .pt(px(4.0))
+            .bg(rgb(ui::chrome()))
+            .child(
+                trigger("notifications", tr("notifications"))
+                    .size(px(m::CONTROL))
+                    .px_0()
+                    .child(
+                        div()
+                            .relative()
+                            .child(ui::tinted_icon("icons/notifications@20x20.svg", m::STRIPE_ICON, ui::palette().icon))
+                            .when(important, |el| {
+                                el.child(div().absolute().top_0().right_0().size(px(7.0)).rounded_full().bg(rgb(ui::error())))
+                            }),
+                    )
+                    .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+                        let mut menu = menu.min_w(px(250.0)).label(tr("notifications"));
+                        if notices.is_empty() {
+                            return menu.item(Item::new(tr("notifications.empty")).disabled(true));
+                        }
+                        for notice in &notices {
+                            menu = menu.item(
+                                Item::new(notice.lines().next().unwrap_or_default().chars().take(90).collect::<String>()).disabled(true),
+                            );
+                        }
+                        let clear = root.clone();
+                        menu.separator().item(Item::new(tr("dismiss")).on_click(move |_, _, cx| {
+                            let _ = clear.update(cx, |this, cx| {
+                                this.startup_note = None;
+                                this.git.error = None;
+                                this.git.last_write_note = None;
+                                this.settings_note = None;
+                                cx.notify();
+                            });
+                        }))
+                    }),
+            )
+    }
+
+    pub(super) fn shell_status_bar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let status = self
+            .git
+            .error
+            .as_ref()
+            .or(self.git.last_write_note.as_ref())
+            .or(self.startup_note.as_ref())
+            .map(|note| note.lines().next().unwrap_or_default().to_string());
+        let path = if matches!(self.surface, Surface::CommitLog | Surface::Status | Surface::CommitDiff) {
+            self.detail_selected.clone().unwrap_or_else(|| tr("log").to_string())
+        } else {
+            self.git
+                .repo_path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        };
+        div()
+            .flex()
+            .items_center()
+            .h(px(m::STATUS))
+            .w_full()
+            .flex_none()
+            .px_2()
+            .gap_2()
+            .bg(rgb(ui::chrome()))
+            .text_size(px(m::SMALL))
+            .text_color(rgb(ui::muted()))
+            .child(
+                ui::interactive("status-path")
+                    .h(px(m::TREE_ROW))
+                    .px(px(4.0))
+                    .gap_1()
+                    .child(ui::icon("icons/branch.svg"))
+                    .child(div().max_w(px(320.0)).truncate().child(path))
+                    .on_click(cx.listener(|this, _, _, cx| this.set_surface(Surface::CommitLog, cx))),
+            )
+            .child(
+                div()
+                    .min_w_0()
+                    .flex_1()
+                    .truncate()
+                    .when(self.git.error.is_some(), |el| el.text_color(rgb(ui::error())))
+                    .child(status.unwrap_or_default()),
+            )
+            .when(!self.git.status.is_empty(), |el| {
+                el.child(
+                    ui::interactive("changes")
+                        .px_1()
+                        .child(format!("{} {}", self.git.status.len(), tr("changes")))
+                        .on_click(cx.listener(|this, _, _, cx| this.set_surface(Surface::Status, cx))),
+                )
+            })
+            .child(
+                ui::action("status-refresh", "icons/refresh.svg", tr("refresh"), false).on_click(cx.listener(|this, _, _, cx| {
+                    this.git.refresh();
+                    this.git.load_branches();
+                    cx.notify();
+                })),
+            )
+    }
+
+    pub(super) fn shell_shortcut(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let key = event.keystroke.key.as_str();
+        let mods = event.keystroke.modifiers;
+        match (mods.secondary(cx), mods.alt, mods.shift, key) {
+            (false, true, false, "1") => self.set_surface(Surface::Project, cx),
+            (false, true, false, "9") => self.toggle_git(window, cx),
+            (false, true, false, "f12") => self.toggle_console(2, window, cx),
+            (true, false, false, "k") => self.set_surface(Surface::Status, cx),
+            (true, false, true, "k") => self.review_push(cx),
+            (true, true, false, "s") => self.set_surface(Surface::Settings, cx),
+            (true, false, true, "a") => self.set_surface(Surface::Search, cx),
+            (true, false, false, "t") => self.review_update(cx),
+            _ => return false,
+        }
+        cx.stop_propagation();
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn m1_project_badge_uses_initials_and_handles_non_latin_names() {
+        assert_eq!(project_initials("p4-repo"), "PR");
+        assert_eq!(project_initials("rivet"), "RI");
+        assert_eq!(project_initials("项目"), "项目");
+        assert_eq!(project_initials("-"), "R");
+    }
+}

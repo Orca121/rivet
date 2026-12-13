@@ -37,10 +37,12 @@ mod log_refresh;
 mod log_viewport;
 mod preview;
 mod settings_import;
+mod shell;
 mod skin;
 mod terminal;
 mod ui;
 mod workspace;
+mod workspace_skin;
 
 use gpui::{
     base::Table,
@@ -630,6 +632,12 @@ fn main() {
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
+                #[cfg(target_os = "windows")]
+                titlebar: Some(gpui::TitlebarOptions {
+                    title: Some("Rebased".into()),
+                    appears_transparent: true,
+                    ..Default::default()
+                }),
                 ..Default::default()
             },
             move |window, cx| {
@@ -943,8 +951,8 @@ struct GitPanel {
     diff_page: Option<DiffPageState>,
     write_message: String,
     amend: Option<commit::Amendment>,
-    push_review: Option<commit::PushReview>,
-    push_running: bool,
+    remote_review: Option<commit::RemoteReview>,
+    remote_running: bool,
     write_diff: Vec<DiffLine>,
     write_diff_path: Option<String>,
     write_diff_raw: String,
@@ -1056,8 +1064,8 @@ impl GitPanel {
             diff_page: None,
             write_message: String::new(),
             amend: None,
-            push_review: None,
-            push_running: false,
+            remote_review: None,
+            remote_running: false,
             write_diff: Vec::new(),
             write_diff_path: None,
             write_diff_raw: String::new(),
@@ -3167,6 +3175,9 @@ impl RootView {
     /// Escape returns to the parent surface.
     fn handle_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let modifiers = event.keystroke.modifiers;
+        if self.shell_shortcut(event, window, cx) {
+            return;
+        }
         if event.keystroke.key == "tab" && !modifiers.alt && !modifiers.platform {
             if modifiers.control {
                 let next = match self.surface {
@@ -3206,7 +3217,7 @@ impl RootView {
         if matches!(event.keystroke.key.as_str(), "space" | "enter") && !self.focus_handle.is_focused(window) && self.input.is_none() {
             return;
         }
-        if event.keystroke.key == "f2" || (modifiers.control && event.keystroke.key == "t") {
+        if event.keystroke.key == "f2" {
             if self
                 .terminal
                 .as_ref()
@@ -4466,200 +4477,6 @@ impl RootView {
         cx.notify();
     }
 
-    fn shell_top_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let project = self
-            .git
-            .repo_path
-            .file_name()
-            .map(|name| name.to_string_lossy().to_string())
-            .unwrap_or_else(|| "Rebased".to_string());
-        let branch = self
-            .git
-            .branches
-            .iter()
-            .find(|branch| branch.current)
-            .map(|branch| branch.name.clone())
-            .unwrap_or_else(|| "no branch".to_string());
-        div()
-            .flex()
-            .flex_col()
-            .w_full()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .h(px(40.0))
-                    .px_3()
-                    .gap_2()
-                    .bg(rgb(ui::chrome()))
-                    .child(ui::logo(20.0))
-                    .child(
-                        div()
-                            .id("shell-project")
-                            .px_2()
-                            .py_1()
-                            .rounded_sm()
-                            .text_sm()
-                            .cursor_pointer()
-                            .child(project)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.set_surface(Surface::Welcome, cx);
-                            })),
-                    )
-                    .child(
-                        div()
-                            .id("shell-branch")
-                            .px_2()
-                            .py_1()
-                            .rounded_sm()
-                            .text_sm()
-                            .text_color(rgb(ui::fg()))
-                            .cursor_pointer()
-                            .flex()
-                            .items_center()
-                            .gap_1()
-                            .child(ui::icon("icons/branch.svg"))
-                            .child(branch)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.set_surface(Surface::Branches, cx);
-                            })),
-                    )
-                    .child(div().flex_1())
-                    .child(Self::shell_icon(
-                        "icons/search.svg",
-                        Surface::Search,
-                        self.surface == Surface::Search,
-                        cx,
-                    ))
-                    .child(Self::shell_icon(
-                        "icons/settings.svg",
-                        Surface::Settings,
-                        self.surface == Surface::Settings,
-                        cx,
-                    ))
-                    .child(Self::shell_icon(
-                        "icons/vcs.svg",
-                        Surface::GitHub,
-                        self.surface == Surface::GitHub,
-                        cx,
-                    )),
-            )
-            .child(ui::separator(true))
-    }
-
-    fn shell_icon<'a>(icon: &'static str, target: Surface, active: bool, cx: &'a Context<'a, Self>) -> impl IntoElement + use<'a> {
-        ui::icon_button(
-            SharedString::from(format!("shell-icon-{icon}")),
-            icon,
-            active,
-            cx.listener(move |this, _, _, cx| {
-                this.set_surface(target, cx);
-            }),
-        )
-    }
-
-    fn shell_stripe(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .flex()
-            .flex_col()
-            .items_center()
-            .w(px(44.0))
-            .h_full()
-            .py_2()
-            .gap_1()
-            .bg(rgb(ui::chrome()))
-            .child(Self::shell_icon(
-                "icons/vcs.svg",
-                Surface::Status,
-                self.surface == Surface::Status,
-                cx,
-            ))
-            .child(Self::shell_icon(
-                "icons/project.svg",
-                Surface::Project,
-                self.surface == Surface::Project,
-                cx,
-            ))
-            .child(Self::shell_icon(
-                "icons/branch.svg",
-                Surface::Branches,
-                self.surface == Surface::Branches,
-                cx,
-            ))
-            .child(Self::shell_icon(
-                "icons/commit.svg",
-                Surface::CommitLog,
-                self.surface == Surface::CommitLog,
-                cx,
-            ))
-            .child(Self::shell_icon(
-                "icons/search.svg",
-                Surface::Search,
-                self.surface == Surface::Search,
-                cx,
-            ))
-            .child(Self::shell_icon(
-                "icons/bookmarks.svg",
-                Surface::Bookmarks,
-                self.surface == Surface::Bookmarks,
-                cx,
-            ))
-            .child(div().flex_1())
-            .child(Self::shell_icon(
-                "icons/settings.svg",
-                Surface::Settings,
-                self.surface == Surface::Settings,
-                cx,
-            ))
-    }
-
-    fn shell_status_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let branch = self
-            .git
-            .branches
-            .iter()
-            .find(|branch| branch.current)
-            .map(|branch| branch.name.clone())
-            .unwrap_or_else(|| "no branch".to_string());
-        let changed = self.git.status.len();
-        div().flex().flex_col().w_full().child(ui::separator(true)).child(
-            div()
-                .flex()
-                .items_center()
-                .h(px(24.0))
-                .px_2()
-                .gap_3()
-                .bg(rgb(ui::chrome()))
-                .text_xs()
-                .text_color(rgb(ui::muted()))
-                .child(
-                    div()
-                        .id("status-bar-branch")
-                        .cursor_pointer()
-                        .flex()
-                        .items_center()
-                        .gap_1()
-                        .child(ui::icon("icons/branch.svg"))
-                        .child(branch)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.set_surface(Surface::Branches, cx);
-                        })),
-                )
-                .child("Git")
-                .child(div().flex_1())
-                .child(
-                    div()
-                        .id("status-bar-changes")
-                        .cursor_pointer()
-                        .child(format!("{changed} change(s)"))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.set_surface(Surface::Status, cx);
-                        })),
-                )
-                .child(self.git.repo_path.display().to_string()),
-        )
-    }
-
     fn git_workspace_panel(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         if let Some(dock) = &self.workspace_dock {
             return dock.clone().into_any_element();
@@ -4938,8 +4755,8 @@ impl RootView {
                         cx.notify();
                     })),
             )
-            .child(self.push_controls(cx))
-            .when(self.git.push_review.is_none() && !self.git.push_running, |panel| {
+            .child(self.remote_controls(cx))
+            .when(self.git.remote_review.is_none() && !self.git.remote_running, |panel| {
                 panel.child(
                     div()
                         .flex()
@@ -5097,9 +4914,10 @@ impl RootView {
             .min_w_0()
             .min_h_0()
             .overflow_hidden()
-            .p_1()
-            .gap_1()
-            .bg(rgb(ui::panel()));
+            .when(
+                !matches!(self.surface, Surface::Status | Surface::CommitLog | Surface::CommitDiff),
+                |el| el.p_1().gap_1().rounded(px(ui::metrics::ISLAND)).bg(rgb(ui::panel())),
+            );
         if let Some(note) = &self.startup_note {
             container = container.child(div().text_xs().text_color(rgb(ui::muted())).child(note.clone()));
         }
@@ -7686,13 +7504,13 @@ impl Render for RootView {
             .flex_col()
             .size_full()
             .overflow_hidden()
-            .bg(rgb(ui::bg()))
+            .bg(rgb(ui::chrome()))
             .text_color(rgb(ui::fg()))
             .font_family(ui::FONT_UI)
             .text_size(px(ui::metrics::BODY))
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(|this, event, window, cx| this.handle_key(event, window, cx)))
-            .child(self.shell_top_bar(cx))
+            .child(self.shell_top_bar(window, cx))
             .child(
                 div()
                     .flex()
@@ -7704,7 +7522,8 @@ impl Render for RootView {
                     .min_h_0()
                     .overflow_hidden()
                     .child(self.shell_stripe(cx))
-                    .child(self.content(cx)),
+                    .child(self.content(cx))
+                    .child(self.shell_right_stripe(cx)),
             )
             .child(self.shell_status_bar(cx));
         root

@@ -1,0 +1,257 @@
+//! Rebased tab bars on GPUI Kit's dock geometry, resizing and drag handling.
+use super::*;
+use gpui::{
+    base::ResizeHandleContext,
+    component::dock::{DockAreaRenderer, DockContext, DragPanel, DropIndicator, TabGroupContext, TabGroupRenderer},
+    AnyElement, Div, Pixels, Stateful,
+};
+use ui::{message as tr, metrics as m};
+
+pub(super) struct WorkspaceSkin {
+    base: Rc<DockSkin>,
+    root: WeakEntity<RootView>,
+}
+
+impl WorkspaceSkin {
+    pub(super) fn new(root: WeakEntity<RootView>, cx: &mut Context<DockArea>) -> Rc<Self> {
+        Rc::new(Self {
+            base: DockSkin::new(cx),
+            root,
+        })
+    }
+}
+
+impl DockAreaRenderer for WorkspaceSkin {
+    fn frame(&self, _: &mut Window, _: &mut App) -> Stateful<Div> {
+        div().id("workspace-area").bg(rgb(ui::chrome()))
+    }
+
+    fn closed_dock_extent(&self, _: DockPlacement) -> Pixels {
+        px(0.0)
+    }
+
+    fn render_split_handle(&self, handle: &ResizeHandleContext, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+        self.base.render_split_handle(handle, window, cx)
+    }
+
+    fn render_dock(&self, dock: &DockContext, content: AnyElement, window: &mut Window, cx: &mut App) -> AnyElement {
+        if !dock.is_open() {
+            return div().size_0().into_any_element();
+        }
+        let gutter = px(m::GUTTER);
+        let inner = div()
+            .flex()
+            .size_full()
+            .min_w_0()
+            .min_h_0()
+            .when(dock.placement() == DockPlacement::Left, |el| el.pr(gutter))
+            .when(dock.placement() == DockPlacement::Right, |el| el.pl(gutter))
+            .when(dock.placement() == DockPlacement::Bottom, |el| el.pt(gutter))
+            .child(content);
+        self.base.render_dock(dock, inner.into_any_element(), window, cx)
+    }
+
+    fn tab_group_renderer(&self) -> Rc<dyn TabGroupRenderer> {
+        Rc::new(Tabs {
+            base: self.base.tab_group_renderer(),
+            root: self.root.clone(),
+        })
+    }
+}
+
+struct Tabs {
+    base: Rc<dyn TabGroupRenderer>,
+    root: WeakEntity<RootView>,
+}
+
+struct MovingTab(&'static str);
+
+impl Render for MovingTab {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .flex()
+            .items_center()
+            .h(px(m::CONTROL))
+            .w(px(112.0))
+            .px_3()
+            .rounded(px(m::RADIUS))
+            .bg(rgb(ui::selection_dim()))
+            .text_color(rgb(ui::fg()))
+            .font_family(ui::FONT_UI)
+            .text_size(px(m::BODY))
+            .child(self.0)
+    }
+}
+
+impl WorkspacePanelKind {
+    fn from_name(name: &str) -> Self {
+        match name {
+            "RivetCommit" => Self::Commit,
+            "RivetConsole" => Self::Console,
+            "RivetDiff" => Self::Diff,
+            _ => Self::Log,
+        }
+    }
+    fn label(self) -> &'static str {
+        tr(match self {
+            Self::Commit => "commit",
+            Self::Console => "console",
+            Self::Log => "log",
+            Self::Diff => "diff",
+        })
+    }
+}
+
+impl TabGroupRenderer for Tabs {
+    fn frame(&self, _: &TabGroupContext, _: &mut Window, _: &mut App) -> Stateful<Div> {
+        div()
+            .id("workspace-group")
+            .min_w_0()
+            .min_h_0()
+            .rounded(px(m::ISLAND))
+            .overflow_hidden()
+            .bg(rgb(ui::panel()))
+            .font_family(ui::FONT_UI)
+            .text_size(px(m::BODY))
+            .text_color(rgb(ui::fg()))
+    }
+
+    fn content_frame(&self, _: &TabGroupContext, _: &mut Window, _: &mut App) -> Stateful<Div> {
+        div()
+            .id("workspace-body")
+            .min_w_0()
+            .min_h_0()
+            .overflow_hidden()
+            .bg(rgb(ui::panel()))
+    }
+
+    fn render_drop_indicator(&self, indicator: DropIndicator, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+        self.base.render_drop_indicator(indicator, window, cx)
+    }
+
+    fn render_tab_bar(&self, group: &TabGroupContext, _: &mut Window, cx: &mut App) -> AnyElement {
+        if group.is_collapsed() {
+            return div().into_any_element();
+        }
+        let mut bar = div()
+            .flex()
+            .h(px(m::HEADER))
+            .flex_none()
+            .items_center()
+            .gap(px(3.0))
+            .px(px(m::GUTTER))
+            .border_b_1()
+            .border_color(rgb(ui::border()))
+            .bg(rgb(ui::panel()));
+        let mut active_kind = None;
+        let mut active_id = None;
+        let mut active_placement = None;
+        let root = self.root.upgrade();
+        for (ix, panel) in group.panels().iter().enumerate() {
+            let kind = WorkspacePanelKind::from_name(panel.panel_name(cx));
+            let id = panel.panel_id(cx);
+            let active = group.active_ix() == ix;
+            let placement = root.as_ref().and_then(|root| root.read(cx).panel_location(id, cx));
+            if active {
+                active_kind = Some(kind);
+                active_id = Some(id);
+                active_placement = placement;
+            }
+            let tool = placement.is_some_and(|p| p != DockPlacement::Center);
+            let single = tool && group.panels().len() == 1;
+            let owner = self.root.clone();
+            let select = group.clone();
+            let zoom = group.clone();
+            let drop_here = group.clone();
+            let title = kind.label();
+            let tab = ui::interactive(("workspace-tab", ix))
+                .h(px(28.0))
+                .px(px(7.0))
+                .gap(px(5.0))
+                .when(active && !single, |el| {
+                    el.bg(rgb(ui::selection_dim())).border_color(rgb(ui::selection()))
+                })
+                .when(single, |el| el.font_weight(gpui::FontWeight::SEMIBOLD))
+                .when(!tool, |el| {
+                    el.child(ui::icon(match kind {
+                        WorkspacePanelKind::Log => "icons/branch.svg",
+                        WorkspacePanelKind::Commit => "icons/commit.svg",
+                        WorkspacePanelKind::Diff => "icons/file.svg",
+                        WorkspacePanelKind::Console => "icons/vcs.svg",
+                    }))
+                })
+                .child(title)
+                .on_click(move |event, window, cx| {
+                    select.select_tab(ix, window, cx);
+                    let _ = owner.update(cx, |this, cx| this.workspace_selected(kind, window, cx));
+                    if event.click_count() == 2 {
+                        zoom.toggle_zoom(window, cx);
+                    }
+                })
+                .on_drop(move |drag: &DragPanel, window, cx| {
+                    cx.stop_propagation();
+                    drop_here.drop_panel(drag.clone(), Some(ix), true, window, cx);
+                });
+            let tab = if let Some(drag) = group.drag_panel(ix, cx).filter(|_| group.is_draggable()) {
+                tab.on_drag(drag, move |drag, offset, _, cx| {
+                    cx.stop_propagation();
+                    drag.set_drag_offset(offset);
+                    drag.set_preview_size(size(px(112.0), px(m::CONTROL)));
+                    cx.new(|_| MovingTab(title))
+                })
+            } else {
+                tab
+            };
+            bar = bar.child(tab);
+        }
+
+        let end = group.clone();
+        bar = bar.child(div().flex_1().h_full().on_drop(move |drag: &DragPanel, window, cx| {
+            cx.stop_propagation();
+            end.drop_panel(drag.clone(), None, true, window, cx);
+        }));
+        let zoom = group.clone();
+        let zoom_label = if group.is_zoomed() { tr("restore") } else { tr("maximize") };
+        let owner = self.root.clone();
+        let show_layout = matches!(active_kind, Some(WorkspacePanelKind::Log));
+        let more = super::shell::trigger("tab-menu", tr("more"))
+            .w(px(m::LOG_ROW))
+            .px_0()
+            .child(ui::icon("icons/moreVertical.svg"));
+        use gpui::component::menu::{DropdownMenu, PopupMenuItem as Item};
+        bar = bar.child(more.dropdown_menu_with_anchor(gpui::Anchor::TopRight, move |menu, _, _| {
+            let full = zoom.clone();
+            let owner = owner.clone();
+            let menu = menu.item(Item::new(zoom_label).on_click(move |_, window, cx| full.toggle_zoom(window, cx)));
+            if show_layout {
+                menu.item(
+                    Item::new(tr("log.editor"))
+                        .checked(active_placement == Some(DockPlacement::Center))
+                        .on_click(move |_, _, cx| {
+                            let _ = owner.update(cx, |this, cx| {
+                                this.toggle_setting(0, cx);
+                                this.set_surface(Surface::CommitLog, cx);
+                            });
+                        }),
+                )
+            } else {
+                menu
+            }
+        }));
+        if let (Some(id), Some(placement)) = (active_id, active_placement) {
+            if placement != DockPlacement::Center {
+                let owner = self.root.clone();
+                let unzoom = group.clone();
+                bar = bar.child(
+                    ui::action("hide-panel", "icons/hide.svg", tr("hide.tool"), false).on_click(move |_, window, cx| {
+                        if unzoom.is_zoomed() {
+                            unzoom.toggle_zoom(window, cx);
+                        }
+                        let _ = owner.update(cx, |this, cx| this.hide_panel(id, window, cx));
+                    }),
+                );
+            }
+        }
+        bar.into_any_element()
+    }
+}
