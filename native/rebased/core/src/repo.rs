@@ -861,10 +861,10 @@ impl RepositorySession {
             .output()
             .map_err(|error| RepoError::Spawn(format!("failed to run `git rev-parse`: {error}")))?;
         if output.status.success() {
-            return Ok(Some("HEAD".to_string()));
+            return Ok(Some(String::from_utf8_lossy(&output.stdout).trim().to_owned()));
         }
 
-        let args = ["for-each-ref", "--format=%(refname)", "refs/heads"];
+        let args = ["for-each-ref", "--count=1", "--format=%(objectname)", "refs/heads"];
         let output = run_git(&self.path, &args)?;
         Ok(String::from_utf8_lossy(&output)
             .lines()
@@ -1255,6 +1255,8 @@ mod tests {
         raw_git(dir.path(), &["commit-graph", "write", "--reachable"]);
         let graph = session.commit_graph().unwrap().expect("the graph exists");
         assert_eq!(graph.len(), plain);
+        let head = session.head_revision().unwrap().unwrap();
+        assert_eq!(graph.reachable_count(&head), Some(plain));
         assert_eq!(session.commit_count_fast().unwrap(), plain);
         let topology = session.disk_topology().unwrap();
         assert!(topology.commit_graph_bytes.expect("the size is reported") > 0);
@@ -1268,6 +1270,8 @@ mod tests {
         raw_git(dir.path(), &["switch", "--detach", "HEAD~1"]);
         raw_git(dir.path(), &["commit-graph", "write", "--reachable"]);
         assert_eq!(session.commit_graph().unwrap().unwrap().len(), 3);
+        let graph = session.commit_graph().unwrap().unwrap();
+        assert_eq!(graph.reachable_count(&session.head_revision().unwrap().unwrap()), Some(2));
         assert_eq!(session.commit_count_fast().unwrap(), 2);
         raw_git(dir.path(), &["replace", "HEAD", "HEAD~1"]);
         assert_eq!(session.commit_count_fast().unwrap(), session.commit_count().unwrap());
