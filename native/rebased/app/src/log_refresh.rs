@@ -1,27 +1,22 @@
 use std::collections::{HashMap, HashSet};
 
-use super::{px, CommitSummary, GitPanel, LogTable, COMMIT_LOG_PAGE};
+use super::{px, CommitSummary, GitPanel, LogTable, Rows, COMMIT_LOG_PAGE};
 
-pub(super) fn select(previous: &[usize], anchor: usize, target: usize, range: bool, toggle: bool) -> Vec<usize> {
-    let mut selected = if toggle { previous.to_vec() } else { Vec::new() };
-    if range {
-        selected.extend(anchor.min(target)..=anchor.max(target));
-        selected.sort_unstable();
-        selected.dedup();
-    } else {
-        match selected.binary_search(&target) {
-            Ok(index) => {
-                selected.remove(index);
-            }
-            Err(index) => selected.insert(index, target),
-        }
-    }
-    selected
+#[cfg(test)]
+fn select(previous: &[usize], anchor: usize, target: usize, range: bool, toggle: bool) -> Vec<usize> {
+    previous
+        .iter()
+        .copied()
+        .collect::<Rows>()
+        .select(anchor, target, range, toggle)
+        .iter()
+        .collect()
 }
 
 #[derive(Default)]
 pub(super) struct Selection {
     commits: Vec<String>,
+    spanning: Option<(Rows, usize, Option<usize>, Option<usize>)>,
     active: Option<String>,
     anchor: Option<String>,
 }
@@ -30,7 +25,17 @@ impl Selection {
     pub(super) fn capture(panel: &GitPanel) -> Self {
         let oid = |index: usize| panel.commits.get(index.checked_sub(panel.log_start)?).map(|c| c.oid.clone());
         Self {
-            commits: panel.selected_commits.iter().copied().filter_map(oid).collect(),
+            commits: panel
+                .selected_commits
+                .in_page(panel.log_start, panel.commits.len())
+                .filter_map(oid)
+                .collect(),
+            spanning: (panel.selected_commits.first().is_some_and(|i| i < panel.log_start)
+                || panel
+                    .selected_commits
+                    .last()
+                    .is_some_and(|i| i >= panel.log_start + panel.commits.len()))
+            .then(|| (panel.selected_commits.clone(), panel.log_total, panel.selected, panel.log_anchor)),
             active: panel.selected.and_then(oid),
             anchor: panel.log_anchor.and_then(oid),
         }
@@ -52,10 +57,30 @@ impl Selection {
             active = self.active.as_deref().and_then(|oid| rows.get(oid).copied());
             anchor = self.anchor.as_deref().and_then(|oid| rows.get(oid).copied());
         }
+        if let Some((old, total, previous, previous_anchor)) = self.spanning {
+            let delta = active
+                .zip(previous)
+                .map(|(now, before)| now as isize - before as isize)
+                .unwrap_or(panel.log_total as isize - total as isize);
+            let rows = old.shifted(delta, panel.log_total);
+            if !rows.is_empty() {
+                let reposition = |row: usize| row.saturating_add_signed(delta);
+                panel.load_commit_set(&rows);
+                panel.selected = active
+                    .or_else(|| previous.map(reposition))
+                    .filter(|i| rows.contains(*i))
+                    .or_else(|| rows.first());
+                panel.log_anchor = anchor
+                    .or_else(|| previous_anchor.map(reposition))
+                    .filter(|i| *i < panel.log_total)
+                    .or(panel.selected);
+                return;
+            }
+        }
         if indices.is_empty() && !panel.commits.is_empty() {
             indices.push(panel.log_start);
         }
-        panel.load_commit_set(&indices);
+        panel.load_commit_set(&indices.iter().copied().collect());
         panel.selected = active.or_else(|| indices.last().copied());
         panel.log_anchor = anchor.or(panel.selected);
     }
@@ -63,7 +88,7 @@ impl Selection {
 
 pub(super) fn page_start(panel: &GitPanel, total: usize) -> usize {
     let shift = total as isize - panel.log_total as isize;
-    let last = panel.selected_commits.iter().copied().max().or(panel.selected);
+    let last = panel.selected_commits.last().or(panel.selected);
     if panel.log_start == 0 && last.is_none_or(|row| row.saturating_add_signed(shift) < COMMIT_LOG_PAGE) {
         return 0;
     }
@@ -81,7 +106,10 @@ pub(super) fn restore_scroll(table: &LogTable, panel: &GitPanel) {
     if height <= px(0.) || offset.y >= px(0.) {
         return;
     }
-    let rows = panel.selected_commits.iter().filter_map(|index| index.checked_sub(panel.log_start));
+    let rows = panel
+        .selected_commits
+        .in_page(panel.log_start, panel.commits.len())
+        .map(|index| index - panel.log_start);
     let start = table.log_start;
     let shift = if start == panel.log_start {
         scroll_shift(
@@ -150,13 +178,13 @@ mod tests {
     #[test]
     fn refresh_preserves_selection_and_reverse_range_anchor_after_insert() {
         let (repo, mut panel) = fixture();
-        panel.load_commit_set(&[0, 1]);
+        panel.load_commit_set(&[0, 1].into_iter().collect());
         panel.selected = Some(0);
         panel.log_anchor = Some(1);
         let before = panel.commits.clone();
         fixture_commit(&repo.0, "New head").unwrap();
         panel.refresh();
-        assert_eq!(panel.selected_commits, [1, 2]);
+        assert_eq!(panel.selected_commits.iter().collect::<Vec<_>>(), [1, 2]);
         assert_eq!(panel.selected, Some(1));
         assert_eq!(panel.log_anchor, Some(2));
         assert_eq!(panel.multi_detail[0].summary.oid, before[0].oid);
@@ -211,12 +239,31 @@ mod tests {
     }
 
     #[test]
+    fn m2_spanning_selection_restores_after_prepend_with_an_off_page_anchor() {
+        let (repo, mut panel) = fixture();
+        let before = panel.commits.clone();
+        panel.commits.truncate(1);
+        panel.load_commit_set(&Rows::all(3));
+        panel.selected = Some(0);
+        panel.log_anchor = Some(2);
+        assert_eq!(panel.multi_detail.len(), 3);
+        fixture_commit(&repo.0, "New head").unwrap();
+        panel.refresh();
+        assert_eq!(panel.selected_commits.iter().collect::<Vec<_>>(), [1, 2, 3]);
+        assert_eq!((panel.selected, panel.log_anchor), (Some(1), Some(3)));
+        assert_eq!(
+            panel.multi_detail.iter().map(|d| &d.summary.oid).collect::<Vec<_>>(),
+            before.iter().map(|row| &row.oid).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
     fn refresh_follows_page_boundary_after_prepend() {
         let mut panel = GitPanel::empty();
         panel.log_total = COMMIT_LOG_PAGE * 2;
         panel.selected = Some(COMMIT_LOG_PAGE - 1);
         assert_eq!(page_start(&panel, panel.log_total + 1), 1);
-        panel.selected_commits = vec![COMMIT_LOG_PAGE - 2, COMMIT_LOG_PAGE - 1];
+        panel.selected_commits = [COMMIT_LOG_PAGE - 2, COMMIT_LOG_PAGE - 1].into_iter().collect();
         panel.selected = Some(COMMIT_LOG_PAGE - 2);
         assert_eq!(page_start(&panel, panel.log_total + 1), 1);
         panel.selected_commits.clear();

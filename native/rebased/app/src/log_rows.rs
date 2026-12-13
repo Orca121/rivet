@@ -18,7 +18,7 @@ pub(super) struct LogTable {
     pub(super) requested: Option<usize>,
     pub(super) loading: bool,
     pub(super) root: WeakEntity<RootView>,
-    pub(super) selected: Vec<usize>,
+    pub(super) selected: Rows,
     pub(super) revision: u64,
     pub(super) commits: Vec<CommitSummary>,
     pub(super) graph_rows: Vec<GraphRow>,
@@ -115,7 +115,7 @@ impl LogTable {
         let Some(commit) = self.commits.get(index) else {
             return placeholder();
         };
-        let selected = self.selected.binary_search(&global).is_ok();
+        let selected = self.selected.contains(global);
         let head = self.head_oid == commit.oid;
         let p = ui::palette();
         let mut row = div()

@@ -36,6 +36,8 @@ mod idea_import;
 mod log_detail;
 mod log_refresh;
 mod log_rows;
+mod log_selection;
+use log_selection::Rows;
 mod log_view;
 mod log_viewport;
 use log_rows::LogTable;
@@ -740,7 +742,7 @@ struct GitPanel {
     preserve_log_view: bool,
     log_anchor: Option<usize>,
     selected: Option<usize>,
-    selected_commits: Vec<usize>,
+    selected_commits: Rows,
     multi_detail: Vec<CommitDetail>,
     detail: Option<CommitDetail>,
     diff: Vec<DiffLine>,
@@ -854,7 +856,7 @@ impl GitPanel {
             preserve_log_view: false,
             log_anchor: None,
             selected: None,
-            selected_commits: Vec::new(),
+            selected_commits: Rows::default(),
             multi_detail: Vec::new(),
             detail: None,
             diff: Vec::new(),
@@ -2095,9 +2097,9 @@ impl GitPanel {
         true
     }
 
-    fn load_commit_set(&mut self, indices: &[usize]) {
+    fn load_commit_set(&mut self, indices: &Rows) {
         if indices.len() <= 1 {
-            if let Some(index) = indices.first().copied() {
+            if let Some(index) = indices.first() {
                 self.load_commit(index);
             } else {
                 self.selected = None;
@@ -2112,17 +2114,33 @@ impl GitPanel {
         let Some(session) = self.session.clone() else {
             return;
         };
-        let summaries: Vec<_> = indices
-            .iter()
-            .take(50)
-            .filter_map(|index| self.commits.get(index.checked_sub(self.log_start)?))
-            .collect();
+        let mut batch = Vec::with_capacity(50);
+        let mut selected = indices.iter().take(50).peekable();
+        while let Some(index) = selected.next() {
+            if let Some(commit) = index.checked_sub(self.log_start).and_then(|i| self.commits.get(i)) {
+                batch.push(commit.clone());
+                continue;
+            }
+            let mut count = 1;
+            while selected.peek() == Some(&(index + count)) {
+                selected.next();
+                count += 1;
+            }
+            match session.log_query(index, count, &self.log_query()) {
+                Ok(commits) => batch.extend(commits),
+                Err(error) => {
+                    self.error = Some(error.to_string());
+                    break;
+                }
+            }
+        }
+        let summaries: Vec<_> = batch.iter().collect();
         let details = session.selected_details(&summaries).unwrap_or_else(|error| {
             self.error = Some(format!("Selected commits: {error}"));
             Vec::new()
         });
-        self.selected = indices.last().copied();
-        self.selected_commits = indices.to_vec();
+        self.selected = indices.last();
+        self.selected_commits.clone_from(indices);
         self.detail = details.first().cloned();
         self.multi_detail = details;
         self.diff.clear();
@@ -2140,7 +2158,7 @@ impl GitPanel {
             return;
         };
         self.selected = Some(index);
-        self.selected_commits = vec![index];
+        self.selected_commits = Rows::single(index);
         self.multi_detail.clear();
         match session.commit_detail(&summary.oid) {
             Ok(detail) => {
@@ -4154,9 +4172,9 @@ impl RootView {
 
     fn change_log_selection(&mut self, target: usize, range: bool, toggle: bool, cx: &mut Context<Self>) {
         let anchor = self.git.log_anchor.or(self.git.selected).unwrap_or(target);
-        let indices = log_refresh::select(&self.git.selected_commits, anchor, target, range, toggle);
+        let indices = self.git.selected_commits.select(anchor, target, range, toggle);
         self.git.load_commit_set(&indices);
-        if indices.binary_search(&target).is_ok() {
+        if indices.contains(target) {
             self.git.selected = Some(target);
         }
         self.git.log_anchor = if range { Some(anchor) } else { self.git.selected };
@@ -4164,22 +4182,27 @@ impl RootView {
     }
 
     fn extend_log_selection(&mut self, delta: isize, cx: &mut Context<Self>) {
-        if self.git.commits.is_empty() {
+        if self.git.log_total == 0 {
             return;
         }
-        let first = self.git.log_start;
-        let last = first + self.git.commits.len() - 1;
-        let target = self.git.selected.unwrap_or(first).saturating_add_signed(delta).clamp(first, last);
+        let target = self
+            .git
+            .selected
+            .unwrap_or(0)
+            .saturating_add_signed(delta)
+            .min(self.git.log_total - 1);
         self.change_log_selection(target, true, false, cx);
     }
 
     fn select_all_log(&mut self, cx: &mut Context<Self>) {
-        if self.git.commits.is_empty() {
+        if self.git.log_total == 0 {
             return;
         }
-        let indices: Vec<usize> = (self.git.log_start..self.git.log_start + self.git.commits.len()).collect();
+        let cursor = self.git.selected.unwrap_or(0);
+        let indices = Rows::all(self.git.log_total);
         self.git.load_commit_set(&indices);
-        self.git.log_anchor = indices.first().copied();
+        self.git.selected = Some(cursor);
+        self.git.log_anchor = Some(cursor);
         cx.notify();
     }
 

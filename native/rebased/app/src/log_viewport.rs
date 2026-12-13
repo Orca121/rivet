@@ -114,6 +114,22 @@ mod tests {
         let session = RepositorySession::open(&repo).unwrap();
         let total = session.commit_count_fast().unwrap();
         assert_eq!(total, 1_000_000);
+        let mut panel = GitPanel::empty();
+        panel.session = Some(session.clone());
+        panel.log_total = total;
+        let query = panel.log_query();
+        panel.commits = session.log_query(0, COMMIT_LOG_PAGE, &query).unwrap();
+        let across = Rows::default().select(2002, 1998, true, false);
+        panel.load_commit_set(&across);
+        let expected = session.log_query(1998, 5, &query).unwrap();
+        assert_eq!(
+            panel.multi_detail.iter().map(|d| &d.summary.oid).collect::<Vec<_>>(),
+            expected.iter().map(|row| &row.oid).collect::<Vec<_>>()
+        );
+        panel.load_commit_set(&Rows::all(total));
+        assert_eq!(panel.selected_commits.len(), total);
+        assert_eq!(panel.multi_detail.len(), 50);
+        assert_eq!(panel.commits.len(), COMMIT_LOG_PAGE);
         let mut loaded = 0..COMMIT_LOG_PAGE;
         for visible in [1998..2003, 999980..1000000, 0..20] {
             let start = viewport_start(visible.clone(), loaded, total).unwrap();

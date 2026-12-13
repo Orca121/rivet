@@ -14,7 +14,7 @@ The Log branch action uses full refs. The all-branches query includes local and 
 `cargo test -p rebased-core --lib m1_all_branches` passed on a divergent repository with a stash.
 The table now reports global row indices. A scroll request retains one pending target per table revision.
 Manual checks still include wheel input across page boundaries, resizing, dragging, keyboard focus and restart screenshots.
-Ctrl+A and range extensions remain page based. Compare both themes with the original before accepting M1.
+Ctrl+A and range extensions use global row numbers. Compare both themes with the original before accepting M1.
 
 ## M2
 
@@ -24,7 +24,11 @@ The checkout HEAD matched `1e2186f69a67c80419ad5eabbe1959896693d7ed`.
 Set `REBASED_S2` to that repository.
 `cargo test -p rebased-app m2_s2_check_viewport -- --ignored` passed.
 The test compared a boundary window, the final 20 rows and the initial 20 rows against separate Git reads.
-It exercised the HEAD query. It did not measure frame time, selection across pages or memory.
+The HEAD query returned the expected five selected commit IDs across rows 1998 through 2002.
+Selecting all million rows retained 2,000 table rows and displayed the first 50 details.
+`cargo test --locked --offline -p rebased-app` passed 47 tests with four ignored. The separate S2 test passed.
+The refresh test covers a prepend with an anchor outside the page. Arbitrary history rewrites can invalidate the estimated row shift.
+These checks did not measure frame time or memory.
 The paired P1 to P3 comparisons and S2 to S4 memory checks remain open.
 
 ## M3
