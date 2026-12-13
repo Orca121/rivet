@@ -26,6 +26,8 @@ const BINARY_PROBE_BYTES: usize = 8192;
 /// Result of one index build.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct TextIndexStats {
+    /// Files whose size and modification time matched the previous build.
+    pub reused: usize,
     /// Files in the index.
     pub files: usize,
     /// Tracked files that were skipped.
@@ -76,9 +78,34 @@ pub struct IndexSearch {
 /// The build writes a temporary file and renames it on success, so a failed
 /// build does not replace a good index.
 pub fn build_text_index(repo: &Path, index_path: &Path, cancel: Option<&CancelToken>) -> Result<TextIndexStats, String> {
+    update_index(repo, index_path, cancel, false)
+}
+
+/// Reuse unchanged records and discard paths that Git no longer tracks.
+pub fn refresh_text_index(repo: &Path, index_path: &Path, cancel: Option<&CancelToken>) -> Result<TextIndexStats, String> {
+    update_index(repo, index_path, cancel, true)
+}
+
+struct PendingIndex(std::path::PathBuf);
+
+impl Drop for PendingIndex {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+fn update_index(repo: &Path, index_path: &Path, cancel: Option<&CancelToken>, reuse: bool) -> Result<TextIndexStats, String> {
     if let Some(parent) = index_path.parent() {
         fs::create_dir_all(parent).map_err(|error| format!("create {}: {error}", parent.display()))?;
     }
+    if cancel.is_some_and(CancelToken::is_cancelled) {
+        return Err("the index build was cancelled".into());
+    }
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let nonce = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let temporary = index_path.with_extension(format!("{}-{nonce}.tmp", std::process::id()));
+    let file = File::create_new(&temporary).map_err(|e| e.to_string())?;
+    let pending = PendingIndex(temporary);
     let mut child = Command::new("git")
         .arg("-C")
         .arg(repo)
@@ -89,11 +116,36 @@ pub fn build_text_index(repo: &Path, index_path: &Path, cancel: Option<&CancelTo
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|error| format!("start git ls-files: {error}"))?;
-    let stdout = child.stdout.take().ok_or("cannot read git ls-files output")?;
-    let mut reader = BufReader::new(stdout);
+    let result = write_index(repo, &mut child, file, reuse.then_some(index_path), cancel);
+    if result.is_err() {
+        let _ = child.kill();
+    }
+    let output = child.wait_with_output().map_err(|e| e.to_string())?;
+    let stats = result?;
+    if !output.status.success() {
+        return Err(format!("git ls-files failed: {}", String::from_utf8_lossy(&output.stderr).trim()));
+    }
+    if cancel.is_some_and(CancelToken::is_cancelled) {
+        return Err("the index build was cancelled".into());
+    }
+    fs::rename(&pending.0, index_path).map_err(|error| format!("replace {}: {error}", index_path.display()))?;
+    Ok(stats)
+}
 
-    let temporary = index_path.with_extension("tmp");
-    let mut writer = BufWriter::new(File::create(&temporary).map_err(|error| format!("create {}: {error}", temporary.display()))?);
+fn write_index(
+    repo: &Path,
+    child: &mut std::process::Child,
+    file: File,
+    old: Option<&Path>,
+    cancel: Option<&CancelToken>,
+) -> Result<TextIndexStats, String> {
+    let mut reader = BufReader::new(child.stdout.take().ok_or("cannot read git ls-files output")?);
+    let mut previous = old
+        .and_then(|path| File::open(path).ok())
+        .into_iter()
+        .flat_map(|file| BufReader::new(file).lines().map_while(Result::ok))
+        .peekable();
+    let mut writer = BufWriter::new(file);
     writer
         .write_all(format!("{HEADER}\n").as_bytes())
         .map_err(|error| format!("write index: {error}"))?;
@@ -109,7 +161,6 @@ pub fn build_text_index(repo: &Path, index_path: &Path, cancel: Option<&CancelTo
             break;
         }
         if cancel.is_some_and(CancelToken::is_cancelled) {
-            let _ = fs::remove_file(&temporary);
             return Err("the index build was cancelled".to_string());
         }
         if buffer.last() == Some(&0) {
@@ -119,10 +170,39 @@ pub fn build_text_index(repo: &Path, index_path: &Path, cancel: Option<&CancelTo
         if path.is_empty() {
             continue;
         }
-        match fs::metadata(repo.join(&path)) {
-            Ok(metadata) if metadata.is_file() && metadata.len() <= MAX_FILE_BYTES => {}
+        let metadata = match fs::symlink_metadata(repo.join(&path)) {
+            Ok(metadata) if metadata.is_file() && metadata.len() <= MAX_FILE_BYTES => metadata,
             _ => {
                 stats.skipped += 1;
+                continue;
+            }
+        };
+        let modified = metadata.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok());
+        let escaped = escape(&path);
+        let marker = format!("M\t{escaped}\t{}\t{}", metadata.len(), modified.map_or(0, |t| t.as_nanos()));
+        while let Some(line) = previous.peek() {
+            if let Some(name) = line
+                .strip_prefix("M\t")
+                .and_then(|s| s.split_once('\t'))
+                .map(|(name, _)| unescape(name))
+            {
+                if name >= path {
+                    break;
+                }
+            }
+            previous.next();
+        }
+        if modified.is_some() && previous.next_if_eq(&marker).is_some() {
+            let prefix = format!("F\t{escaped}\t");
+            if let Some(record) = previous.next_if(|line| line.starts_with(&prefix)) {
+                writeln!(writer, "{marker}\n{record}").map_err(|e| e.to_string())?;
+                while let Some(symbol) = previous.next_if(|line| line.starts_with("S\t")) {
+                    writeln!(writer, "{symbol}").map_err(|e| e.to_string())?;
+                    stats.symbols += 1;
+                }
+                stats.files += 1;
+                stats.reused += 1;
+                stats.bytes += metadata.len();
                 continue;
             }
         }
@@ -138,7 +218,7 @@ pub fn build_text_index(repo: &Path, index_path: &Path, cancel: Option<&CancelTo
             continue;
         }
         let text = String::from_utf8_lossy(&bytes);
-        writeln!(writer, "F\t{}\t{}", escape(&path), escape(&text)).map_err(|error| format!("write index: {error}"))?;
+        writeln!(writer, "{marker}\nF\t{escaped}\t{}", escape(&text)).map_err(|error| format!("write index: {error}"))?;
         stats.files += 1;
         stats.bytes += bytes.len() as u64;
         if path.ends_with(".rs") {
@@ -150,19 +230,6 @@ pub fn build_text_index(repo: &Path, index_path: &Path, cancel: Option<&CancelTo
         }
     }
     writer.flush().map_err(|error| format!("flush index: {error}"))?;
-    drop(writer);
-    let output = child
-        .wait_with_output()
-        .map_err(|error| format!("wait for git ls-files: {error}"))?;
-    if !output.status.success() {
-        let _ = fs::remove_file(&temporary);
-        return Err(format!(
-            "git ls-files failed in {}: {}",
-            repo.display(),
-            String::from_utf8_lossy(&output.stderr).trim()
-        ));
-    }
-    fs::rename(&temporary, index_path).map_err(|error| format!("replace {}: {error}", index_path.display()))?;
     Ok(stats)
 }
 
@@ -546,6 +613,31 @@ mod tests {
         let found = search_everywhere(&fixture.index(), "needle", 10, false).unwrap();
         assert_eq!(found.text.len(), 1);
         assert!(found.symbols.is_empty());
+    }
+
+    #[test]
+    fn refresh_reuses_records_and_drops_renamed_paths() {
+        let f = Fixture::new("refresh");
+        let initial = build_text_index(&f.repo, &f.index(), None).unwrap();
+        let same = refresh_text_index(&f.repo, &f.index(), None).unwrap();
+        assert_eq!(same.reused, initial.files);
+        assert_eq!(same.symbols, initial.symbols);
+        assert!(Command::new("git")
+            .env("GIT_OPTIONAL_LOCKS", "0")
+            .arg("-C")
+            .arg(&f.repo)
+            .args(["mv", "src/main.rs", "src/moved.rs"])
+            .status()
+            .unwrap()
+            .success());
+        fs::write(f.repo.join("src/moved.rs"), "fn moved_target() {}\n").unwrap();
+        let refreshed = refresh_text_index(&f.repo, &f.index(), None).unwrap();
+        assert_eq!(refreshed.reused + 1, initial.files);
+        assert!(search_everywhere(&f.index(), "main.rs", 20, false).unwrap().files.is_empty());
+        assert_eq!(
+            search_everywhere(&f.index(), "moved_target", 20, false).unwrap().symbols[0].path,
+            "src/moved.rs"
+        );
     }
 
     #[test]

@@ -14,6 +14,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::escaped::{escape, unescape};
 
+enum Captured {
+    File(String, u64),
+    Missing,
+}
+
 /// One captured point in time.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HistorySnapshot {
@@ -109,12 +114,14 @@ impl LocalHistory {
                     let timestamp = self
                         .snapshots
                         .iter()
+                        .rev()
                         .find(|entry| entry.id == snapshot)
                         .map(|entry| entry.timestamp_ms)
                         .unwrap_or(0);
                     let label = self
                         .snapshots
                         .iter()
+                        .rev()
                         .find(|entry| entry.id == snapshot)
                         .map(|entry| entry.label.clone())
                         .unwrap_or_default();
@@ -137,6 +144,7 @@ impl LocalHistory {
                     let (timestamp, label) = self
                         .snapshots
                         .iter()
+                        .rev()
                         .find(|entry| entry.id == snapshot)
                         .map(|entry| (entry.timestamp_ms, entry.label.clone()))
                         .unwrap_or((0, String::new()));
@@ -160,6 +168,11 @@ impl LocalHistory {
         &self.snapshots
     }
 
+    /// Paths in capture order, including repeat revisions.
+    pub fn paths(&self) -> impl Iterator<Item = &str> {
+        self.revisions.iter().map(|revision| revision.path.as_str())
+    }
+
     /// Revisions of one path, newest first.
     pub fn file_revisions(&self, path: &str) -> Vec<FileRevision> {
         let mut revisions: Vec<FileRevision> = self.revisions.iter().filter(|revision| revision.path == path).cloned().collect();
@@ -169,7 +182,34 @@ impl LocalHistory {
 
     /// Read the content of one blob.
     pub fn read_content(&self, blob: &str) -> Result<Vec<u8>, String> {
-        fs::read(self.dir.join("blobs").join(blob)).map_err(|error| format!("read blob {blob}: {error}"))
+        if blob.is_empty() || !blob.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') {
+            return Err("Invalid blob ID".into());
+        }
+        let bytes = fs::read(self.dir.join("blobs").join(blob)).map_err(|error| format!("read blob {blob}: {error}"))?;
+        let id = content_id(&bytes);
+        if blob != id
+            && !blob
+                .strip_prefix(&id)
+                .and_then(|suffix| suffix.strip_prefix('-'))
+                .is_some_and(|s| s.parse::<u32>().is_ok())
+        {
+            return Err(format!("Content mismatch for blob {blob}"));
+        }
+        Ok(bytes)
+    }
+
+    /// Save a verified file version without reading or writing the work tree.
+    pub fn import_revision(&mut self, path: &str, bytes: &[u8], label: &str, timestamp_ms: u64) -> Result<HistorySnapshot, String> {
+        crate::paths::resolve_inside(Path::new("."), path)?;
+        let blob = self.store_blob(bytes)?;
+        if self.read_content(&blob)? != bytes {
+            return Err("Imported blob failed verification".into());
+        }
+        self.append_snapshot(
+            timestamp_ms,
+            label,
+            vec![(path.to_owned(), Captured::File(blob, bytes.len() as u64))],
+        )
     }
 
     /// Capture `paths` into a new snapshot.
@@ -177,8 +217,6 @@ impl LocalHistory {
     /// A missing path records a deletion. An empty path list records an empty
     /// snapshot.
     pub fn snapshot_paths(&mut self, repo: &Path, paths: &[String], label: &str) -> Result<HistorySnapshot, String> {
-        let id = self.next_id;
-        self.next_id += 1;
         let timestamp_ms = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|duration| duration.as_millis() as u64)
@@ -192,23 +230,26 @@ impl LocalHistory {
             }
         }
 
-        enum Captured {
-            File(String, u64),
-            Missing,
-        }
         let mut captured: Vec<(String, Captured)> = Vec::new();
         for path in &unique {
-            match fs::read(repo.join(path)) {
+            let full = history_path(repo, path)?;
+            match fs::read(&full) {
                 Ok(bytes) => {
                     let blob = self.store_blob(&bytes)?;
                     captured.push((path.clone(), Captured::File(blob, bytes.len() as u64)));
                 }
-                Err(_) => captured.push((path.clone(), Captured::Missing)),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => captured.push((path.clone(), Captured::Missing)),
+                Err(error) => return Err(format!("read {}: {error}", full.display())),
             }
         }
 
+        self.append_snapshot(timestamp_ms, label, captured)
+    }
+
+    fn append_snapshot(&mut self, timestamp_ms: u64, label: &str, captured: Vec<(String, Captured)>) -> Result<HistorySnapshot, String> {
+        let id = self.next_id;
         let mut lines = String::new();
-        lines.push_str(&format!("S\t{id}\t{timestamp_ms}\t{}\t{}\n", escape(label), unique.len()));
+        lines.push_str(&format!("S\t{id}\t{timestamp_ms}\t{}\t{}\n", escape(label), captured.len()));
         for (path, entry) in &captured {
             match entry {
                 Captured::File(blob, size) => lines.push_str(&format!("F\t{id}\t{blob}\t{size}\t{}\n", escape(path))),
@@ -221,12 +262,13 @@ impl LocalHistory {
             .open(self.index_path())
             .map_err(|error| format!("open index: {error}"))?;
         file.write_all(lines.as_bytes()).map_err(|error| format!("append index: {error}"))?;
+        self.next_id += 1;
 
         let snapshot = HistorySnapshot {
             id,
             timestamp_ms,
             label: label.to_string(),
-            files: unique.len(),
+            files: captured.len(),
         };
         for (path, entry) in captured {
             let (blob, size) = match entry {
@@ -270,12 +312,30 @@ impl LocalHistory {
     /// Restore one path from a blob.
     pub fn revert_file(&self, repo: &Path, path: &str, blob: &str) -> Result<(), String> {
         let bytes = self.read_content(blob)?;
-        let full = crate::paths::resolve_inside(repo, path)?;
+        let full = history_path(repo, path)?;
         if let Some(parent) = full.parent() {
             fs::create_dir_all(parent).map_err(|error| format!("create {}: {error}", parent.display()))?;
         }
         fs::write(&full, bytes).map_err(|error| format!("write {}: {error}", full.display()))
     }
+}
+
+fn history_path(repo: &Path, path: &str) -> Result<PathBuf, String> {
+    let full = crate::paths::resolve_inside(repo, path)?;
+    let mut current = repo.to_path_buf();
+    for part in Path::new(path).components() {
+        if part.as_os_str().eq_ignore_ascii_case(".git") {
+            return Err("Git metadata cannot be restored".into());
+        }
+        current.push(part);
+        match fs::symlink_metadata(&current) {
+            Ok(meta) if meta.is_symlink() => return Err(format!("History path crosses a symlink: {path}")),
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => break,
+            Err(error) => return Err(error.to_string()),
+        }
+    }
+    Ok(full)
 }
 
 fn content_id(bytes: &[u8]) -> String {

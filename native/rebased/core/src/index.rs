@@ -360,6 +360,7 @@ mod tests {
         let repo = TempRepo::new("untracked");
         init_and_commit(repo.path(), &["a.txt"]);
         raw_git(repo.path(), &["config", "core.untrackedCache", "true"]);
+        raw_git(repo.path(), &["update-index", "--untracked-cache"]);
         std::fs::write(repo.path().join("untracked.txt"), "untracked\n").expect("write the untracked file");
         raw_git(repo.path(), &["status", "--porcelain"]);
 

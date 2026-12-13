@@ -658,6 +658,62 @@ impl RepositorySession {
         })
     }
 
+    /// Read messages and changed paths for a bounded selection in display order.
+    pub fn selected_details(&self, selection: &[&CommitSummary]) -> Result<Vec<CommitDetail>, RepoError> {
+        if selection.is_empty() {
+            return Ok(Vec::new());
+        }
+        if selection.len() > 50
+            || selection
+                .iter()
+                .any(|commit| !matches!(commit.oid.len(), 40 | 64) || !commit.oid.bytes().all(|b| b.is_ascii_hexdigit()))
+        {
+            return Err(RepoError::Format("Invalid commit selection".into()));
+        }
+        let mut args = vec![
+            "log",
+            "--no-walk=unsorted",
+            "--no-color",
+            "--no-notes",
+            "--no-show-signature",
+            "--format=%x00%H%x00%B",
+            "--name-only",
+            "--no-renames",
+            "--root",
+            "--diff-merges=first-parent",
+            "-z",
+            "--end-of-options",
+        ];
+        args.extend(selection.iter().map(|commit| commit.oid.as_str()));
+        args.push("--");
+        let output = run_git(&self.path, &args)?;
+        let text = String::from_utf8_lossy(&output);
+        let mut fields = text.split_terminator('\0').peekable();
+        let mut details = Vec::with_capacity(selection.len());
+        for &summary in selection {
+            if fields.next() != Some("") || fields.next() != Some(&summary.oid) {
+                return Err(RepoError::Format("Unexpected Git selection order".into()));
+            }
+            let body = fields.next().ok_or_else(|| RepoError::Format("Missing commit message".into()))?;
+            let mut changed_paths = Vec::new();
+            while let Some(path) = fields.next_if(|s| !s.is_empty()) {
+                let path = if changed_paths.is_empty() {
+                    path.strip_prefix('\n').unwrap_or(path)
+                } else {
+                    path
+                };
+                changed_paths.push(path.to_owned());
+            }
+            details.push(CommitDetail {
+                summary: summary.clone(),
+                body: strip_trailing_newlines(body).to_owned(),
+                parents: summary.parents.clone(),
+                changed_paths,
+            });
+        }
+        Ok(details)
+    }
+
     /// Read a text diff with the format of `git diff`.
     ///
     /// `path` limits the diff to one path. The output keeps the lines of Git
@@ -1268,6 +1324,35 @@ mod tests {
         let session = RepositorySession::open(dir.path()).expect("open the empty repository");
         assert!(session.log(0, 10).unwrap().is_empty());
         assert!(session.status().unwrap().is_empty());
+    }
+
+    #[test]
+    fn selected_details_match_individual_reads_in_user_order() {
+        let (dir, session) = init_with_commits("selection");
+        let result = Command::new("git")
+            .arg("-C")
+            .arg(dir.path())
+            .env("GIT_OPTIONAL_LOCKS", "0")
+            .args([
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.invalid",
+                "commit",
+                "--allow-empty",
+                "-qm",
+                "empty",
+            ])
+            .status()
+            .unwrap();
+        assert!(result.success());
+        let commits = session.log(0, 4).unwrap();
+        let selected = [&commits[2], &commits[0], &commits[3], &commits[1]];
+        let details = session.selected_details(&selected).unwrap();
+        for (detail, summary) in details.iter().zip(selected) {
+            assert_eq!(detail, &session.commit_detail(&summary.oid).unwrap());
+        }
+        assert!(session.selected_details(&[&commits[0]; 51]).is_err());
     }
 
     #[test]

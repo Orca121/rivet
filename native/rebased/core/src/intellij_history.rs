@@ -2,10 +2,11 @@
 //!
 //! IntelliJ stores change sets in `changes.storageData` and an indirect record
 //! table in `changes.storageRecordIndex`. Content bytes are VFS content IDs and
-//! are not in this store, so this module imports timestamps, labels and paths
-//! only. It never writes the original format.
+//! are not in this store. This reader never writes the original format.
 
+use std::collections::HashSet;
 use std::fs;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 const INDEX_MAGIC: u32 = 0x1f2f_3f4f + 5 + 4;
@@ -23,6 +24,15 @@ pub struct IntelliJEntry {
     pub label: String,
     /// Paths touched by the change set.
     pub paths: Vec<String>,
+    /// File versions in the separate VFS content store.
+    pub contents: Vec<StoredRevision>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredRevision {
+    pub path: String,
+    pub content_id: u32,
+    pub timestamp_ms: u64,
 }
 
 /// An imported original local history store.
@@ -37,7 +47,8 @@ impl IntelliJHistory {
     /// `changes.storageData`.
     pub fn open(dir: &Path) -> Result<Self, String> {
         let index = fs::read(dir.join("changes.storageRecordIndex")).map_err(|error| format!("read local history index: {error}"))?;
-        let data = fs::read(dir.join("changes.storageData")).map_err(|error| format!("read local history data: {error}"))?;
+        let mut data = fs::File::open(dir.join("changes.storageData")).map_err(|error| format!("read local history data: {error}"))?;
+        let data_len = data.metadata().map_err(|e| e.to_string())?.len();
         if index.len() < RECORD_HEADER {
             return Err("local history index is shorter than its header".to_string());
         }
@@ -48,18 +59,24 @@ impl IntelliJHistory {
         let first = read_i32(&index, 16).unwrap_or(0);
         let mut record = first;
         let mut entries = Vec::new();
-        let mut guard = 0;
-        while record > 0 && guard < 100_000 {
-            guard += 1;
+        let mut visited = HashSet::new();
+        let mut buffer = Vec::new();
+        while record > 0 {
+            if !visited.insert(record) || visited.len() > 100_000 {
+                return Err("Invalid Local History record chain".into());
+            }
             let offset = RECORD_HEADER + (record as usize - 1) * RECORD_SIZE;
-            let address = read_u64(&index, offset).unwrap_or(0) as usize;
+            let address = read_u64(&index, offset).ok_or("Truncated Local History index")?;
             let size = read_i32(&index, offset + 8).unwrap_or(0);
             let next = read_i32(&index, offset + 20).unwrap_or(0);
-            if size > 0 && address >= DATA_HEADER && address + size as usize <= data.len() {
-                if let Some(entry) = parse_change_set(&data[address..address + size as usize]) {
-                    entries.push(entry);
-                }
+            if !(1..=16 * 1024 * 1024).contains(&size) || address < DATA_HEADER as u64 || address.saturating_add(size as u64) > data_len {
+                return Err(format!("Invalid Local History record {record}"));
             }
+            buffer.resize(size as usize, 0);
+            data.seek(SeekFrom::Start(address))
+                .and_then(|_| data.read_exact(&mut buffer))
+                .map_err(|e| e.to_string())?;
+            entries.push(parse_change_set(&buffer).ok_or_else(|| format!("Unsupported or corrupt Local History record {record}"))?);
             record = next;
         }
         entries.sort_by_key(|entry| entry.timestamp_ms);
@@ -83,25 +100,39 @@ impl IntelliJHistory {
 fn parse_change_set(bytes: &[u8]) -> Option<IntelliJEntry> {
     let mut cursor = Cursor::new(bytes);
     let version = cursor.int()?;
-    if version != 1 {
+    if !matches!(version, 0 | 1) {
         return None;
     }
     let _id = cursor.long()?;
     let label = cursor.nullable_string()?.unwrap_or_default();
     let timestamp_ms = cursor.time()?;
-    let _kind = cursor.nullable_string()?;
-    let _provider = cursor.nullable_string()?;
+    if version == 1 {
+        cursor.nullable_string()?;
+        cursor.nullable_string()?;
+    }
     let count = cursor.int()?;
+    if !(0..=100_000).contains(&count) {
+        return None;
+    }
     let mut paths = Vec::new();
-    for _ in 0..count.min(100_000) {
+    let mut seen = HashSet::new();
+    let mut contents = Vec::new();
+    for _ in 0..count {
         let change_type = cursor.int()?;
         let _change_id = cursor.long()?;
         let path = match change_type {
-            1 | 2 | 5 => cursor.string()?,
+            1 | 2 => cursor.string()?,
             3 => {
                 let path = cursor.string()?;
-                let _content_id = cursor.int()?;
-                let _old_timestamp = cursor.time()?;
+                let id = cursor.int()?;
+                let time = cursor.time()?;
+                if id > 0 {
+                    contents.push(StoredRevision {
+                        path: path.clone()?,
+                        content_id: id as u32,
+                        timestamp_ms: time.max(0) as u64,
+                    });
+                }
                 path
             }
             4 | 6 => {
@@ -109,15 +140,28 @@ fn parse_change_set(bytes: &[u8]) -> Option<IntelliJEntry> {
                 let _old = cursor.string()?;
                 path
             }
+            5 => {
+                let path = cursor.string()?;
+                cursor.byte()?;
+                path
+            }
+            7 => {
+                let path = cursor.string()??;
+                cursor.deleted_entry(&path, 0, &mut contents)?;
+                Some(path)
+            }
             8 | 9 => {
                 let _label = cursor.string()?;
                 let _project = cursor.string()?;
+                if change_type == 9 {
+                    cursor.long()?;
+                }
                 None
             }
             _ => return None,
         };
         if let Some(path) = path {
-            if !path.is_empty() && !paths.iter().any(|seen| seen == &path) {
+            if !path.is_empty() && seen.insert(path.clone()) {
                 paths.push(path);
             }
         }
@@ -126,6 +170,7 @@ fn parse_change_set(bytes: &[u8]) -> Option<IntelliJEntry> {
         timestamp_ms: timestamp_ms.max(0) as u64,
         label,
         paths,
+        contents,
     })
 }
 
@@ -145,6 +190,51 @@ impl<'a> Cursor<'a> {
         Some(value)
     }
 
+    fn deleted_entry(&mut self, parent: &str, depth: usize, contents: &mut Vec<StoredRevision>) -> Option<()> {
+        if depth > 64 || parent.len() > 32_768 {
+            return None;
+        }
+        let kind = self.int()?;
+        let name = self.string()??;
+        let unresolved = name == "<FILE_ID_AND_HASH>";
+        if unresolved {
+            self.at += 8;
+        }
+        let path = if depth == 0 {
+            parent.to_owned()
+        } else if unresolved || parent.is_empty() {
+            String::new()
+        } else {
+            format!("{parent}/{name}")
+        };
+        match kind {
+            0 => {
+                let timestamp_ms = read_u64(self.bytes, self.at)?;
+                self.at += 8;
+                self.byte()?;
+                let id = self.int()?;
+                if id > 0 && !path.is_empty() {
+                    contents.push(StoredRevision {
+                        path,
+                        content_id: id as u32,
+                        timestamp_ms,
+                    });
+                }
+            }
+            1 => {
+                let count = self.int()?;
+                if !(0..=100_000).contains(&count) {
+                    return None;
+                }
+                for _ in 0..count {
+                    self.deleted_entry(&path, depth + 1, contents)?;
+                }
+            }
+            _ => return None,
+        }
+        Some(())
+    }
+
     fn int(&mut self) -> Option<i32> {
         let value = self.long()?;
         i32::try_from(value).ok()
@@ -159,6 +249,9 @@ impl<'a> Cursor<'a> {
         let mut shift = 6;
         loop {
             let next = u64::from(self.byte()?);
+            if shift >= 64 || (shift == 62 && next > 3) {
+                return None;
+            }
             value |= (next & 0x7f) << shift;
             if next & 0x80 == 0 {
                 return Some(value as i64);
@@ -291,7 +384,7 @@ mod tests {
         write_int(&mut body, 3);
         write_long(&mut body, 3);
         write_string(&mut body, path);
-        write_int(&mut body, 0);
+        write_int(&mut body, 27);
         write_time(&mut body, timestamp);
 
         let mut data = vec![0u8; DATA_HEADER];
@@ -322,6 +415,8 @@ mod tests {
         let timestamp = 1_784_000_000_000;
         fixture(&dir, timestamp, "External change", "C:/project/src/main.rs");
         let history = IntelliJHistory::open(&dir).unwrap();
+        assert_eq!(history.entries()[0].contents[0].content_id, 27);
+        assert_eq!(history.entries()[0].contents[0].timestamp_ms, timestamp as u64);
         assert_eq!(history.entries().len(), 1);
         assert_eq!(history.entries()[0].label, "External change");
         assert_eq!(history.entries()[0].paths, vec!["C:/project/src/main.rs"]);

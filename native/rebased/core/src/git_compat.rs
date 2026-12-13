@@ -1808,12 +1808,13 @@ mod tests {
         assert_eq!(detect_untracked_cache(repo.path()).unwrap().config, None);
 
         raw_git(repo.path(), &["config", "core.untrackedCache", "true"]);
+        raw_git(repo.path(), &["update-index", "--untracked-cache"]);
         std::fs::write(repo.path().join("untracked.txt"), "untracked\n").expect("write the untracked file");
         raw_git(repo.path(), &["status", "--porcelain"]);
 
         let facts = detect_untracked_cache(repo.path()).unwrap();
         assert_eq!(facts.config, Some(true));
-        assert!(facts.index_extension, "the status run must write the UNTR extension");
+        assert!(facts.index_extension, "the index must contain the UNTR extension");
         let index = detect_index(repo.path()).unwrap().expect("the index is present");
         assert!(index.extensions.iter().any(|signature| signature == "UNTR"));
     }
