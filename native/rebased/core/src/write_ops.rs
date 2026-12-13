@@ -136,12 +136,33 @@ pub struct MergeResult {
 /// message is the full commit message. Author and committer come from the
 /// process environment or the repository config, the same way Git does.
 pub fn create_commit(repo: &Path, message: &str) -> Result<CommitResult, String> {
+    commit_index(repo, message, None)
+}
+
+/// Read the current tip and its full message before editing an amendment.
+pub fn amend_source(repo: &Path) -> Result<(String, String), String> {
+    let data = git_stdout(repo, &["log", "-1", "--format=%H%x00%B", "HEAD"])?;
+    let (oid, message) = data.split_once('\0').ok_or("missing HEAD message")?;
+    Ok((oid.to_owned(), message.to_owned()))
+}
+
+/// Amend only the tip whose message was displayed.
+pub fn amend_commit(repo: &Path, message: &str, expected: &str) -> Result<CommitResult, String> {
+    commit_index(repo, message, Some(expected))
+}
+
+fn commit_index(repo: &Path, message: &str, amend: Option<&str>) -> Result<CommitResult, String> {
     if message.trim().is_empty() {
         return Err("commit message must not be empty".to_string());
     }
-    // `git commit` honours user.name / user.email and the index. It does not
-    // open an editor because `-m` is set.
-    git_ok(repo, &["commit", "-m", message])?;
+    if let Some(expected) = amend {
+        if git_stdout(repo, &["rev-parse", "--verify", "HEAD"])? != expected {
+            return Err("HEAD changed. Review the new commit before amending.".into());
+        }
+        git_ok(repo, &["commit", "--amend", "-m", message])?;
+    } else {
+        git_ok(repo, &["commit", "-m", message])?;
+    }
     let oid = git_stdout(repo, &["rev-parse", "HEAD"])?;
     let short_oid = git_stdout(repo, &["rev-parse", "--short", "HEAD"])?;
     Ok(CommitResult { oid, short_oid })
@@ -1055,14 +1076,24 @@ pub fn pull_branch(repo: &Path, remote: &str, branch: &str) -> Result<PullResult
 
 /// Push one local branch to one remote with `git push`.
 ///
-/// The refspec is `<branch>:refs/heads/<branch>`, so a same-name tag cannot
-/// take the update. Git keeps the remote hooks, the credential helper chain
-/// and the SSH configuration. A rejected push returns the Git error.
+/// Push the selected local branch without force.
 pub fn push_branch(repo: &Path, remote: &str, branch: &str) -> Result<PushResult, String> {
+    push_tip(repo, remote, branch, None)
+}
+
+/// Push the reviewed commit only if the branch has not moved.
+pub fn push_reviewed(repo: &Path, remote: &str, branch: &str, expected: &str) -> Result<PushResult, String> {
+    push_tip(repo, remote, branch, Some(expected))
+}
+
+fn push_tip(repo: &Path, remote: &str, branch: &str, expected: Option<&str>) -> Result<PushResult, String> {
     validate_remote_token(remote, "remote name")?;
     validate_branch_name(branch)?;
     let oid = git_stdout(repo, &["rev-parse", "--verify", &format!("refs/heads/{branch}")])?;
-    let refspec = format!("{branch}:refs/heads/{branch}");
+    if expected.is_some_and(|expected| expected != oid) {
+        return Err("Branch changed. Review the new tip before pushing.".into());
+    }
+    let refspec = format!("{oid}:refs/heads/{branch}");
     let output = run_git_with_env(repo, &["push", remote, &refspec], &[("GIT_TERMINAL_PROMPT", "0")])?;
     if !output.status.success() {
         return Err(format!(
@@ -1843,6 +1874,45 @@ mod tests {
             "status={status}"
         );
         assert!(status.contains("?? new.txt"), "status={status}");
+    }
+
+    #[test]
+    fn m3_amend_retains_parent_and_rejects_a_stale_tip() {
+        let repo = TempRepo::new("amend");
+        let dir = repo.path();
+        commit_path(dir, "a", "one", "first");
+        commit_path(dir, "a", "two", "second\n\nbody");
+        let (oid, message) = amend_source(dir).unwrap();
+        assert_eq!(message, "second\n\nbody");
+        let parent = git_stdout(dir, &["rev-parse", "HEAD^"]).unwrap();
+        fs::write(dir.join("a"), "three").unwrap();
+        stage_path(dir, "a", true).unwrap();
+        let amended = amend_commit(dir, "edited", &oid).unwrap();
+        assert_ne!(amended.oid, oid);
+        assert_eq!(git_stdout(dir, &["rev-parse", "HEAD^"]).unwrap(), parent);
+        assert_eq!(git_stdout(dir, &["show", "HEAD:a"]).unwrap(), "three");
+        assert!(amend_commit(dir, "stale", &oid).is_err());
+        assert_eq!(amend_source(dir).unwrap(), (amended.oid, "edited".into()));
+    }
+
+    #[test]
+    fn m3_reviewed_push_rejects_moved_tip_and_ignores_same_name_tag() {
+        let origin = TempBare::new("approved_tip");
+        let repo = TempClone::new(origin.path(), "approved_local");
+        let dir = repo.path();
+        let branch = git_stdout(dir, &["symbolic-ref", "--short", "HEAD"]).unwrap();
+        commit_path(dir, "a", "one", "first");
+        let first = amend_source(dir).unwrap().0;
+        raw_git(dir, &["tag", &branch]);
+        commit_path(dir, "a", "two", "second");
+        let second = amend_source(dir).unwrap().0;
+        assert!(push_reviewed(dir, "origin", &branch, &first).is_err());
+        assert!(git_stdout(origin.path(), &["for-each-ref"]).unwrap().is_empty());
+        push_reviewed(dir, "origin", &branch, &second).unwrap();
+        assert_eq!(
+            git_stdout(origin.path(), &["rev-parse", &format!("refs/heads/{branch}")]).unwrap(),
+            second
+        );
     }
 
     #[test]
