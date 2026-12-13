@@ -1311,6 +1311,7 @@ impl GitPanel {
 
     fn log_query(&self) -> LogQuery {
         LogQuery {
+            all_branches: self.log_branch_filters.is_empty(),
             text: self.log_filter.clone(),
             branches: self
                 .log_branch_filters
@@ -6580,6 +6581,7 @@ impl RootView {
                 "icons/refresh.svg",
                 false,
                 cx.listener(|this, _, _, cx| {
+                    this.git.load_branches();
                     this.git.refresh();
                     cx.notify();
                 }),

@@ -238,6 +238,8 @@ pub struct LogQuery {
     pub text: Option<String>,
     /// Start from these branches or revisions instead of HEAD.
     pub branches: Vec<String>,
+    /// Include local branches, remote branches and tags when no specific ref is selected.
+    pub all_branches: bool,
     /// Restrict to these author names or emails.
     pub authors: Vec<String>,
     /// Restrict to commits younger than this many days.
@@ -255,6 +257,7 @@ impl LogQuery {
     pub fn is_empty(&self) -> bool {
         self.text.as_deref().is_none_or(str::is_empty)
             && self.branches.is_empty()
+            && !self.all_branches
             && self.authors.is_empty()
             && self.since_days.is_none()
             && self.paths.is_empty()
@@ -529,16 +532,27 @@ impl RepositorySession {
         parse_log(&String::from_utf8_lossy(&output))
     }
 
+    fn log_starts(&self, query: &LogQuery) -> Result<Vec<String>, RepoError> {
+        if !query.branches.is_empty() {
+            if query.branches.iter().any(|name| name.is_empty() || name.starts_with('-')) {
+                return Err(RepoError::Format("Invalid branch filter".into()));
+            }
+            return Ok(query.branches.clone());
+        }
+        let mut starts = Vec::new();
+        if query.all_branches {
+            starts.extend(["--branches".to_owned(), "--remotes".to_owned(), "--tags".to_owned()]);
+        }
+        starts.extend(self.head_revision()?);
+        Ok(starts)
+    }
+
     /// List commits that match `query`, newest first.
     pub fn log_query(&self, skip: usize, limit: usize, query: &LogQuery) -> Result<Vec<CommitSummary>, RepoError> {
         if limit == 0 {
             return Ok(Vec::new());
         }
-        let starts = if query.branches.is_empty() {
-            self.head_revision().ok().flatten().map(|head| vec![head]).unwrap_or_default()
-        } else {
-            query.branches.clone()
-        };
+        let starts = self.log_starts(query)?;
         if starts.is_empty() {
             return Ok(Vec::new());
         }
@@ -558,11 +572,7 @@ impl RepositorySession {
 
     /// Count the commits that match `query`.
     pub fn log_query_count(&self, query: &LogQuery) -> Result<usize, RepoError> {
-        let starts = if query.branches.is_empty() {
-            self.head_revision().ok().flatten().map(|head| vec![head]).unwrap_or_default()
-        } else {
-            query.branches.clone()
-        };
+        let starts = self.log_starts(query)?;
         if starts.is_empty() {
             return Ok(0);
         }
@@ -2156,6 +2166,47 @@ mod tests {
             ..LogQuery::default()
         };
         assert_eq!(session.log_query(0, 10, &branch).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn m1_all_branches_includes_other_tips_without_the_stash() {
+        let (dir, session) = init_with_commits("all_tips");
+        raw_git(dir.path(), &["switch", "--detach", "HEAD~1"]);
+        std::fs::write(dir.join("side"), "new").unwrap();
+        commit_all(dir.path(), "other tip");
+        std::fs::write(dir.join("side"), "uncommitted").unwrap();
+        raw_git(
+            dir.path(),
+            &[
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.invalid",
+                "stash",
+                "push",
+                "-m",
+                "local draft",
+            ],
+        );
+        let query = LogQuery {
+            all_branches: true,
+            ..Default::default()
+        };
+        let rows = session.log_query(0, 10, &query).unwrap();
+        assert_eq!(rows.len(), 4);
+        assert_eq!(session.log_query_count(&query).unwrap(), 4);
+        assert!(rows.iter().any(|row| row.subject == "third commit"));
+        assert!(rows.iter().any(|row| row.subject == "other tip"));
+        let filter = LogQuery {
+            text: Some("third".into()),
+            ..query.clone()
+        };
+        assert_eq!(session.log_query_count(&filter).unwrap(), 1);
+        let head = LogQuery {
+            branches: vec!["HEAD".into()],
+            ..query
+        };
+        assert_eq!(session.log_query_count(&head).unwrap(), 3);
     }
 
     #[test]
