@@ -7,7 +7,7 @@ These results cover individual checks. No milestone is newly closed.
 
 See the [runtime check](m0-reaudit-2026-12-13.md) and [workspace review](m1-reentry-2026-12-13.md).
 The original P4 report covers build 1.1.24. No paired P0 sample was collected.
-The UI inventory still contains 93 static rows and no runtime export.
+The [Windows registry export](runtime-inventory.md) adds 4,258 pending runtime records to the 93-row matrix.
 The original Linux engineering decision remains scoped to that host.
 
 The Log branch action uses full refs. The all-branches query includes local and remote branches, tags and detached HEAD.
