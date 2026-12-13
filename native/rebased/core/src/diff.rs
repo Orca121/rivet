@@ -195,6 +195,10 @@ pub struct RowPage {
     pub first_row: usize,
     /// The requested rows.
     pub lines: Vec<DiffLine>,
+    /// Old and new file coordinates for each row. Hunk headers have neither.
+    pub coordinates: Vec<(Option<usize>, Option<usize>)>,
+    /// File labels keyed by the local row of each hunk header.
+    pub files: std::collections::BTreeMap<usize, String>,
 }
 
 impl RowPage {
@@ -222,15 +226,25 @@ pub fn paged_rows(text: &str, first_row: usize, max_rows: usize) -> RowPage {
     let end = first_row.saturating_add(max_rows);
     let mut row = 0usize;
     let mut in_hunk = false;
+    let (mut old, mut new) = (1usize, 1usize);
+    let mut file = None;
 
     for raw in text.lines() {
-        if raw.starts_with("diff --git ") {
+        if let Some(label) = raw.strip_prefix("diff --git ") {
             in_hunk = false;
+            file = Some(label);
             continue;
         }
         if raw.starts_with("@@ ") {
             in_hunk = true;
+            if let Some((a, _, b, _)) = parse_hunk_range(raw) {
+                (old, new) = (a, b);
+            }
             if row >= first_row && row < end {
+                if let Some(label) = file {
+                    page.files.insert(page.lines.len(), label.to_owned());
+                }
+                page.coordinates.push((None, None));
                 page.lines.push(DiffLine::Context(raw.to_string()));
             }
             row += 1;
@@ -239,18 +253,18 @@ pub fn paged_rows(text: &str, first_row: usize, max_rows: usize) -> RowPage {
         if !in_hunk {
             continue;
         }
-        let content = match raw.chars().next() {
-            Some('+') => Some(DiffLine::Added(raw[1..].to_string())),
-            Some('-') => Some(DiffLine::Removed(raw[1..].to_string())),
-            Some(' ') => Some(DiffLine::Context(raw[1..].to_string())),
-            _ => None,
-        };
-        let Some(line) = content else {
-            continue;
+        let (left, right, make): (_, _, fn(String) -> DiffLine) = match raw.as_bytes().first() {
+            Some(b'+') => (false, true, DiffLine::Added),
+            Some(b'-') => (true, false, DiffLine::Removed),
+            Some(b' ') => (true, true, DiffLine::Context),
+            _ => continue,
         };
         if row >= first_row && row < end {
-            page.lines.push(line);
+            page.coordinates.push((left.then_some(old), right.then_some(new)));
+            page.lines.push(make(raw[1..].to_string()));
         }
+        old = old.saturating_add(usize::from(left));
+        new = new.saturating_add(usize::from(right));
         row += 1;
     }
     page.total_rows = row;
@@ -403,6 +417,33 @@ mod diff_page_tests {
         assert_eq!(page.lines.len(), 10);
         assert_eq!(page.first_row, 100);
         assert!(matches!(&page.lines[0], DiffLine::Added(line) if line == "line 99"));
+    }
+
+    #[test]
+    fn m3_diff_coordinates_follow_hunks_files_and_page_boundaries() {
+        let text =
+            "diff --git a/a b/a\n@@ -80,2 +95,2 @@\n line\n-old\n+new\n@@ -160 +175 @@\n-xx\n+yy\ndiff --git a/b b/b\n@@ -0,0 +1 @@\n+z\n";
+        let all = paged_rows(text, 0, 20);
+        assert_eq!(
+            all.coordinates,
+            [
+                (None, None),
+                (Some(80), Some(95)),
+                (Some(81), None),
+                (None, Some(96)),
+                (None, None),
+                (Some(160), None),
+                (None, Some(175)),
+                (None, None),
+                (None, Some(1))
+            ]
+        );
+        for start in 0..all.len() {
+            let page = paged_rows(text, start, 3);
+            assert_eq!(page.coordinates, all.coordinates[start..start + page.len()]);
+            assert_eq!(page.lines, all.lines[start..start + page.len()]);
+        }
+        assert_eq!(paged_rows(text, 6, 3).files[&1], "a/b b/b");
     }
 
     #[test]

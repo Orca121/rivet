@@ -35,6 +35,15 @@ def run_log(hwnd, pid, out, head):
         with Image.open(out / f"{name}.png") as image:
             return image.getpixel((round(x * scale), round(y * scale)))[:3]
 
+    def wait_selection(name, y):
+        deadline = time.monotonic() + 10
+        expected = sample("rail", 355, y0)
+        while True:
+            record(name)
+            if sample(name, 355, y) == expected or time.monotonic() >= deadline:
+                return
+            time.sleep(0.3)
+
     if width < 1100 or height < 650:
         raise RuntimeError("Log workflow requires a desktop window")
     click(hwnd, 58, 101)
@@ -42,8 +51,7 @@ def run_log(hwnd, pid, out, head):
     click(hwnd, 235, 101)
     record("rail")
     click(hwnd, 270, selected)
-    time.sleep(1.1)
-    record("selected")
+    wait_selection("selected", selected)
     for message, pressed in ((0x204, 2), (0x205, 0)):
         user.PostMessageW(hwnd, message, pressed, point(270, selected))
     time.sleep(0.5)
@@ -51,14 +59,16 @@ def run_log(hwnd, pid, out, head):
     key(hwnd, 0x1B)
     click(hwnd, 270, selected, twice=True)
     record("file-diff")
+    click(hwnd, 240, 101)
+    record("unified")
+    click(hwnd, 151, 101)
+    record("split")
     key(hwnd, 0x1B)
-    record("back")
+    wait_selection("back", selected)
     key(hwnd, 0x27)
-    time.sleep(1)
-    record("parent")
+    wait_selection("parent", selected + step)
     key(hwnd, 0x25)
-    time.sleep(1)
-    record("child")
+    wait_selection("child", selected)
     click(hwnd, width - 461, 101)
     record("jump")
     for char in head[:8]:
@@ -66,8 +76,7 @@ def run_log(hwnd, pid, out, head):
     time.sleep(0.5)
     record("typed")
     key(hwnd, 0x0D)
-    time.sleep(2)
-    record("tip")
+    wait_selection("tip", y0)
     click(hwnd, 144, 100)
     for char in head[:8]:
         user.PostMessageW(hwnd, 0x102, ord(char), 1)
@@ -79,6 +88,8 @@ def run_log(hwnd, pid, out, head):
         "branch_tree": compare("tree", "rail", out) > 10000 * scale,
         "context_menu": compare("context", "selected", out) > 9000 * scale,
         "diff_tab": compare("file-diff", "back", out) > 18000 * scale,
+        "unified": compare("file-diff", "unified", out) > 18000 * scale,
+        "split_again": compare("split", "unified", out) > 18000 * scale,
         "selected_before_diff": sample("selected", 355, selected),
         "selected_after_diff": sample("back", 355, selected),
         "parent_selected": sample("parent", 355, selected + step),
@@ -95,7 +106,12 @@ def run_log(hwnd, pid, out, head):
         region = image.crop((round(85 * scale), round(150 * scale), round(390 * scale), round(420 * scale)))
         tests["jump_kept_rows"] &= region.convert("RGB").getcolors(2) is None
     print(tests, flush=True)
-    for check in ("branch_tree", "context_menu", "diff_tab", "hash_empty_below_tip", "jump_kept_rows"):
+    removed = sample("file-diff", 450, 180)
+    added = sample("file-diff", width - 340, 180)
+    if (removed == added or sample("unified", width - 340, 180) != removed
+            or sample("unified", 450, 205) != added or sample("split", width - 340, 180) != added):
+        raise RuntimeError("The split and unified change bands disagree")
+    for check in ("branch_tree", "context_menu", "diff_tab", "unified", "split_again", "hash_empty_below_tip", "jump_kept_rows"):
         if not tests[check]:
             raise RuntimeError(f"Log workflow failed at {check}")
     for field in ("parent_selected", "child_selected", "jump_selected"):

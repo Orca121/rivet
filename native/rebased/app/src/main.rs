@@ -30,6 +30,8 @@ use std::rc::Rc;
 use std::time::Instant;
 
 mod commit;
+mod commit_diff;
+use commit_diff::side_by_side_rows;
 mod github;
 mod gitlab;
 mod idea_import;
@@ -162,6 +164,7 @@ const LARGE_DIFF_ROWS: usize = 4_000;
 
 /// The source of a large diff and the loaded row page.
 struct DiffPageState {
+    path: Option<String>,
     old: String,
     new: String,
     first_row: usize,
@@ -244,74 +247,6 @@ fn flatten_change_tree(tree: &ChangeTree, prefix: &str, depth: usize, expanded: 
     for (index, name) in files {
         rows.push(ChangeRow::File { index, name, depth });
     }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct SideRow {
-    old_no: Option<usize>,
-    old_text: String,
-    old_changed: bool,
-    new_no: Option<usize>,
-    new_text: String,
-    new_changed: bool,
-}
-
-fn side_by_side_rows(diff: &[DiffLine]) -> Vec<SideRow> {
-    let mut rows = Vec::new();
-    let mut old_no = 1usize;
-    let mut new_no = 1usize;
-    let mut index = 0usize;
-    while index < diff.len() {
-        match &diff[index] {
-            DiffLine::Context(text) => {
-                rows.push(SideRow {
-                    old_no: Some(old_no),
-                    old_text: text.clone(),
-                    old_changed: false,
-                    new_no: Some(new_no),
-                    new_text: text.clone(),
-                    new_changed: false,
-                });
-                old_no += 1;
-                new_no += 1;
-                index += 1;
-            }
-            DiffLine::Removed(_) | DiffLine::Added(_) => {
-                let mut removed = Vec::new();
-                let mut added = Vec::new();
-                while index < diff.len() {
-                    match &diff[index] {
-                        DiffLine::Removed(text) => removed.push(text.clone()),
-                        DiffLine::Added(text) => added.push(text.clone()),
-                        DiffLine::Context(_) => break,
-                    }
-                    index += 1;
-                }
-                let count = removed.len().max(added.len());
-                for offset in 0..count {
-                    let old_text = removed.get(offset).cloned();
-                    let new_text = added.get(offset).cloned();
-                    rows.push(SideRow {
-                        old_no: old_text.as_ref().map(|_| {
-                            let number = old_no;
-                            old_no += 1;
-                            number
-                        }),
-                        old_text: old_text.unwrap_or_default(),
-                        old_changed: true,
-                        new_no: new_text.as_ref().map(|_| {
-                            let number = new_no;
-                            new_no += 1;
-                            number
-                        }),
-                        new_text: new_text.unwrap_or_default(),
-                        new_changed: true,
-                    });
-                }
-            }
-        }
-    }
-    rows
 }
 
 #[derive(Clone, Debug)]
@@ -709,6 +644,7 @@ struct RootView {
     status_scroll: UniformListScrollHandle,
     untracked_scroll: UniformListScrollHandle,
     diff_scroll: UniformListScrollHandle,
+    unified_diff: bool,
     write_diff_scroll: UniformListScrollHandle,
     merge_scroll: ScrollHandle,
 }
@@ -745,7 +681,7 @@ struct GitPanel {
     selected_commits: Rows,
     multi_detail: Vec<CommitDetail>,
     detail: Option<CommitDetail>,
-    diff: Vec<DiffLine>,
+    diff: rebased_core::RowPage,
     diff_page: Option<DiffPageState>,
     write_message: String,
     amend: Option<commit::Amendment>,
@@ -859,7 +795,7 @@ impl GitPanel {
             selected_commits: Rows::default(),
             multi_detail: Vec::new(),
             detail: None,
-            diff: Vec::new(),
+            diff: Default::default(),
             diff_page: None,
             write_message: String::new(),
             amend: None,
@@ -2106,7 +2042,7 @@ impl GitPanel {
                 self.selected_commits.clear();
                 self.multi_detail.clear();
                 self.detail = None;
-                self.diff.clear();
+                self.diff = Default::default();
                 self.diff_page = None;
             }
             return;
@@ -2143,7 +2079,7 @@ impl GitPanel {
         self.selected_commits.clone_from(indices);
         self.detail = details.first().cloned();
         self.multi_detail = details;
-        self.diff.clear();
+        self.diff = Default::default();
         self.diff_page = None;
     }
 
@@ -2162,58 +2098,51 @@ impl GitPanel {
         self.multi_detail.clear();
         match session.commit_detail(&summary.oid) {
             Ok(detail) => {
-                let parent = detail.parents.first().cloned().or_else(|| session.empty_tree_oid().ok());
                 self.detail = Some(detail);
-                self.diff_page = None;
-                self.diff.clear();
-                if let Some(parent) = parent {
-                    let text = session
-                        .text_diff_honoring_attributes(&parent, &summary.oid, None)
-                        .unwrap_or_default();
-                    let total = paged_rows(&text, 0, 0).total_rows;
-                    if total > LARGE_DIFF_ROWS {
-                        let page = paged_rows(&text, 0, DIFF_ROW_PAGE);
-                        self.diff = page.lines;
-                        self.diff_page = Some(DiffPageState {
-                            old: parent,
-                            new: summary.oid.clone(),
-                            first_row: 0,
-                            total_rows: total,
-                            scroll_row: 0,
-                        });
-                    } else {
-                        self.diff = paged_rows(&text, 0, total).lines;
-                    }
-                }
+                self.read_commit_diff(None);
             }
             Err(error) => {
                 self.error = Some(format!("commit: {error}"));
                 self.detail = None;
-                self.diff.clear();
+                self.diff = Default::default();
                 self.diff_page = None;
             }
         }
     }
 
-    /// Load the next or the previous row page of a large diff.
-    ///
-    /// The method re-reads the diff from Git. It does not keep the full diff
-    /// text, so memory stays at one row page.
     fn load_file_diff(&mut self, path: &str) {
-        let Some(session) = self.session.clone() else {
+        self.read_commit_diff(Some(path));
+    }
+
+    fn read_commit_diff(&mut self, path: Option<&str>) {
+        self.diff = Default::default();
+        self.diff_page = None;
+        let (Some(session), Some(detail)) = (&self.session, &self.detail) else {
             return;
         };
-        let Some(detail) = self.detail.clone() else {
+        let Some(old) = detail.parents.first().cloned().or_else(|| session.empty_tree_oid().ok()) else {
             return;
         };
-        let parent = detail.parents.first().cloned().or_else(|| session.empty_tree_oid().ok());
-        let Some(parent) = parent else {
-            return;
-        };
-        if let Ok(text) = session.text_diff_honoring_attributes(&parent, &detail.summary.oid, Some(path)) {
-            let total = paged_rows(&text, 0, 0).total_rows;
-            self.diff = paged_rows(&text, 0, total).lines;
-            self.diff_page = None;
+        let new = detail.summary.oid.clone();
+        match session.text_diff_honoring_attributes(&old, &new, path) {
+            Ok(text) => {
+                let total = paged_rows(&text, 0, 0).total_rows;
+                let limit = if total > LARGE_DIFF_ROWS {
+                    self.diff_page = Some(DiffPageState {
+                        old,
+                        new,
+                        path: path.map(str::to_owned),
+                        first_row: 0,
+                        total_rows: total,
+                        scroll_row: 0,
+                    });
+                    DIFF_ROW_PAGE
+                } else {
+                    total
+                };
+                self.diff = paged_rows(&text, 0, limit);
+            }
+            Err(error) => self.error = Some(format!("diff: {error}")),
         }
     }
 
@@ -2230,11 +2159,11 @@ impl GitPanel {
         } else {
             state.first_row.saturating_sub(DIFF_ROW_PAGE)
         };
-        if next_first >= state.total_rows {
+        if next_first == state.first_row || next_first >= state.total_rows {
             self.diff_page = Some(state);
             return false;
         }
-        let text = match session.text_diff_honoring_attributes(&state.old, &state.new, None) {
+        let text = match session.text_diff_honoring_attributes(&state.old, &state.new, state.path.as_deref()) {
             Ok(text) => text,
             Err(error) => {
                 self.error = Some(format!("diff: {error}"));
@@ -2247,7 +2176,7 @@ impl GitPanel {
             self.diff_page = Some(state);
             return false;
         }
-        self.diff = page.lines;
+        self.diff = page;
         self.diff_page = Some(DiffPageState {
             first_row: next_first,
             total_rows: state.total_rows,
@@ -2604,8 +2533,15 @@ fn create_fixture() -> Result<PathBuf, String> {
         .duration_since(std::time::UNIX_EPOCH)
         .map_err(|error| format!("system clock: {error}"))?
         .as_nanos();
-    let dir = std::env::temp_dir().join(format!("rebased-m1-fixture-{}-{nanos}", std::process::id()));
-    std::fs::create_dir_all(&dir).map_err(|error| format!("create {}: {error}", dir.display()))?;
+    let mut suffix = 0usize;
+    let dir = loop {
+        let path = std::env::temp_dir().join(format!("rebased-m1-fixture-{}-{nanos}-{suffix}", std::process::id()));
+        match std::fs::create_dir(&path) {
+            Ok(()) => break path,
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => suffix += 1,
+            Err(error) => return Err(format!("create {}: {error}", path.display())),
+        }
+    };
     init_repo(&dir, None, None)?;
 
     let notes = dir.join("notes.txt");
@@ -2775,6 +2711,7 @@ impl RootView {
             status_scroll: UniformListScrollHandle::new(),
             untracked_scroll: UniformListScrollHandle::new(),
             diff_scroll: UniformListScrollHandle::new(),
+            unified_diff: false,
             write_diff_scroll: UniformListScrollHandle::new(),
             merge_scroll: ScrollHandle::new(),
         };
@@ -2913,6 +2850,10 @@ impl RootView {
         self.surface = surface;
         if surface == Surface::CommitDiff {
             self.diff_open = true;
+            self.diff_scroll.scroll_to_item_strict(0, ScrollStrategy::Top);
+            if let Some(page) = self.git.diff_page.as_mut() {
+                page.scroll_row = 0;
+            }
         }
         self.workspace_target = match surface {
             Surface::CommitLog => Some(WorkspacePanelKind::Log),
@@ -3173,6 +3114,7 @@ impl RootView {
             "q" => self.set_surface(Surface::Bookmarks, cx),
             "up" | "k" => self.move_selection(-1, cx),
             "down" | "j" => self.move_selection(1, cx),
+            "f7" if self.surface == Surface::CommitDiff => self.move_difference(!modifiers.shift, cx),
             "left" if log_active => self.select_log_related(false, cx),
             "right" if log_active => self.select_log_related(true, cx),
             "home" => self.jump_selection(false, cx),
@@ -3407,7 +3349,7 @@ impl RootView {
                 cx.notify();
             }
             "escape" => match self.surface {
-                Surface::CommitDiff => self.set_surface(Surface::CommitLog, cx),
+                Surface::CommitDiff => self.workspace_selected(WorkspacePanelKind::Log, window, cx),
                 Surface::CommitLog => {
                     if self.git.log_filter.is_some() {
                         self.git.clear_log_filter();
@@ -4237,7 +4179,12 @@ impl RootView {
     /// first visible row, so the target row stays in bounds.
     fn scroll_diff(&mut self, delta: isize, cx: &mut Context<Self>) {
         let top = self.diff_scroll.0.borrow().base_handle.top_item();
-        let last = self.git.diff.len().saturating_sub(1);
+        let count = if self.unified_diff {
+            self.git.diff.len()
+        } else {
+            side_by_side_rows(&self.git.diff).len()
+        };
+        let last = count.saturating_sub(1);
         if let Some(state) = self.git.diff_page.as_mut() {
             let target = state.scroll_row as isize + delta;
             if target > last as isize {
@@ -4249,10 +4196,15 @@ impl RootView {
             }
             if target < 0 {
                 if self.git.load_diff_page(false) {
+                    let count = if self.unified_diff {
+                        self.git.diff.len()
+                    } else {
+                        side_by_side_rows(&self.git.diff).len()
+                    };
+                    let row = count.saturating_sub(1);
                     if let Some(page) = self.git.diff_page.as_mut() {
-                        page.scroll_row = self.git.diff.len().saturating_sub(1);
+                        page.scroll_row = row;
                     }
-                    let row = self.git.diff.len().saturating_sub(1);
                     self.diff_scroll.scroll_to_item_strict(row, ScrollStrategy::Top);
                 }
                 cx.notify();
@@ -5900,112 +5852,6 @@ impl RootView {
             )
     }
 
-    fn commit_diff_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut header = "Commit diff (git) — no commit selected".to_string();
-        let mut basis = String::new();
-        if let Some(commit) = &self.git.detail {
-            header = format!("Commit diff (git) — {} {}", commit.summary.short_oid, commit.summary.subject);
-            basis = if commit.parents.is_empty() {
-                "against the empty tree (root commit)".to_string()
-            } else {
-                format!("against the first parent {}", &commit.parents[0][..commit.parents[0].len().min(12)])
-            };
-        }
-        if let Some(page) = &self.git.diff_page {
-            let first = page.first_row + 1;
-            let last = (page.first_row + DIFF_ROW_PAGE).min(page.total_rows);
-            basis = format!("{basis}  —  rows {first}–{last} of {} (paged)", page.total_rows);
-        }
-        let side_rows = side_by_side_rows(&self.git.diff);
-        let side_count = side_rows.len();
-        div()
-            .flex()
-            .flex_col()
-            .size_full()
-            .gap_2()
-            .child(div().text_sm().child(header))
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(rgb(ui::muted()))
-                    .child(format!("{basis}  —  {}", self.git.repo_path.display())),
-            )
-            .child(
-                div()
-                    .px_2()
-                    .text_xs()
-                    .text_color(rgb(ui::muted()))
-                    .child("PageUp/PageDown or Up/Down scroll · Esc returns to Commit log"),
-            )
-            .child(
-                div()
-                    .id("commit-diff")
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_h(px(0.0))
-                    .border_1()
-                    .border_color(rgb(ui::border()))
-                    .child(
-                        uniform_list("commit-diff-lines", side_count, {
-                            let rows = side_rows;
-                            cx.processor(move |_this, range: std::ops::Range<usize>, _, _| {
-                                range
-                                    .map(|index| {
-                                        let row = rows[index].clone();
-                                        div()
-                                            .flex()
-                                            .w_full()
-                                            .items_start()
-                                            .h(px(20.0))
-                                            .text_xs()
-                                            .font_family(ui::FONT_MONO)
-                                            .child(
-                                                div()
-                                                    .w(px(40.0))
-                                                    .flex_none()
-                                                    .pr_2()
-                                                    .text_color(rgb(ui::muted()))
-                                                    .child(row.old_no.map(|number| number.to_string()).unwrap_or_default()),
-                                            )
-                                            .child(
-                                                div()
-                                                    .flex_1()
-                                                    .min_w_0()
-                                                    .overflow_hidden()
-                                                    .px_2()
-                                                    .bg(if row.old_changed { rgb(ui::remove_bg()) } else { rgb(ui::panel()) })
-                                                    .child(row.old_text),
-                                            )
-                                            .child(div().w(px(1.0)).h_full().bg(rgb(ui::border())))
-                                            .child(
-                                                div()
-                                                    .w(px(40.0))
-                                                    .flex_none()
-                                                    .pr_2()
-                                                    .text_color(rgb(ui::muted()))
-                                                    .child(row.new_no.map(|number| number.to_string()).unwrap_or_default()),
-                                            )
-                                            .child(
-                                                div()
-                                                    .flex_1()
-                                                    .min_w_0()
-                                                    .overflow_hidden()
-                                                    .px_2()
-                                                    .bg(if row.new_changed { rgb(ui::add_bg()) } else { rgb(ui::panel()) })
-                                                    .child(row.new_text),
-                                            )
-                                    })
-                                    .collect::<Vec<_>>()
-                            })
-                        })
-                        .w_full()
-                        .track_scroll(&self.diff_scroll)
-                        .h_full(),
-                    ),
-            )
-    }
-
     fn write_diff_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let path = self.git.write_diff_path.clone();
         let rows = self.git.write_diff.len();
@@ -6619,12 +6465,7 @@ mod tests {
     }
     #[test]
     fn side_by_side_pairs_removed_and_added_lines() {
-        let diff = vec![
-            DiffLine::Context("same".to_string()),
-            DiffLine::Removed("old".to_string()),
-            DiffLine::Added("new".to_string()),
-            DiffLine::Context("tail".to_string()),
-        ];
+        let diff = paged_rows("@@ -1,3 +1,3 @@\n same\n-old\n+new\n tail\n", 1, 4);
         let rows = side_by_side_rows(&diff);
         assert_eq!(rows.len(), 3);
         assert_eq!(rows[0].old_no, Some(1));

@@ -94,3 +94,17 @@ See the [dark draft](../screenshots/native-ui/commit/draft-dark.png) and [light 
 These checks exclude exact text comparison, IME, modifier shortcuts and real submission through the field.
 The subsequent Windows `cargo test --workspace --offline --locked` run passed 261 tests with six ignored.
 The Windows GNU linker still warned about a corrupt .drectve section.
+
+## Commit Diff
+
+The P4 log workflow opened the fifth row. Git showed a replacement of line 1955 by line 1995 in file-35.txt.
+The [dark](../screenshots/native-ui/diff/capture-dark.json) and [light](../screenshots/native-ui/diff/capture-light.json) runs passed at 192 DPI.
+The probe compared both change colors in [split](../screenshots/native-ui/diff/split-dark.png) and [unified](../screenshots/native-ui/diff/unified-dark.png) views.
+It returned to split mode and pressed Escape. The original selection and parent and child navigation passed.
+The probe now waits for selection paint. Returning to Log explicitly restores keyboard focus.
+
+`cargo test --workspace --offline --locked` passed 264 tests with six ignored before the final Escape focus change.
+A separate fixture added a one-line file and a 4,500-line file. Page two of the selected file began at source line 2,000.
+The third page had 501 rows. Moving back kept the selected path.
+The parser retains one page of display rows. Git output still occupies memory during parsing.
+Changes that cross a page boundary can appear as separate removal and addition blocks.
