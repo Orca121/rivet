@@ -6,6 +6,9 @@ The original JVM application remains the default release until M6.
 
 ## UI reference
 
+Start with the [UI reconstruction plan](../../docs/rust-migration/UI-PLAN.md).
+Build shared controls and the workspace first. Verify Git Log before extending other surfaces.
+
 Use the original Rebased application as the reference for JetBrains New UI
 appearance and behavior. Keep its product-specific defaults, including the
 Log in the editor area. Compare layout, spacing, icons and typography in both
