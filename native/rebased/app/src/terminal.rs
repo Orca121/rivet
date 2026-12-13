@@ -261,15 +261,114 @@ fn special_key(key: &str, application: bool) -> Option<&'static [u8]> {
     })
 }
 
+fn ansi(color: vt100::Color, fallback: u32) -> u32 {
+    const BASE: [u32; 16] = [
+        0x161819, 0xd35b5b, 0x5eaa68, 0xc49b4a, 0x548af7, 0xb577c9, 0x48a2af, 0xbbbdc0, 0x797b80, 0xff7575, 0x85d484, 0xf1c56b, 0x7aa7ff,
+        0xe1a4eb, 0x76d4db, 0xffffff,
+    ];
+    let rgb = |r: u8, g: u8, b: u8| u32::from_be_bytes([0, r, g, b]);
+    match color {
+        vt100::Color::Default => fallback,
+        vt100::Color::Rgb(r, g, b) => rgb(r, g, b),
+        vt100::Color::Idx(index) => match index {
+            0..=15 => BASE[index as usize],
+            16..=231 => {
+                let channel = |i: u8| [0, 95, 135, 175, 215, 255][i as usize];
+                let n = index - 16;
+                rgb(channel(n / 36), channel(n / 6 % 6), channel(n % 6))
+            }
+            _ => {
+                let v = 8 + (index - 232) * 10;
+                rgb(v, v, v)
+            }
+        },
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct CellStyle {
+    fg: u32,
+    bg: u32,
+    bold: bool,
+    italic: bool,
+    underline: bool,
+}
+
+struct TextRun {
+    style: CellStyle,
+    cells: u16,
+    text: String,
+}
+
+fn styled_row(screen: &vt100::Screen, row: u16, foreground: u32, background: u32) -> Vec<TextRun> {
+    let mut runs: Vec<TextRun> = Vec::new();
+    for col in 0..screen.size().1 {
+        let Some(cell) = screen.cell(row, col) else { continue };
+        if cell.is_wide_continuation() {
+            continue;
+        }
+        let mut fg = ansi(cell.fgcolor(), foreground);
+        let mut bg = ansi(cell.bgcolor(), background);
+        if cell.inverse() {
+            std::mem::swap(&mut fg, &mut bg);
+        }
+        if cell.dim() {
+            fg = ((fg & 0xfefefe) + (bg & 0xfefefe)) >> 1;
+        }
+        let style = CellStyle {
+            fg,
+            bg,
+            bold: cell.bold(),
+            italic: cell.italic(),
+            underline: cell.underline(),
+        };
+        if runs.last().is_none_or(|last| last.style != style) {
+            runs.push(TextRun {
+                style,
+                cells: 0,
+                text: String::new(),
+            });
+        }
+        let run = runs.last_mut().unwrap();
+        run.cells += if cell.is_wide() { 2 } else { 1 };
+        run.text.push_str(if cell.has_contents() { cell.contents() } else { " " });
+    }
+    if let Some(last) = runs.last_mut() {
+        if last.style.bg == background && !last.style.underline {
+            last.text.truncate(last.text.trim_end_matches(' ').len());
+        }
+    }
+    runs
+}
+
 impl Render for Terminal {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let entity = cx.entity();
         let focus = self.focus.clone();
         let screen = self.parser.screen();
         let (row, col) = screen.cursor_position();
-        let lines = screen
-            .rows(0, screen.size().1)
-            .map(|text| div().h(px(LINE)).flex_none().whitespace_nowrap().child(text));
+        let lines = (0..screen.size().0).map(|row| {
+            let runs = styled_row(screen, row, ui::fg(), ui::panel());
+            div()
+                .h(px(LINE))
+                .flex()
+                .flex_row()
+                .flex_none()
+                .whitespace_nowrap()
+                .children(runs.into_iter().map(|run| {
+                    let style = run.style;
+                    div()
+                        .flex_none()
+                        .h(px(LINE))
+                        .w(px(f32::from(run.cells) * CELL))
+                        .text_color(rgb(style.fg))
+                        .bg(rgb(style.bg))
+                        .when(style.bold, |d| d.font_weight(gpui::FontWeight::BOLD))
+                        .when(style.italic, |d| d.italic())
+                        .when(style.underline, |d| d.underline())
+                        .child(run.text)
+                }))
+        });
         div()
             .relative()
             .size_full()
@@ -407,6 +506,24 @@ impl EntityInputHandler for Terminal {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn m5_render_ansi_runs_keep_wide_cells_and_blank_backgrounds() {
+        let mut parser = vt100::Parser::new(2, 12, 0);
+        parser.process("\x1b[1;3;4;38;5;196;48;2;1;2;3m中a \x1b[7mb\x1b[0m".as_bytes());
+        let runs = styled_row(parser.screen(), 0, 0xffffff, 0);
+        assert_eq!(runs.len(), 3);
+        assert_eq!(runs[0].cells, 4);
+        assert_eq!(runs[0].text, "中a ");
+        assert_eq!(runs[0].style.fg, 0xff0000);
+        assert_eq!(runs[0].style.bg, 0x010203);
+        assert!(runs[0].style.bold && runs[0].style.italic && runs[0].style.underline);
+        assert_eq!(runs[1].style.fg, 0x010203);
+        assert_eq!(runs[1].style.bg, 0xff0000);
+        assert_eq!(runs[2].style.fg, 0xffffff);
+        assert_eq!(ansi(vt100::Color::Idx(255), 0), 0xeeeeee);
+        assert_eq!(ansi(vt100::Color::Idx(16), 0xffffff), 0);
+    }
 
     #[test]
     fn terminal_decodes_split_utf8_and_redraws_progress() {
