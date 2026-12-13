@@ -1,0 +1,46 @@
+{
+  "executable_sha256": "e59b580d6f55349c3190b841bcfd5a2c9bff52c2989d5055047107afc716d7d3",
+  "git": "git version 2.56.1.windows.1",
+  "samples": [
+    {
+      "theme": "dark",
+      "scenario": "log",
+      "head": "0266c6362185c4194418884c9a9361a82fccf2ab",
+      "manifest": "p4-repo.manifest.json",
+      "client": [
+        0,
+        0,
+        2880,
+        1704
+      ],
+      "dpi": 192,
+      "source": "window",
+      "log": {
+        "branch_tree": true,
+        "context_menu": true,
+        "diff_tab": true,
+        "selected_before_diff": [
+          42,
+          67,
+          113
+        ],
+        "selected_after_diff": [
+          42,
+          67,
+          113
+        ],
+        "first_filtered": [
+          42,
+          67,
+          113
+        ],
+        "second_filtered": [
+          29,
+          35,
+          54
+        ]
+      },
+      "exit_seconds": 0.081
+    }
+  ]
+}

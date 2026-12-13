@@ -1,0 +1,1275 @@
+{
+  "client_scale": 2.0,
+  "layouts": {
+    "commit-open": {
+      "version": 1,
+      "center": {
+        "panel_name": "StackPanel",
+        "children": [
+          {
+            "panel_name": "TabPanel",
+            "children": [
+              {
+                "panel_name": "RivetLog",
+                "children": [],
+                "info": {
+                  "panel": null
+                }
+              },
+              {
+                "panel_name": "RivetDiff",
+                "children": [],
+                "info": {
+                  "panel": null
+                }
+              }
+            ],
+            "info": {
+              "tabs": {
+                "active_index": 0
+              }
+            }
+          }
+        ],
+        "info": {
+          "stack": {
+            "sizes": [
+              995.0
+            ],
+            "axis": 0
+          }
+        }
+      },
+      "left_dock": {
+        "panel": {
+          "panel_name": "TabPanel",
+          "children": [
+            {
+              "panel_name": "RivetCommit",
+              "children": [],
+              "info": {
+                "panel": null
+              }
+            }
+          ],
+          "info": {
+            "tabs": {
+              "active_index": 0
+            }
+          }
+        },
+        "placement": "left",
+        "size": 365.0,
+        "open": true
+      },
+      "bottom_dock": {
+        "panel": {
+          "panel_name": "TabPanel",
+          "children": [
+            {
+              "panel_name": "RivetConsole",
+              "children": [],
+              "info": {
+                "panel": null
+              }
+            }
+          ],
+          "info": {
+            "tabs": {
+              "active_index": 0
+            }
+          }
+        },
+        "placement": "bottom",
+        "size": 310.0,
+        "open": false
+      }
+    },
+    "commit-resize": {
+      "version": 1,
+      "center": {
+        "panel_name": "StackPanel",
+        "children": [
+          {
+            "panel_name": "TabPanel",
+            "children": [
+              {
+                "panel_name": "RivetLog",
+                "children": [],
+                "info": {
+                  "panel": null
+                }
+              },
+              {
+                "panel_name": "RivetDiff",
+                "children": [],
+                "info": {
+                  "panel": null
+                }
+              }
+            ],
+            "info": {
+              "tabs": {
+                "active_index": 0
+              }
+            }
+          }
+        ],
+        "info": {
+          "stack": {
+            "sizes": [
+              933.0
+            ],
+            "axis": 0
+          }
+        }
+      },
+      "left_dock": {
+        "panel": {
+          "panel_name": "TabPanel",
+          "children": [
+            {
+              "panel_name": "RivetCommit",
+              "children": [],
+              "info": {
+                "panel": null
+              }
+            }
+          ],
+          "info": {
+            "tabs": {
+              "active_index": 0
+            }
+          }
+        },
+        "placement": "left",
+        "size": 427.0,
+        "open": true
+      },
+      "bottom_dock": {
+        "panel": {
+          "panel_name": "TabPanel",
+          "children": [
+            {
+              "panel_name": "RivetConsole",
+              "children": [],
+              "info": {
+                "panel": null
+              }
+            }
+          ],
+          "info": {
+            "tabs": {
+              "active_index": 0
+            }
+          }
+        },
+        "placement": "bottom",
+        "size": 310.0,
+        "open": false
+      }
+    },
+    "commit-zoom": {
+      "version": 1,
+      "center": {
+        "panel_name": "StackPanel",
+        "children": [
+          {
+            "panel_name": "TabPanel",
+            "children": [
+              {
+                "panel_name": "RivetLog",
+                "children": [],
+                "info": {
+                  "panel": null
+                }
+              },
+              {
+                "panel_name": "RivetDiff",
+                "children": [],
+                "info": {
+                  "panel": null
+                }
+              }
+            ],
+            "info": {
+              "tabs": {
+                "active_index": 0
+              }
+            }
+          }
+        ],
+        "info": {
+          "stack": {
+            "sizes": [
+              933.0
+            ],
+            "axis": 0
+          }
+        }
+      },
+      "left_dock": {
+        "panel": {
+          "panel_name": "TabPanel",
+          "children": [
+            {
+              "panel_name": "RivetCommit",
+              "children": [],
+              "info": {
+                "panel": null
+              }
+            }
+          ],
+          "info": {
+            "tabs": {
+              "active_index": 0
+            }
+          }
+        },
+        "placement": "left",
+        "size": 427.0,
+        "open": true
+      },
+      "bottom_dock": {
+        "panel": {
+          "panel_name": "TabPanel",
+          "children": [
+            {
+              "panel_name": "RivetConsole",
+              "children": [],
+              "info": {
+                "panel": null
+              }
+            }
+          ],
+          "info": {
+            "tabs": {
+              "active_index": 0
+            }
+          }
+        },
+        "placement": "bottom",
+        "size": 310.0,
+        "open": false
+      }
+    },
+    "commit-restore": {
+      "version": 1,
+      "center": {
+        "panel_name": "StackPanel",
+        "children": [
+          {
+            "panel_name": "TabPanel",
+            "children": [
+              {
+                "panel_name": "RivetLog",
+                "children": [],
+                "info": {
+                  "panel": null
+                }
+              },
+              {
+                "panel_name": "RivetDiff",
+                "children": [],
+                "info": {
+                  "panel": null
+                }
+              }
+            ],
+            "info": {
+              "tabs": {
+                "active_index": 0
+              }
+            }
+          }
+        ],
+        "info": {
+          "stack": {
+            "sizes": [
+              933.0
+            ],
+            "axis": 0
+          }
+        }
+      },
+      "left_dock": {
+        "panel": {
+          "panel_name": "TabPanel",
+          "children": [
+            {
+              "panel_name": "RivetCommit",
+              "children": [],
+              "info": {
+                "panel": null
+              }
+            }
+          ],
+          "info": {
+            "tabs": {
+              "active_index": 0
+            }
+          }
+        },
+        "placement": "left",
+        "size": 427.0,
+        "open": true
+      },
+      "bottom_dock": {
+        "panel": {
+          "panel_name": "TabPanel",
+          "children": [
+            {
+              "panel_name": "RivetConsole",
+              "children": [],
+              "info": {
+                "panel": null
+              }
+            }
+          ],
+          "info": {
+            "tabs": {
+              "active_index": 0
+            }
+          }
+        },
+        "placement": "bottom",
+        "size": 310.0,
+        "open": false
+      }
+    },
+    "commit-hide": {
+      "version": 1,
+      "center": {
+        "panel_name": "StackPanel",
+        "children": [
+          {
+            "panel_name": "TabPanel",
+            "children": [
+              {
+                "panel_name": "RivetLog",
+                "children": [],
+                "info": {
+                  "panel": null
+                }
+              },
+              {
+                "panel_name": "RivetDiff",
+                "children": [],
+                "info": {
+                  "panel": null
+                }
+              }
+            ],
+            "info": {
+              "tabs": {
+                "active_index": 0
+              }
+            }
+          }
+        ],
+        "info": {
+          "stack": {
+            "sizes": [
+              933.0
+            ],
+            "axis": 0
+          }
+        }
+      },
+      "left_dock": {
+        "panel": {
+          "panel_name": "TabPanel",
+          "children": [
+            {
+              "panel_name": "RivetCommit",
+              "children": [],
+              "info": {
+                "panel": null
+              }
+            }
+          ],
+          "info": {
+            "tabs": {
+              "active_index": 0
+            }
+          }
+        },
+        "placement": "left",
+        "size": 427.0,
+        "open": false
+      },
+      "bottom_dock": {
+        "panel": {
+          "panel_name": "TabPanel",
+          "children": [
+            {
+              "panel_name": "RivetConsole",
+              "children": [],
+              "info": {
+                "panel": null
+              }
+            }
+          ],
+          "info": {
+            "tabs": {
+              "active_index": 0
+            }
+          }
+        },
+        "placement": "bottom",
+        "size": 310.0,
+        "open": false
+      }
+    },
+    "git-open": {
+      "version": 1,
+      "center": {
+        "panel_name": "StackPanel",
+        "children": [
+          {
+            "panel_name": "TabPanel",
+            "children": [
+              {
+                "panel_name": "RivetLog",
+                "children": [],
+                "info": {
+                  "panel": null
+                }
+              },
+              {
+                "panel_name": "RivetDiff",
+                "children": [],
+                "info": {
+                  "panel": null
+                }
+              }
+            ],
+            "info": {
+              "tabs": {
+                "active_index": 0
+              }
+            }
+          }
+        ],
+        "info": {
+          "stack": {
+            "sizes": [
+              1360.0
+            ],
+            "axis": 0
+          }
+        }
+      },
+      "left_dock": {
+        "panel": {
+          "panel_name": "TabPanel",
+          "children": [
+            {
+              "panel_name": "RivetCommit",
+              "children": [],
+              "info": {
+                "panel": null
+              }
+            }
+          ],
+          "info": {
+            "tabs": {
+              "active_index": 0
+            }
+          }
+        },
+        "placement": "left",
+        "size": 427.0,
+        "open": false
+      },
+      "bottom_dock": {
+        "panel": {
+          "panel_name": "TabPanel",
+          "children": [
+            {
+              "panel_name": "RivetConsole",
+              "children": [],
+              "info": {
+                "panel": null
+              }
+            }
+          ],
+          "info": {
+            "tabs": {
+              "active_index": 0
+            }
+          }
+        },
+        "placement": "bottom",
+        "size": 310.0,
+        "open": true
+      }
+    },
+    "git-hide": {
+      "version": 1,
+      "center": {
+        "panel_name": "StackPanel",
+        "children": [
+          {
+            "panel_name": "TabPanel",
+            "children": [
+              {
+                "panel_name": "RivetLog",
+                "children": [],
+                "info": {
+                  "panel": null
+                }
+              },
+              {
+                "panel_name": "RivetDiff",
+                "children": [],
+                "info": {
+                  "panel": null
+                }
+              }
+            ],
+            "info": {
+              "tabs": {
+                "active_index": 0
+              }
+            }
+          }
+        ],
+        "info": {
+          "stack": {
+            "sizes": [
+              1360.0
+            ],
+            "axis": 0
+          }
+        }
+      },
+      "left_dock": {
+        "panel": {
+          "panel_name": "TabPanel",
+          "children": [
+            {
+              "panel_name": "RivetCommit",
+              "children": [],
+              "info": {
+                "panel": null
+              }
+            }
+          ],
+          "info": {
+            "tabs": {
+              "active_index": 0
+            }
+          }
+        },
+        "placement": "left",
+        "size": 427.0,
+        "open": false
+      },
+      "bottom_dock": {
+        "panel": {
+          "panel_name": "TabPanel",
+          "children": [
+            {
+              "panel_name": "RivetConsole",
+              "children": [],
+              "info": {
+                "panel": null
+              }
+            }
+          ],
+          "info": {
+            "tabs": {
+              "active_index": 0
+            }
+          }
+        },
+        "placement": "bottom",
+        "size": 310.0,
+        "open": false
+      }
+    },
+    "diff": {
+      "version": 1,
+      "center": {
+        "panel_name": "StackPanel",
+        "children": [
+          {
+            "panel_name": "TabPanel",
+            "children": [
+              {
+                "panel_name": "RivetLog",
+                "children": [],
+                "info": {
+                  "panel": null
+                }
+              },
+              {
+                "panel_name": "RivetDiff",
+                "children": [],
+                "info": {
+                  "panel": null
+                }
+              }
+            ],
+            "info": {
+              "tabs": {
+                "active_index": 1
+              }
+            }
+          }
+        ],
+        "info": {
+          "stack": {
+            "sizes": [
+              1360.0
+            ],
+            "axis": 0
+          }
+        }
+      },
+      "left_dock": {
+        "panel": {
+          "panel_name": "TabPanel",
+          "children": [
+            {
+              "panel_name": "RivetCommit",
+              "children": [],
+              "info": {
+                "panel": null
+              }
+            }
+          ],
+          "info": {
+            "tabs": {
+              "active_index": 0
+            }
+          }
+        },
+        "placement": "left",
+        "size": 427.0,
+        "open": false
+      },
+      "bottom_dock": {
+        "panel": {
+          "panel_name": "TabPanel",
+          "children": [
+            {
+              "panel_name": "RivetConsole",
+              "children": [],
+              "info": {
+                "panel": null
+              }
+            }
+          ],
+          "info": {
+            "tabs": {
+              "active_index": 0
+            }
+          }
+        },
+        "placement": "bottom",
+        "size": 310.0,
+        "open": false
+      }
+    },
+    "return": {
+      "version": 1,
+      "center": {
+        "panel_name": "StackPanel",
+        "children": [
+          {
+            "panel_name": "TabPanel",
+            "children": [
+              {
+                "panel_name": "RivetLog",
+                "children": [],
+                "info": {
+                  "panel": null
+                }
+              },
+              {
+                "panel_name": "RivetDiff",
+                "children": [],
+                "info": {
+                  "panel": null
+                }
+              }
+            ],
+            "info": {
+              "tabs": {
+                "active_index": 0
+              }
+            }
+          }
+        ],
+        "info": {
+          "stack": {
+            "sizes": [
+              1360.0
+            ],
+            "axis": 0
+          }
+        }
+      },
+      "left_dock": {
+        "panel": {
+          "panel_name": "TabPanel",
+          "children": [
+            {
+              "panel_name": "RivetCommit",
+              "children": [],
+              "info": {
+                "panel": null
+              }
+            }
+          ],
+          "info": {
+            "tabs": {
+              "active_index": 0
+            }
+          }
+        },
+        "placement": "left",
+        "size": 427.0,
+        "open": false
+      },
+      "bottom_dock": {
+        "panel": {
+          "panel_name": "TabPanel",
+          "children": [
+            {
+              "panel_name": "RivetConsole",
+              "children": [],
+              "info": {
+                "panel": null
+              }
+            }
+          ],
+          "info": {
+            "tabs": {
+              "active_index": 0
+            }
+          }
+        },
+        "placement": "bottom",
+        "size": 310.0,
+        "open": false
+      }
+    },
+    "menu": {
+      "version": 1,
+      "center": {
+        "panel_name": "StackPanel",
+        "children": [
+          {
+            "panel_name": "TabPanel",
+            "children": [
+              {
+                "panel_name": "RivetLog",
+                "children": [],
+                "info": {
+                  "panel": null
+                }
+              },
+              {
+                "panel_name": "RivetDiff",
+                "children": [],
+                "info": {
+                  "panel": null
+                }
+              }
+            ],
+            "info": {
+              "tabs": {
+                "active_index": 0
+              }
+            }
+          }
+        ],
+        "info": {
+          "stack": {
+            "sizes": [
+              1360.0
+            ],
+            "axis": 0
+          }
+        }
+      },
+      "left_dock": {
+        "panel": {
+          "panel_name": "TabPanel",
+          "children": [
+            {
+              "panel_name": "RivetCommit",
+              "children": [],
+              "info": {
+                "panel": null
+              }
+            }
+          ],
+          "info": {
+            "tabs": {
+              "active_index": 0
+            }
+          }
+        },
+        "placement": "left",
+        "size": 427.0,
+        "open": false
+      },
+      "bottom_dock": {
+        "panel": {
+          "panel_name": "TabPanel",
+          "children": [
+            {
+              "panel_name": "RivetConsole",
+              "children": [],
+              "info": {
+                "panel": null
+              }
+            }
+          ],
+          "info": {
+            "tabs": {
+              "active_index": 0
+            }
+          }
+        },
+        "placement": "bottom",
+        "size": 310.0,
+        "open": false
+      }
+    },
+    "close-menu": {
+      "version": 1,
+      "center": {
+        "panel_name": "StackPanel",
+        "children": [
+          {
+            "panel_name": "TabPanel",
+            "children": [
+              {
+                "panel_name": "RivetLog",
+                "children": [],
+                "info": {
+                  "panel": null
+                }
+              },
+              {
+                "panel_name": "RivetDiff",
+                "children": [],
+                "info": {
+                  "panel": null
+                }
+              }
+            ],
+            "info": {
+              "tabs": {
+                "active_index": 0
+              }
+            }
+          }
+        ],
+        "info": {
+          "stack": {
+            "sizes": [
+              1360.0
+            ],
+            "axis": 0
+          }
+        }
+      },
+      "left_dock": {
+        "panel": {
+          "panel_name": "TabPanel",
+          "children": [
+            {
+              "panel_name": "RivetCommit",
+              "children": [],
+              "info": {
+                "panel": null
+              }
+            }
+          ],
+          "info": {
+            "tabs": {
+              "active_index": 0
+            }
+          }
+        },
+        "placement": "left",
+        "size": 427.0,
+        "open": false
+      },
+      "bottom_dock": {
+        "panel": {
+          "panel_name": "TabPanel",
+          "children": [
+            {
+              "panel_name": "RivetConsole",
+              "children": [],
+              "info": {
+                "panel": null
+              }
+            }
+          ],
+          "info": {
+            "tabs": {
+              "active_index": 0
+            }
+          }
+        },
+        "placement": "bottom",
+        "size": 310.0,
+        "open": false
+      }
+    },
+    "project-menu": {
+      "version": 1,
+      "center": {
+        "panel_name": "StackPanel",
+        "children": [
+          {
+            "panel_name": "TabPanel",
+            "children": [
+              {
+                "panel_name": "RivetLog",
+                "children": [],
+                "info": {
+                  "panel": null
+                }
+              },
+              {
+                "panel_name": "RivetDiff",
+                "children": [],
+                "info": {
+                  "panel": null
+                }
+              }
+            ],
+            "info": {
+              "tabs": {
+                "active_index": 0
+              }
+            }
+          }
+        ],
+        "info": {
+          "stack": {
+            "sizes": [
+              1360.0
+            ],
+            "axis": 0
+          }
+        }
+      },
+      "left_dock": {
+        "panel": {
+          "panel_name": "TabPanel",
+          "children": [
+            {
+              "panel_name": "RivetCommit",
+              "children": [],
+              "info": {
+                "panel": null
+              }
+            }
+          ],
+          "info": {
+            "tabs": {
+              "active_index": 0
+            }
+          }
+        },
+        "placement": "left",
+        "size": 427.0,
+        "open": false
+      },
+      "bottom_dock": {
+        "panel": {
+          "panel_name": "TabPanel",
+          "children": [
+            {
+              "panel_name": "RivetConsole",
+              "children": [],
+              "info": {
+                "panel": null
+              }
+            }
+          ],
+          "info": {
+            "tabs": {
+              "active_index": 0
+            }
+          }
+        },
+        "placement": "bottom",
+        "size": 310.0,
+        "open": false
+      }
+    },
+    "close-project-menu": {
+      "version": 1,
+      "center": {
+        "panel_name": "StackPanel",
+        "children": [
+          {
+            "panel_name": "TabPanel",
+            "children": [
+              {
+                "panel_name": "RivetLog",
+                "children": [],
+                "info": {
+                  "panel": null
+                }
+              },
+              {
+                "panel_name": "RivetDiff",
+                "children": [],
+                "info": {
+                  "panel": null
+                }
+              }
+            ],
+            "info": {
+              "tabs": {
+                "active_index": 0
+              }
+            }
+          }
+        ],
+        "info": {
+          "stack": {
+            "sizes": [
+              1360.0
+            ],
+            "axis": 0
+          }
+        }
+      },
+      "left_dock": {
+        "panel": {
+          "panel_name": "TabPanel",
+          "children": [
+            {
+              "panel_name": "RivetCommit",
+              "children": [],
+              "info": {
+                "panel": null
+              }
+            }
+          ],
+          "info": {
+            "tabs": {
+              "active_index": 0
+            }
+          }
+        },
+        "placement": "left",
+        "size": 427.0,
+        "open": false
+      },
+      "bottom_dock": {
+        "panel": {
+          "panel_name": "TabPanel",
+          "children": [
+            {
+              "panel_name": "RivetConsole",
+              "children": [],
+              "info": {
+                "panel": null
+              }
+            }
+          ],
+          "info": {
+            "tabs": {
+              "active_index": 0
+            }
+          }
+        },
+        "placement": "bottom",
+        "size": 310.0,
+        "open": false
+      }
+    },
+    "branches": {
+      "version": 1,
+      "center": {
+        "panel_name": "StackPanel",
+        "children": [
+          {
+            "panel_name": "TabPanel",
+            "children": [
+              {
+                "panel_name": "RivetLog",
+                "children": [],
+                "info": {
+                  "panel": null
+                }
+              },
+              {
+                "panel_name": "RivetDiff",
+                "children": [],
+                "info": {
+                  "panel": null
+                }
+              }
+            ],
+            "info": {
+              "tabs": {
+                "active_index": 0
+              }
+            }
+          }
+        ],
+        "info": {
+          "stack": {
+            "sizes": [
+              1360.0
+            ],
+            "axis": 0
+          }
+        }
+      },
+      "left_dock": {
+        "panel": {
+          "panel_name": "TabPanel",
+          "children": [
+            {
+              "panel_name": "RivetCommit",
+              "children": [],
+              "info": {
+                "panel": null
+              }
+            }
+          ],
+          "info": {
+            "tabs": {
+              "active_index": 0
+            }
+          }
+        },
+        "placement": "left",
+        "size": 427.0,
+        "open": false
+      },
+      "bottom_dock": {
+        "panel": {
+          "panel_name": "TabPanel",
+          "children": [
+            {
+              "panel_name": "RivetConsole",
+              "children": [],
+              "info": {
+                "panel": null
+              }
+            }
+          ],
+          "info": {
+            "tabs": {
+              "active_index": 0
+            }
+          }
+        },
+        "placement": "bottom",
+        "size": 310.0,
+        "open": false
+      }
+    },
+    "close-branches": {
+      "version": 1,
+      "center": {
+        "panel_name": "StackPanel",
+        "children": [
+          {
+            "panel_name": "TabPanel",
+            "children": [
+              {
+                "panel_name": "RivetLog",
+                "children": [],
+                "info": {
+                  "panel": null
+                }
+              },
+              {
+                "panel_name": "RivetDiff",
+                "children": [],
+                "info": {
+                  "panel": null
+                }
+              }
+            ],
+            "info": {
+              "tabs": {
+                "active_index": 0
+              }
+            }
+          }
+        ],
+        "info": {
+          "stack": {
+            "sizes": [
+              1360.0
+            ],
+            "axis": 0
+          }
+        }
+      },
+      "left_dock": {
+        "panel": {
+          "panel_name": "TabPanel",
+          "children": [
+            {
+              "panel_name": "RivetCommit",
+              "children": [],
+              "info": {
+                "panel": null
+              }
+            }
+          ],
+          "info": {
+            "tabs": {
+              "active_index": 0
+            }
+          }
+        },
+        "placement": "left",
+        "size": 427.0,
+        "open": false
+      },
+      "bottom_dock": {
+        "panel": {
+          "panel_name": "TabPanel",
+          "children": [
+            {
+              "panel_name": "RivetConsole",
+              "children": [],
+              "info": {
+                "panel": null
+              }
+            }
+          ],
+          "info": {
+            "tabs": {
+              "active_index": 0
+            }
+          }
+        },
+        "placement": "bottom",
+        "size": 310.0,
+        "open": false
+      }
+    }
+  },
+  "changed_pixels": {
+    "commit-open -> commit-resize": 296681,
+    "commit-resize -> commit-zoom": 245728,
+    "commit-zoom -> commit-restore": 239188,
+    "commit-hide -> git-open": 180739,
+    "diff -> return": 354764,
+    "menu -> close-menu": 115513,
+    "project-menu -> close-project-menu": 76473,
+    "branches -> close-branches": 102503
+  }
+}

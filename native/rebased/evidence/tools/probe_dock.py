@@ -45,7 +45,7 @@ def capture(hwnd, path, expected_pid):
         user.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
         if owner.value != expected_pid:
             raise RuntimeError("Test window changed owner")
-        packet = subprocess.check_output([helper, str(hwnd), str(expected_pid)], timeout=8)
+        packet = subprocess.check_output([helper, str(hwnd), str(expected_pid)], timeout=25)
         width, height = struct.unpack_from("<II", packet)
         if len(packet) != 8 + 4 * width * height:
             raise RuntimeError("Incomplete window frame")

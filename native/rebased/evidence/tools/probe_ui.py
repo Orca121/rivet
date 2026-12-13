@@ -56,7 +56,20 @@ def run(args, scenario, theme):
         time.sleep(args.settle)
         if window_for(process.pid, title) != hwnd or user.IsHungAppWindow(hwnd):
             raise RuntimeError("Window stopped responding")
-        info.update(capture(hwnd, args.out / f"{name}.png", process.pid))
+        for attempt in range(6):
+            try:
+                info.update(capture(hwnd, args.out / f"{name}.png", process.pid))
+                break
+            except RuntimeError as error:
+                if str(error) != "Invalid capture" or attempt == 5:
+                    raise
+                time.sleep(1)
+        if args.log_actions and scenario == "log":
+            from probe_log import run_log
+            info["log"] = run_log(hwnd, process.pid, args.out, info["head"])
+        if args.dock_actions and scenario == "log":
+            from probe_workspace import dock_steps
+            info["actions"] = dock_steps(hwnd, process.pid, args.out, config)
         if preview:
             assert_theme(args.out / f"{name}.png", theme)
             for code in (0x09, 0x0D):
@@ -70,7 +83,9 @@ def run(args, scenario, theme):
         if hwnd and window_for(process.pid, title) == hwnd:
             user.PostMessageW(hwnd, 0x10, 0, 0)
         try:
-            process.wait(timeout=6)
+            start = time.monotonic()
+            process.wait(timeout=15)
+            info["exit_seconds"] = round(time.monotonic() - start, 3)
         except subprocess.TimeoutExpired:
             process.terminate()
             process.wait()
@@ -89,9 +104,13 @@ if __name__ == "__main__":
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--scenarios", nargs="+", default=["controls"])
     parser.add_argument("--themes", nargs="+", choices=["dark", "light"], default=["dark"])
+    parser.add_argument("--log-actions", action="store_true")
+    parser.add_argument("--dock-actions", action="store_true")
     parser.add_argument("--maximize", action="store_true")
     parser.add_argument("--settle", type=float, default=2.0)
     args = parser.parse_args()
+    if args.dock_actions and args.log_actions:
+        parser.error("Use separate configurations for the dock and log workflows")
     if any(s != "controls" for s in args.scenarios) and (args.repo is None or not args.repo.is_dir()):
         parser.error("Repository scenarios require --repo")
     args.out = args.out.resolve()

@@ -1,0 +1,31 @@
+{
+  "executable_sha256": "d513251db9f18dbc9b594905c0df811e55f8ea314740a14c18407e8a19e3b584",
+  "git": "git version 2.56.1.windows.1",
+  "samples": [
+    {
+      "theme": "dark",
+      "scenario": "log",
+      "head": "0266c6362185c4194418884c9a9361a82fccf2ab",
+      "manifest": "p4-repo.manifest.json",
+      "client": [
+        0,
+        0,
+        2880,
+        1704
+      ],
+      "dpi": 192,
+      "source": "window",
+      "actions": {
+        "commit-open -> commit-resize": 296681,
+        "commit-resize -> commit-zoom": 245728,
+        "commit-zoom -> commit-restore": 239188,
+        "commit-hide -> git-open": 180739,
+        "diff -> return": 354764,
+        "menu -> close-menu": 115513,
+        "project-menu -> close-project-menu": 76473,
+        "branches -> close-branches": 102503
+      },
+      "exit_seconds": 0.099
+    }
+  ]
+}
