@@ -1,0 +1,30 @@
+{
+  "executable_sha256": "f1e1666132536a2b97e456c1cdd92151e0e3784bd6b3092b713891025c473efa",
+  "git": "git version 2.56.1.windows.1",
+  "samples": [
+    {
+      "theme": "dark",
+      "scenario": "controls",
+      "client": [
+        650,
+        355,
+        2230,
+        1395
+      ],
+      "dpi": 192,
+      "source": "window"
+    },
+    {
+      "theme": "light",
+      "scenario": "controls",
+      "client": [
+        650,
+        355,
+        2230,
+        1395
+      ],
+      "dpi": 192,
+      "source": "window"
+    }
+  ]
+}

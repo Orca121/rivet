@@ -5,14 +5,15 @@ import ctypes
 import json
 import os
 from pathlib import Path
+import struct
 import subprocess
 import time
 from ctypes import wintypes
 
-from PIL import ImageGrab
+from PIL import Image, ImageGrab
 
 
-def window_for(pid):
+def window_for(pid, expected_title="Rebased"):
     found = []
     user = ctypes.windll.user32
 
@@ -23,12 +24,52 @@ def window_for(pid):
         if owner.value == pid and user.IsWindowVisible(hwnd):
             title = ctypes.create_unicode_buffer(256)
             user.GetWindowTextW(hwnd, title, len(title))
-            if title.value == "Rebased":
+            if title.value == expected_title:
                 found.append(hwnd)
         return True
 
     user.EnumWindows(visit, 0)
     return found[0] if found else None
+
+
+def capture(hwnd, path, expected_pid):
+    user = ctypes.windll.user32
+    rect = wintypes.RECT()
+    origin = wintypes.POINT()
+    if not user.GetClientRect(hwnd, ctypes.byref(rect)) or not user.ClientToScreen(hwnd, ctypes.byref(origin)):
+        raise RuntimeError("No client rectangle")
+    bounds = (origin.x, origin.y, origin.x + rect.right, origin.y + rect.bottom)
+    helper = os.environ.get("REBASED_FRAME")
+    if helper:
+        owner = wintypes.DWORD()
+        user.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
+        if owner.value != expected_pid:
+            raise RuntimeError("Test window changed owner")
+        packet = subprocess.check_output([helper, str(hwnd), str(expected_pid)], timeout=8)
+        width, height = struct.unpack_from("<II", packet)
+        if len(packet) != 8 + 4 * width * height:
+            raise RuntimeError("Incomplete window frame")
+        image = Image.frombytes("RGB", (width, height), packet[8:], "raw", "BGRX")
+        frame = wintypes.RECT()
+        if ctypes.windll.dwmapi.DwmGetWindowAttribute(hwnd, 9, ctypes.byref(frame), ctypes.sizeof(frame)):
+            raise RuntimeError("Missing DWM frame bounds")
+        x, y = origin.x - frame.left, origin.y - frame.top
+        if min(x, y) >= 0 and x + rect.right <= width and y + rect.bottom <= height:
+            image = image.crop((x, y, x + rect.right, y + rect.bottom))
+        elif (width, height) != (rect.right, rect.bottom):
+            raise RuntimeError(f"Window and client bounds disagree {image.size} {bounds} {x} {y}")
+    else:
+        if user.GetForegroundWindow() != hwnd or user.IsIconic(hwnd):
+            raise RuntimeError("Test window lost focus")
+        if min(bounds) < 0 or bounds[2] > user.GetSystemMetrics(0) or bounds[3] > user.GetSystemMetrics(1):
+            raise RuntimeError(f"Test window exceeds the primary display {bounds}")
+        image = ImageGrab.grab(bbox=bounds)
+        if user.GetForegroundWindow() != hwnd:
+            raise RuntimeError("Test window lost focus during capture")
+    if image.getcolors(16) is not None:
+        raise RuntimeError("Invalid capture")
+    image.save(path)
+    return {"client": bounds, "dpi": user.GetDpiForWindow(hwnd), "source": "window" if helper else "client"}
 
 
 def run(args, mode, restart):
@@ -57,17 +98,7 @@ def run(args, mode, restart):
             time.sleep(2)
             if window_for(process.pid) != hwnd or user.IsHungAppWindow(hwnd):
                 raise RuntimeError("Window stopped responding")
-            rect = wintypes.RECT()
-            origin = wintypes.POINT()
-            if not user.GetClientRect(hwnd, ctypes.byref(rect)) or not user.ClientToScreen(hwnd, ctypes.byref(origin)):
-                raise RuntimeError("No client rectangle")
-            if user.GetForegroundWindow() != hwnd:
-                print(mode, name, "capture skipped after focus change")
-                continue
-            image = ImageGrab.grab(bbox=(origin.x, origin.y, origin.x + rect.right, origin.y + rect.bottom))
-            if not image.getbbox() or user.GetForegroundWindow() != hwnd:
-                raise RuntimeError("Invalid capture")
-            image.save(out / f"{mode}-{name}.png")
+            capture(hwnd, out / f"{mode}-{name}.png", process.pid)
     finally:
         if hwnd and window_for(process.pid) == hwnd:
             ctypes.windll.user32.PostMessageW(hwnd, 0x10, 0, 0)
