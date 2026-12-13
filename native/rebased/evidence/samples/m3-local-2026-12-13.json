@@ -1,0 +1,10 @@
+{
+  "git": "git version 2.56.1.windows.1",
+  "runs": 1,
+  "commit": {"runs": 1, "median_ms": 964.757, "p95_ms": 964.757, "min_ms": 964.757, "max_ms": 964.757},
+  "branch_create_switch": {"runs": 1, "median_ms": 463.164, "p95_ms": 463.164, "min_ms": 463.164, "max_ms": 463.164},
+  "merge": {"runs": 1, "median_ms": 900.334, "p95_ms": 900.334, "min_ms": 900.334, "max_ms": 900.334},
+  "push": {"runs": 1, "median_ms": 985.020, "p95_ms": 985.020, "min_ms": 985.020, "max_ms": 985.020},
+  "fetch": {"runs": 1, "median_ms": 1130.530, "p95_ms": 1130.530, "min_ms": 1130.530, "max_ms": 1130.530},
+  "pull": {"runs": 1, "median_ms": 1448.916, "p95_ms": 1448.916, "min_ms": 1448.916, "max_ms": 1448.916}
+}

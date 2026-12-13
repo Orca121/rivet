@@ -1,0 +1,1 @@
+{"pid":4976,"repo":"D:/m0-baseline/fixtures/s2","cold_start_ms":2165.474,"status_ms":299.686,"log100_ms":217.816,"log1000_ms":384.871,"commit_detail_ms":404.854,"medium_diff_ms":104.961,"small_diff_ms":107.218,"runs":1,"retained":{"status_entries":2,"log_entries":1000,"diff_lines":0}}
