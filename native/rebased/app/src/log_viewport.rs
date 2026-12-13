@@ -10,7 +10,7 @@ fn viewport_start(visible: Range<usize>, loaded: Range<usize>, total: usize) -> 
     Some(visible.start.saturating_sub(spare / 2).min(total.saturating_sub(COMMIT_LOG_PAGE)))
 }
 
-fn load_page(
+pub(super) fn load_page(
     session: &RepositorySession,
     query: &LogQuery,
     start: usize,
@@ -122,6 +122,16 @@ mod tests {
         let across = Rows::default().select(2002, 1998, true, false);
         panel.load_commit_set(&across);
         let expected = session.log_query(1998, 5, &query).unwrap();
+        use rebased_core::repo::LogTarget;
+        let position = |target| session.log_position(&query, target).unwrap().unwrap();
+        assert_eq!(
+            position(LogTarget::Commit(expected[4].oid.clone())),
+            (2002, expected[4].oid.clone())
+        );
+        assert_eq!(
+            position(LogTarget::ChildOf(expected[4].oid.clone())),
+            (2001, expected[3].oid.clone())
+        );
         assert_eq!(
             panel.multi_detail.iter().map(|d| &d.summary.oid).collect::<Vec<_>>(),
             expected.iter().map(|row| &row.oid).collect::<Vec<_>>()

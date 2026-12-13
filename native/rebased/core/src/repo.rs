@@ -709,6 +709,81 @@ impl RepositorySession {
         parse_log(&String::from_utf8_lossy(&output))
     }
 
+    /// Return a global row and its object ID without retaining the entire log.
+    pub fn log_position(&self, query: &LogQuery, target: LogTarget) -> Result<Option<(usize, String)>, RepoError> {
+        use std::io::{BufRead, BufReader, Read};
+        let starts = self.filtered_log_args(query)?;
+        if starts.is_empty() {
+            return Ok(None);
+        }
+        let (oid, child) = match target {
+            LogTarget::ChildOf(oid) => (oid, true),
+            LogTarget::Commit(name) => {
+                let name = name.trim();
+                let candidate = if name == "HEAD" {
+                    self.head_revision()?
+                } else {
+                    let refs = self.log_references()?;
+                    let mut matches = refs.iter().filter(|r| r.refname == name || r.name == name);
+                    if let Some(first) = matches.next() {
+                        if matches.any(|other| other.oid != first.oid) {
+                            return Ok(None);
+                        }
+                        Some(first.oid.clone())
+                    } else {
+                        self.log_hash(&LogQuery {
+                            text: Some(name.into()),
+                            ..Default::default()
+                        })?
+                    }
+                };
+                let Some(oid) = candidate else { return Ok(None) };
+                (oid, false)
+            }
+        };
+        let mut process = Command::new("git")
+            .arg("-C")
+            .arg(&self.path)
+            .env("GIT_OPTIONAL_LOCKS", "0")
+            .args(["log", "--format=%H %P", "--no-show-signature"])
+            .args(starts)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|err| RepoError::Spawn(err.to_string()))?;
+        let mut stderr = process.stderr.take().unwrap();
+        let errors = std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            let _ = stderr.read_to_end(&mut bytes);
+            bytes
+        });
+        let mut reader = BufReader::new(process.stdout.take().unwrap());
+        let mut line = String::new();
+        let mut row = 0;
+        let found = loop {
+            line.clear();
+            match reader.read_line(&mut line) {
+                Ok(0) => break Ok(None),
+                Err(e) => break Err(RepoError::Spawn(e.to_string())),
+                Ok(_) => {}
+            }
+            let mut fields = line.split_ascii_whitespace();
+            let Some(id) = fields.next() else { continue };
+            let matches = if child { fields.any(|parent| parent == oid) } else { id == oid };
+            if matches {
+                break Ok(Some((row, id.to_owned())));
+            }
+            row += 1;
+        };
+        drop(reader);
+        let status = process.wait();
+        let message = errors.join().unwrap_or_default();
+        if !status.map_err(|e| RepoError::Spawn(e.to_string()))?.success() && matches!(found, Ok(None)) {
+            return Err(adapter_error("log", String::from_utf8_lossy(&message).into_owned()));
+        }
+        found
+    }
+
     /// Count the commits that match `query`.
     pub fn log_query_count(&self, query: &LogQuery) -> Result<usize, RepoError> {
         let starts = self.filtered_log_args(query)?;
@@ -1112,6 +1187,11 @@ pub enum ReferenceKind {
     Tag,
 }
 
+pub enum LogTarget {
+    Commit(String),
+    ChildOf(String),
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LogReference {
     pub kind: ReferenceKind,
@@ -1497,6 +1577,35 @@ mod tests {
         assert!(containing.iter().any(|name| name == "origin/topic"));
         assert!(!containing.iter().any(|name| name == "release" || name == "origin/HEAD"));
         assert!(session.containing_branches("--all").is_err());
+    }
+
+    #[test]
+    fn m2_jump_preserves_filters_and_resolves_children_and_ambiguous_refs() {
+        let (dir, session) = init_with_commits("log-jump");
+        let rows = session.log(0, 3).unwrap();
+        let query = LogQuery::default();
+        let jump = |name: &str| session.log_position(&query, LogTarget::Commit(name.into())).unwrap();
+        assert_eq!(jump("HEAD"), Some((0, rows[0].oid.clone())));
+        assert_eq!(jump(&rows[2].oid[..9]), Some((2, rows[2].oid.clone())));
+        assert_eq!(
+            session.log_position(&query, LogTarget::ChildOf(rows[2].oid.clone())).unwrap(),
+            Some((1, rows[1].oid.clone()))
+        );
+        assert_eq!(jump("--all"), None);
+        raw_git(dir.path(), &["branch", "shared", "HEAD~1"]);
+        raw_git(dir.path(), &["tag", "shared", "HEAD~2"]);
+        assert_eq!(jump("shared"), None);
+        assert_eq!(jump("refs/heads/shared"), Some((1, rows[1].oid.clone())));
+        assert_eq!(jump("refs/tags/shared"), Some((2, rows[2].oid.clone())));
+        let filter = LogQuery {
+            text: Some("second".into()),
+            ..Default::default()
+        };
+        assert_eq!(session.log_position(&filter, LogTarget::Commit("HEAD".into())).unwrap(), None);
+        assert_eq!(
+            session.log_position(&filter, LogTarget::Commit(rows[1].oid.clone())).unwrap(),
+            Some((0, rows[1].oid.clone()))
+        );
     }
 
     #[test]

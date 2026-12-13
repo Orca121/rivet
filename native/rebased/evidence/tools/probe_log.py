@@ -53,6 +53,21 @@ def run_log(hwnd, pid, out, head):
     record("file-diff")
     key(hwnd, 0x1B)
     record("back")
+    key(hwnd, 0x27)
+    time.sleep(1)
+    record("parent")
+    key(hwnd, 0x25)
+    time.sleep(1)
+    record("child")
+    click(hwnd, width - 461, 101)
+    record("jump")
+    for char in head[:8]:
+        user.PostMessageW(hwnd, 0x102, ord(char), 1)
+    time.sleep(0.5)
+    record("typed")
+    key(hwnd, 0x0D)
+    time.sleep(2)
+    record("tip")
     click(hwnd, 144, 100)
     for char in head[:8]:
         user.PostMessageW(hwnd, 0x102, ord(char), 1)
@@ -66,16 +81,26 @@ def run_log(hwnd, pid, out, head):
         "diff_tab": compare("file-diff", "back", out) > 18000 * scale,
         "selected_before_diff": sample("selected", 355, selected),
         "selected_after_diff": sample("back", 355, selected),
+        "parent_selected": sample("parent", 355, selected + step),
+        "child_selected": sample("child", 355, selected),
+        "jump_selected": sample("tip", 355, y0),
+        "jump_kept_rows": sample("tip", 355, y0 + step) != sample("tip", 355, y0),
         "first_filtered": sample("hash", 355, y0),
         "second_filtered": sample("hash", 355, y0 + step),
     }
     with Image.open(out / "hash.png") as image:
         region = image.crop((round(85 * scale), round(150 * scale), round(390 * scale), round(420 * scale)))
         tests["hash_empty_below_tip"] = region.convert("RGB").getcolors(2) is not None
+    with Image.open(out / "tip.png") as image:
+        region = image.crop((round(85 * scale), round(150 * scale), round(390 * scale), round(420 * scale)))
+        tests["jump_kept_rows"] &= region.convert("RGB").getcolors(2) is None
     print(tests, flush=True)
-    for check in ("branch_tree", "context_menu", "diff_tab", "hash_empty_below_tip"):
+    for check in ("branch_tree", "context_menu", "diff_tab", "hash_empty_below_tip", "jump_kept_rows"):
         if not tests[check]:
             raise RuntimeError(f"Log workflow failed at {check}")
+    for field in ("parent_selected", "child_selected", "jump_selected"):
+        if tests[field] != tests["selected_after_diff"]:
+            raise RuntimeError(f"Log navigation failed at {field}")
     if tests["selected_before_diff"] != tests["selected_after_diff"] or tests["first_filtered"] == tests["second_filtered"]:
         raise RuntimeError("Selection changed or the hash did not select one row")
     return tests

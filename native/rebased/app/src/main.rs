@@ -2973,16 +2973,32 @@ impl RootView {
     /// Escape returns to the parent surface.
     fn handle_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let modifiers = event.keystroke.modifiers;
+        let log_active = self.surface == Surface::CommitLog || (self.surface == Surface::Status && self.log_focused);
+        if event.keystroke.key == "escape" && self.cancel_log_jump(cx) {
+            window.focus(&self.focus_handle, cx);
+            cx.stop_propagation();
+            return;
+        }
+        if log_active && self.input.is_none() && !modifiers.shift {
+            match (modifiers.secondary(cx), modifiers.alt, event.keystroke.key.as_str()) {
+                (true, false, "f") | (false, true, "f3") => self.open_log_jump(window, cx),
+                (true, false, "l") => self.focus_filter(window, cx),
+                (true, false, "f5") => self.refresh_log_action(cx),
+                _ => return self.handle_workspace_key(event, window, cx, log_active),
+            }
+            cx.stop_propagation();
+            return;
+        }
+        self.handle_workspace_key(event, window, cx, log_active);
+    }
+
+    fn handle_workspace_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>, log_active: bool) {
+        let modifiers = event.keystroke.modifiers;
         if self.log_input_active(window, cx) && event.keystroke.key != "tab" {
             if event.keystroke.key == "escape" {
                 window.focus(&self.focus_handle, cx);
                 cx.stop_propagation();
             }
-            return;
-        }
-        if modifiers.secondary(cx) && event.keystroke.key == "f" && matches!(self.surface, Surface::CommitLog | Surface::Status) {
-            self.focus_filter(window, cx);
-            cx.stop_propagation();
             return;
         }
         if self.shell_shortcut(event, window, cx) {
@@ -3042,8 +3058,8 @@ impl RootView {
             }
             return;
         }
-        let log_active = self.surface == Surface::CommitLog || (self.surface == Surface::Status && self.log_focused);
-        if modifiers.secondary(cx) && log_active && self.input.is_none() && event.keystroke.key == "a" {
+        if modifiers.secondary(cx) && !modifiers.alt && !modifiers.shift && log_active && self.input.is_none() && event.keystroke.key == "a"
+        {
             self.select_all_log(cx);
             return;
         }
@@ -3158,8 +3174,8 @@ impl RootView {
             "q" => self.set_surface(Surface::Bookmarks, cx),
             "up" | "k" => self.move_selection(-1, cx),
             "down" | "j" => self.move_selection(1, cx),
-            "left" if log_active => self.select_log_related(true, cx),
-            "right" if log_active => self.select_log_related(false, cx),
+            "left" if log_active => self.select_log_related(false, cx),
+            "right" if log_active => self.select_log_related(true, cx),
             "home" => self.jump_selection(false, cx),
             "end" => self.jump_selection(true, cx),
             "pageup" => match self.surface {
@@ -4148,6 +4164,10 @@ impl RootView {
     }
 
     fn select_log_related(&mut self, parent: bool, cx: &mut Context<Self>) {
+        use rebased_core::repo::LogTarget;
+        if self.git.selected_commits.len() != 1 {
+            return;
+        }
         let Some(detail) = self.git.detail.as_ref() else {
             return;
         };
@@ -4162,11 +4182,16 @@ impl RootView {
                 .map(|commit| commit.oid.clone())
         };
         let Some(target) = target else {
+            if !parent && self.git.log_start > 0 {
+                self.seek_log(LogTarget::ChildOf(current), cx);
+            }
             return;
         };
         if let Some(index) = self.git.commits.iter().position(|commit| commit.oid == target) {
             let global = self.git.log_start + index;
             self.select_commit(global, cx);
+        } else if parent {
+            self.seek_log(LogTarget::Commit(target), cx);
         }
     }
 

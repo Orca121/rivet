@@ -8,12 +8,17 @@ use gpui::{
     },
     AnyElement, Entity, Subscription,
 };
+use rebased_core::repo::LogTarget;
 use rebased_core::{LogReference, ReferenceKind};
 use ui::{message as tr, metrics as m};
 
 pub(super) struct LogUi {
     text: Entity<InputState>,
     branches: Entity<InputState>,
+    jump: Entity<InputState>,
+    jump_open: bool,
+    jump_status: Option<&'static str>,
+    jump_task: Option<gpui::Task<()>>,
     _subscriptions: Vec<Subscription>,
     branch_search: String,
     show_branches: bool,
@@ -126,6 +131,15 @@ impl RootView {
             let value = self.git.log_filter.clone().unwrap_or_default();
             let text = cx.new(|cx| InputState::new(window, cx).placeholder(tr("preview.input")).default_value(value));
             let branches = cx.new(|cx| InputState::new(window, cx).placeholder(tr("branch.search")));
+            let jump = cx.new(|cx| InputState::new(window, cx).placeholder(tr("log.jump")));
+            let submitted = cx.subscribe_in(&jump, window, |this, state, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    let name = state.read(cx).value().trim().to_owned();
+                    if !name.is_empty() {
+                        this.submit_log_jump(name, window, cx);
+                    }
+                }
+            });
             let changed = cx.subscribe_in(&text, window, |this, state, event: &InputEvent, window, cx| match event {
                 InputEvent::PressEnter { .. } => {
                     let value = state.read(cx).value().to_string();
@@ -152,7 +166,11 @@ impl RootView {
             self.log_ui = Some(LogUi {
                 text,
                 branches,
-                _subscriptions: vec![changed, searched],
+                jump,
+                jump_open: false,
+                jump_status: None,
+                jump_task: None,
+                _subscriptions: vec![changed, searched, submitted],
                 branch_search: String::new(),
                 show_branches: self.log_layout == LogLayout::ToolWindow,
                 closed_groups: HashSet::new(),
@@ -196,7 +214,109 @@ impl RootView {
         }
     }
 
+    pub(super) fn cancel_log_jump(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(ui) = self.log_ui.as_mut() else { return false };
+        let visible = ui.jump_open || ui.jump_status.is_some();
+        ui.jump_open = false;
+        ui.jump_status = None;
+        ui.jump_task = None;
+        if visible {
+            cx.notify();
+        }
+        visible
+    }
+
+    pub(super) fn open_log_jump(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.cancel_log_jump(cx);
+        self.log_speed_search.clear();
+        if let Some(ui) = &mut self.log_ui {
+            ui.jump_open = true;
+            ui.jump.update(cx, |input, cx| {
+                input.focus(window, cx);
+                input.select_all(window, cx);
+            });
+            cx.notify();
+        }
+    }
+
+    fn submit_log_jump(&mut self, name: String, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus_handle, cx);
+        self.log_focused = true;
+        self.seek_log(LogTarget::Commit(name), cx);
+    }
+
+    pub(super) fn seek_log(&mut self, target: LogTarget, cx: &mut Context<Self>) {
+        let Some(session) = self.git.session.clone() else { return };
+        let Some(ui) = &mut self.log_ui else { return };
+        let revision = self.git.log_revision;
+        let selected = self.git.selected;
+        let query = self.git.log_query();
+        let total = self.git.log_total;
+        let loaded = self.git.log_start..self.git.log_start + self.git.commits.len();
+        ui.jump_open = false;
+        ui.jump_status = Some(tr("log.finding"));
+        ui.jump_task = Some(cx.spawn(async move |owner, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let Some((index, oid)) = session.log_position(&query, target)? else {
+                        return Ok(None);
+                    };
+                    if index >= total {
+                        return Ok(None);
+                    }
+                    let page = if loaded.contains(&index) {
+                        None
+                    } else {
+                        let start = page_start_for(index, COMMIT_LOG_PAGE);
+                        Some((start, log_viewport::load_page(&session, &query, start)?))
+                    };
+                    Ok::<_, rebased_core::RepoError>(Some((index, oid, page)))
+                })
+                .await;
+            let _ = owner.update(cx, |this, cx| {
+                let Some(ui) = &mut this.log_ui else { return };
+                ui.jump_status = None;
+                cx.notify();
+                if this.git.log_revision != revision || this.git.selected != selected {
+                    return;
+                }
+                match result {
+                    Ok(Some((index, oid, page))) => {
+                        let (start, rows) = match &page {
+                            Some((start, (rows, _))) => (*start, rows),
+                            None => (this.git.log_start, &this.git.commits),
+                        };
+                        if rows.get(index - start).is_none_or(|row| row.oid != oid) {
+                            ui.jump_status = Some(tr("log.missing"));
+                            return;
+                        }
+                        if let Some((start, (rows, graph))) = page {
+                            this.git.commits = rows;
+                            this.git.graph_rows = graph;
+                            this.git.log_start = start;
+                            this.git.log_revision += 1;
+                            this.git.preserve_log_view = false;
+                        }
+                        this.select_commit(index, cx);
+                    }
+                    Ok(None) => ui.jump_status = Some(tr("log.missing")),
+                    Err(error) => this.git.error = Some(error.to_string()),
+                }
+            });
+        }));
+        cx.notify();
+    }
+
+    pub(super) fn refresh_log_action(&mut self, cx: &mut Context<Self>) {
+        self.cancel_log_jump(cx);
+        self.git.load_branches();
+        self.git.refresh();
+        cx.notify();
+    }
+
     pub(super) fn focus_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.cancel_log_jump(cx);
         self.log_speed_search.clear();
         if let Some(ui) = &self.log_ui {
             ui.text.update(cx, |input, cx| {
@@ -208,7 +328,7 @@ impl RootView {
 
     pub(super) fn log_input_active(&self, window: &Window, cx: &App) -> bool {
         self.log_ui.as_ref().is_some_and(|ui| {
-            [&ui.text, &ui.branches]
+            [&ui.text, &ui.branches, &ui.jump]
                 .iter()
                 .any(|input| input.read(cx).focus_handle(cx).is_focused(window))
         })
@@ -408,20 +528,18 @@ impl RootView {
                             window_labels(page.total, page.log_start, page.commits.len())
                         })
                         .unwrap_or_default();
-                    format!("{}  {first}–{last} / {}", tr("refresh"), self.git.log_total)
+                    format!("{}  Ctrl+F5  {first}–{last} / {}", tr("refresh"), self.git.log_total)
                 },
                 false,
             )
             .on_click(cx.listener(|this, _, _, cx| {
-                this.git.load_branches();
-                this.git.refresh();
-                cx.notify();
+                this.refresh_log_action(cx);
             })),
         )
         .child(view_options)
         .child(
             ui::action("log-search", "icons/search.svg", tr("log.search"), false)
-                .on_click(cx.listener(|this, _, window, cx| this.focus_filter(window, cx))),
+                .on_click(cx.listener(|this, _, window, cx| this.open_log_jump(window, cx))),
         )
         .into_any_element()
     }
@@ -632,6 +750,32 @@ impl RootView {
             .h_full()
             .child(self.log_toolbar(ui, cx))
             .child(table.clone())
+            .when(ui.jump_open || ui.jump_status.is_some(), |el| {
+                let mut popup = div()
+                    .absolute()
+                    .top(px(38.))
+                    .right(px(10.))
+                    .w(px(338.))
+                    .max_w_full()
+                    .rounded(px(m::RADIUS))
+                    .border_1()
+                    .border_color(rgb(ui::accent()))
+                    .bg(rgb(ui::panel()))
+                    .p_2()
+                    .shadow_md()
+                    .occlude();
+                if ui.jump_open {
+                    popup = popup.child(Input::new(&ui.jump).prefix(ui::icon("icons/search.svg")));
+                } else if let Some(status) = ui.jump_status {
+                    popup = popup.child(status).on_mouse_down(
+                        gpui::MouseButton::Left,
+                        cx.listener(|this, _, _, cx| {
+                            this.cancel_log_jump(cx);
+                        }),
+                    );
+                }
+                el.child(popup)
+            })
             .when(!self.log_speed_search.is_empty(), |el| {
                 el.child(
                     div()

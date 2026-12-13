@@ -61,4 +61,20 @@ The log supports branch, author, date and path menus, text and hash filtering, a
 The reference has more toolbar commands and a different window mark.
 The default Commit layout and the Diff editor still need work.
 A pixel change alone cannot establish correct behavior. Check selections and Git results with the matching workflow.
-Cross-page selection, all display scales, all operating systems and formal M1 acceptance remain open.
+Manual cross-page selection, additional display scales, other operating systems and formal M1 acceptance remain open.
+
+## Log navigation recheck
+
+Used the P4 fixture and configuration above. Run the log workflow twice with separate output folders and `--themes dark` or `--themes light`.
+The [dark result](../screenshots/native-ui/log/navigation-dark.json) and [light result](../screenshots/native-ui/log/navigation-light.json) passed.
+See the [dark popup](../screenshots/native-ui/log/jump-dark.png) and [light popup](../screenshots/native-ui/log/jump-light.png).
+Right moved from row five to its parent. Left selected the child again.
+The toolbar jump selected the first row and retained history. Filtering the same hash left only the tip.
+The probes used the toolbar. Ctrl+F, Alt+F3, Ctrl+L and Ctrl+F5 still need direct keyboard verification.
+The [runtime registry](runtime-inventory.md) supplied the original Windows bindings.
+
+The first jump stalled on Windows. Closing the output reader before waiting for Git fixed the blocked pipe.
+The corrected release passed both window runs. The S2 command in the [audit](native-review-2026-12-13.md) passed in 48.96 seconds.
+The test verified global row 2002 and child row 2001. This duration includes the other S2 checks.
+`cargo test --locked --offline -p rebased-core --lib m2_jump` passed the filtered, ambiguous and qualified reference cases.
+The full workspace ran before the pipe correction. It passed 261 tests with six ignored.
