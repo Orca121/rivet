@@ -1,0 +1,28 @@
+{
+  "executable_sha256": "b0f165659c57a6e0444889afb86ae7c5356e9bdeba37fb1f82c7ff37b2781b35",
+  "git": "git version 2.56.1.windows.1",
+  "samples": [
+    {
+      "theme": "light",
+      "scenario": "log",
+      "head": "0266c6362185c4194418884c9a9361a82fccf2ab",
+      "manifest": "p4-repo.manifest.json",
+      "client": [
+        0,
+        0,
+        2880,
+        1704
+      ],
+      "dpi": 192,
+      "source": "window",
+      "commit": {
+        "title": 1943,
+        "body": 2331,
+        "amendment": 5333,
+        "restored": 112,
+        "unchanged": true
+      },
+      "exit_seconds": 0.09
+    }
+  ]
+}

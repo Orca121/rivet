@@ -1,4 +1,6 @@
 use super::*;
+use gpui::component::input::{InputEvent, Textarea, TextareaState};
+use gpui::{Entity, Subscription};
 use rebased_core::write_ops::{amend_commit, amend_source, push_reviewed};
 
 pub(super) fn label(key: &'static str) -> &'static str {
@@ -132,7 +134,119 @@ impl GitPanel {
     }
 }
 
+pub(super) struct MessageEditor {
+    state: Entity<TextareaState>,
+    _changes: Subscription,
+}
+
 impl RootView {
+    pub(super) fn open_commit_editor(&mut self, cx: &mut Context<Self>) {
+        self.set_surface(Surface::Status, cx);
+        self.focus_commit = true;
+    }
+
+    pub(super) fn toggle_commit_amend(&mut self, cx: &mut Context<Self>) {
+        self.git.toggle_amend();
+        self.focus_commit = true;
+        cx.notify();
+    }
+
+    pub(super) fn sync_commit_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !matches!(self.surface, Surface::Status | Surface::CommitLog | Surface::CommitDiff) {
+            return;
+        }
+        if self
+            .commit_editor
+            .as_ref()
+            .is_none_or(|editor| editor.state.read(cx).value().as_ref() != self.git.write_message.as_str())
+        {
+            let draft = self.git.write_message.clone();
+            let state = cx.new(|cx| {
+                TextareaState::new(window, cx)
+                    .rows(4)
+                    .placeholder(label("message"))
+                    .default_value(draft)
+            });
+            let changes = cx.subscribe(&state, |this, state, event: &InputEvent, cx| match event {
+                InputEvent::Change => this.git.write_message = state.read(cx).value().to_string(),
+                InputEvent::PressEnter {
+                    secondary: true,
+                    shift: false,
+                } => {
+                    this.git.write_message = state.read(cx).value().to_string();
+                    this.git.submit_index(false);
+                    this.focus_commit = true;
+                    cx.notify();
+                }
+                _ => {}
+            });
+            self.commit_editor = Some(MessageEditor { state, _changes: changes });
+        }
+        if std::mem::take(&mut self.focus_commit) {
+            if let Some(editor) = &self.commit_editor {
+                editor.state.update(cx, |state, cx| state.focus(window, cx));
+            }
+        }
+    }
+
+    pub(super) fn commit_message_field(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let mut field = div()
+            .id("workspace-commit-message")
+            .mx_2()
+            .mb_2()
+            .flex_none()
+            .min_w_0()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    this.surface = Surface::Status;
+                    this.log_focused = false;
+                    cx.stop_propagation();
+                }),
+            );
+        if let Some(editor) = &self.commit_editor {
+            field = field.child(
+                Textarea::new(&editor.state)
+                    .aria_label(label("message"))
+                    .h(px(96.))
+                    .text_size(px(ui::metrics::BODY)),
+            );
+        }
+        field
+    }
+
+    pub(super) fn commit_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let key = event.keystroke.key.as_str();
+        let mods = event.keystroke.modifiers;
+        let focused = self
+            .commit_editor
+            .as_ref()
+            .is_some_and(|editor| editor.state.read(cx).focus_handle(cx).is_focused(window));
+        if mods.alt
+            && !mods.secondary(cx)
+            && !mods.shift
+            && key == "m"
+            && (focused
+                || self.surface == Surface::Status
+                    && self.focus_handle.is_focused(window)
+                    && self.panel_visible(WorkspacePanelKind::Commit, cx)
+                    && !self.log_focused
+                    && self.input.is_none())
+        {
+            self.toggle_commit_amend(cx);
+        } else if !focused {
+            return false;
+        } else if key == "escape" {
+            window.focus(&self.focus_handle, cx);
+        } else if (mods.alt && key == "0") || key == "tab" {
+            return false;
+        } else {
+            return true;
+        }
+        cx.stop_propagation();
+        true
+    }
+
     pub(super) fn review_push(&mut self, cx: &mut Context<Self>) {
         self.review_remote(Transfer::Push, cx);
     }

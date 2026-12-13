@@ -67,6 +67,9 @@ def run(args, scenario, theme):
         if args.log_actions and scenario == "log":
             from probe_log import run_log
             info["log"] = run_log(hwnd, process.pid, args.out, info["head"])
+        if args.commit_actions and scenario == "log":
+            from probe_commit import run_commit
+            info["commit"] = run_commit(hwnd, process.pid, args.out, args.repo, env)
         if args.dock_actions and scenario == "log":
             from probe_workspace import dock_steps
             info["actions"] = dock_steps(hwnd, process.pid, args.out, config)
@@ -105,11 +108,12 @@ if __name__ == "__main__":
     parser.add_argument("--scenarios", nargs="+", default=["controls"])
     parser.add_argument("--themes", nargs="+", choices=["dark", "light"], default=["dark"])
     parser.add_argument("--log-actions", action="store_true")
+    parser.add_argument("--commit-actions", action="store_true")
     parser.add_argument("--dock-actions", action="store_true")
     parser.add_argument("--maximize", action="store_true")
     parser.add_argument("--settle", type=float, default=2.0)
     args = parser.parse_args()
-    if args.dock_actions and args.log_actions:
+    if sum((args.dock_actions, args.log_actions, args.commit_actions)) > 1:
         parser.error("Use separate configurations for the dock and log workflows")
     if any(s != "controls" for s in args.scenarios) and (args.repo is None or not args.repo.is_dir()):
         parser.error("Repository scenarios require --repo")

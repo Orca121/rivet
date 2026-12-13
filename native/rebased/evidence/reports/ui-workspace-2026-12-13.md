@@ -78,3 +78,19 @@ The corrected release passed both window runs. The S2 command in the [audit](nat
 The test verified global row 2002 and child row 2001. This duration includes the other S2 checks.
 `cargo test --locked --offline -p rebased-core --lib m2_jump` passed the filtered, ambiguous and qualified reference cases.
 The full workspace ran before the pipe correction. It passed 261 tests with six ignored.
+
+## Commit message editor
+
+The dock now uses the GPUI Kit multiline field. Shortcut 6 opens the same dock as Ctrl+K.
+The keymap assigns Alt+0 to Commit and Alt+M to Amend. Plain Enter inserts a newline.
+The editor submits through the secondary Enter event. The probe never requests a commit.
+
+Run the same P4 workflow with `--commit-actions` in place of `--log-actions`. Use separate dark and light output directories.
+The [dark](../screenshots/native-ui/commit/dark.json) and [light](../screenshots/native-ui/commit/light.json) probes passed.
+Each probe opened Commit with 6, typed a title, pressed Enter, entered a body and toggled Amend twice.
+Both drafts returned within 112 changed pixels in the sampled area. The caret can blink.
+HEAD, index entries and porcelain status matched before and after.
+See the [dark draft](../screenshots/native-ui/commit/draft-dark.png) and [light draft](../screenshots/native-ui/commit/draft-light.png).
+These checks exclude exact text comparison, IME, modifier shortcuts and real submission through the field.
+The subsequent Windows `cargo test --workspace --offline --locked` run passed 261 tests with six ignored.
+The Windows GNU linker still warned about a corrupt .drectve section.

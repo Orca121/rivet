@@ -75,7 +75,6 @@ enum Surface {
     Status,
     CommitLog,
     CommitDiff,
-    Commit,
     Branches,
     Stash,
     Blame,
@@ -125,7 +124,6 @@ struct ChangeTree {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum InputKind {
     BranchName,
-    CommitMessage,
     ShelfName,
     SearchQuery,
     OpenPath,
@@ -686,6 +684,8 @@ struct RootView {
     workspace_target: Option<WorkspacePanelKind>,
     diff_open: bool,
     log_ui: Option<log_view::LogUi>,
+    commit_editor: Option<commit::MessageEditor>,
+    focus_commit: bool,
     console_tab: usize,
     terminal: Option<gpui::Entity<terminal::Terminal>>,
     indexing: Option<rebased_core::CancelToken>,
@@ -1252,7 +1252,7 @@ impl GitPanel {
         const ACTIONS: &[(&str, Surface)] = &[
             ("Status", Surface::Status),
             ("Commit log", Surface::CommitLog),
-            ("Commit", Surface::Commit),
+            ("Commit", Surface::Status),
             ("Branches", Surface::Branches),
             ("Diff", Surface::Diff),
             ("Merge", Surface::Merge),
@@ -2750,6 +2750,8 @@ impl RootView {
             diff_open: false,
             workspace_target: (surface == Surface::CommitLog).then_some(WorkspacePanelKind::Log),
             log_ui: None,
+            commit_editor: None,
+            focus_commit: false,
             console_tab: 1,
             terminal: None,
             indexing: None,
@@ -2919,10 +2921,9 @@ impl RootView {
             _ => None,
         };
         self.log_focused = surface == Surface::CommitLog;
-        if surface != Surface::Commit {
-            self.input = None;
-            self.input_text.clear();
-        }
+        self.input = None;
+        self.input_text.clear();
+        self.focus_commit = false;
         match surface {
             Surface::Editor if self.editor.is_none() => {
                 self.editor = open_editor_sample().ok();
@@ -2930,10 +2931,6 @@ impl RootView {
             Surface::WriteDiff => self.git.sync_write_diff(),
             Surface::WriteMerge => self.git.enter_write_merge(),
             Surface::Merge => self.load_merge_view(cx),
-            Surface::Commit => {
-                self.input = Some(InputKind::CommitMessage);
-                self.input_text = self.git.write_message.clone();
-            }
             Surface::Branches => self.git.load_branches(),
             Surface::Stash => self.git.load_stashes(),
             Surface::Blame => self.git.load_blame(),
@@ -2973,6 +2970,9 @@ impl RootView {
     /// Escape returns to the parent surface.
     fn handle_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let modifiers = event.keystroke.modifiers;
+        if self.commit_key(event, window, cx) {
+            return;
+        }
         let log_active = self.surface == Surface::CommitLog || (self.surface == Surface::Status && self.log_focused);
         if event.keystroke.key == "escape" && self.cancel_log_jump(cx) {
             window.focus(&self.focus_handle, cx);
@@ -3009,8 +3009,7 @@ impl RootView {
                 let next = match self.surface {
                     Surface::Status => Surface::CommitLog,
                     Surface::CommitLog => Surface::CommitDiff,
-                    Surface::CommitDiff => Surface::Commit,
-                    Surface::Commit => Surface::WriteDiff,
+                    Surface::CommitDiff => Surface::WriteDiff,
                     Surface::WriteDiff => Surface::WriteMerge,
                     Surface::WriteMerge => Surface::Branches,
                     Surface::Branches => Surface::Stash,
@@ -3102,7 +3101,7 @@ impl RootView {
             "3" => self.set_surface(Surface::CommitDiff, cx),
             "4" => self.set_surface(Surface::WriteDiff, cx),
             "5" => self.set_surface(Surface::WriteMerge, cx),
-            "6" => self.set_surface(Surface::Commit, cx),
+            "6" => self.open_commit_editor(cx),
             "7" => self.set_surface(Surface::Branches, cx),
             "8" => self.set_surface(Surface::Credentials, cx),
             "9" => self.set_surface(Surface::Settings, cx),
@@ -3415,8 +3414,7 @@ impl RootView {
                         cx.notify();
                     }
                 }
-                Surface::Commit
-                | Surface::Branches
+                Surface::Branches
                 | Surface::Stash
                 | Surface::Blame
                 | Surface::History
@@ -3447,9 +3445,6 @@ impl RootView {
                 self.input = None;
                 self.input_text.clear();
             }
-            "enter" if self.input == Some(InputKind::CommitMessage) && self.surface == Surface::Status => {
-                self.input_text.push('\n');
-            }
             "enter" => {
                 let kind = self.input.take();
                 let text = self.input_text.trim().to_string();
@@ -3460,13 +3455,6 @@ impl RootView {
                             self.git.create_and_switch_branch(&text);
                         }
                         self.set_surface(Surface::Branches, cx);
-                    }
-                    Some(InputKind::CommitMessage) => {
-                        if !text.is_empty() {
-                            self.git.write_message = text;
-                            self.git.submit_index(false);
-                        }
-                        self.set_surface(Surface::Status, cx);
                     }
                     Some(InputKind::ShelfName) => {
                         if !text.is_empty() {
@@ -3585,9 +3573,6 @@ impl RootView {
                 }
             }
         }
-        if self.input == Some(InputKind::CommitMessage) {
-            self.git.write_message.clone_from(&self.input_text);
-        }
         cx.notify();
     }
 
@@ -3631,6 +3616,7 @@ impl RootView {
         self.console_tab = 1;
         self.cancel_indexing();
         self.git = GitPanel::open(&path, "recent");
+        self.commit_editor = None;
         self.git.set_indexing(self.settings.enable_indexing);
         self.log_table = None;
         self.diff_open = false;
@@ -4445,16 +4431,6 @@ impl RootView {
         .track_scroll(&self.untracked_scroll)
         .h_full();
 
-        let message = if self.git.write_message.is_empty() {
-            "Commit Message".to_string()
-        } else {
-            self.git.write_message.clone()
-        };
-        let message_color = if self.git.write_message.is_empty() {
-            rgb(ui::muted())
-        } else {
-            rgb(ui::fg())
-        };
         div()
             .flex()
             .flex_col()
@@ -4513,32 +4489,10 @@ impl RootView {
                     .child(ui::checkbox(self.git.amend.is_some()))
                     .child(commit::label("amend"))
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.git.toggle_amend();
-                        this.input = Some(InputKind::CommitMessage);
-                        this.input_text = this.git.write_message.clone();
-                        cx.notify();
+                        this.toggle_commit_amend(cx);
                     })),
             )
-            .child(
-                div()
-                    .id("workspace-commit-message")
-                    .mx_2()
-                    .mb_2()
-                    .h(px(72.0))
-                    .p_2()
-                    .border_1()
-                    .border_color(rgb(ui::border()))
-                    .rounded_sm()
-                    .text_xs()
-                    .text_color(message_color)
-                    .cursor_pointer()
-                    .child(message)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.input = Some(InputKind::CommitMessage);
-                        this.input_text = this.git.write_message.clone();
-                        cx.notify();
-                    })),
-            )
+            .child(self.commit_message_field(cx))
             .child(self.remote_controls(cx))
             .when(self.git.remote_review.is_none() && !self.git.remote_running, |panel| {
                 panel.child(
@@ -4749,9 +4703,6 @@ impl RootView {
             Surface::Welcome => {
                 container = container.child(self.welcome_panel(cx));
             }
-            Surface::Commit => {
-                container = container.child(self.commit_panel());
-            }
             Surface::Branches => {
                 container = container.child(self.branches_panel(cx));
             }
@@ -4885,49 +4836,6 @@ impl RootView {
             panel = panel.child(div().text_xs().text_color(rgb(ui::muted())).child(note.clone()));
         }
         panel
-    }
-
-    fn commit_panel(&self) -> impl IntoElement {
-        let staged = self
-            .git
-            .status
-            .iter()
-            .filter(|entry| {
-                let code = entry.code();
-                code[0] != ' ' && code[0] != '?'
-            })
-            .count();
-        let message = if self.input_text.is_empty() {
-            "Type a commit message".to_string()
-        } else {
-            self.input_text.clone()
-        };
-        div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(div().text_sm().child("Commit"))
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(rgb(ui::muted()))
-                    .child("Type a message · Enter commits the index · Esc cancels"),
-            )
-            .child(
-                div()
-                    .px_2()
-                    .py_2()
-                    .border_1()
-                    .border_color(rgb(ui::border()))
-                    .text_sm()
-                    .child(message),
-            )
-            .child(
-                div()
-                    .text_xs()
-                    .child(format!("staged paths: {staged} · repository: {}", self.git.repo_path.display())),
-            )
-            .child(div().text_xs().child(self.git.last_write_note.clone().unwrap_or_default()))
     }
 
     fn branches_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -6566,6 +6474,7 @@ impl Render for RootView {
         self.sync_log_controls(window, cx);
         self.sync_log_table(cx);
         self.sync_workspace_dock(window, cx);
+        self.sync_commit_editor(window, cx);
         if self.frame_log.is_some() && !self.frame_started {
             self.frame_started = true;
             self.schedule_frame(window, cx);
