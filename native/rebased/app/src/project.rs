@@ -26,6 +26,8 @@ pub(super) struct ProjectView {
     scan: Option<gpui::Task<()>>,
     read: Option<gpui::Task<()>>,
     scroll: UniformListScrollHandle,
+    tree_wheel: wheel::Wheel,
+    preview_wheel: wheel::Wheel,
     lines: UniformListScrollHandle,
     pub(super) file: Option<PathBuf>,
     pub(super) diff: Option<rebased_core::RowPage>,
@@ -718,6 +720,7 @@ impl RootView {
                     .flex_1()
                     .min_h_0()
                     .child(rows)
+                    .child(view.tree_wheel.list(&view.scroll))
                     .child(Scrollbar::vertical(&view.scroll).viewport_from_layout())
                     .child(Scrollbar::horizontal(&view.scroll).viewport_from_layout()),
             )
@@ -926,6 +929,7 @@ impl RootView {
                             .min_h_0()
                             .bg(rgb(e.bg))
                             .child(list)
+                            .child(view.preview_wheel.list(&view.lines))
                             .child(Scrollbar::vertical(&view.lines).viewport_from_layout()),
                     )
                     .into_any_element();

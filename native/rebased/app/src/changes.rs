@@ -616,6 +616,7 @@ impl RootView {
                     .pt(px(2.))
                     .px(px(13.))
                     .child(rows)
+                    .child(self.status_wheel.list(&self.status_scroll))
                     .child(Scrollbar::vertical(&self.status_scroll).viewport_from_layout()),
             )
             .child(self.pane_split("split-message", ui::SplitHandle::Message, cx))

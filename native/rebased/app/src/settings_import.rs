@@ -105,6 +105,7 @@ fn ui_options(node: roxmltree::Node<'_, '_>, next: &mut Settings) -> Result<usiz
             "DISABLE_MNEMONICS_IN_CONTROLS" => o.control_mnemonics = !boolean()?,
             "DND_WITH_PRESSED_ALT_ONLY" => o.alt_drag = boolean()?,
             "SHOW_STATUS_BAR" => o.show_status_bar = boolean()?,
+            "smoothScrolling" => o.smooth_scrolling = boolean()?,
             "showTreeIndentGuides" => o.tree_guides = boolean()?,
             "showNewMainToolbar" => o.show_toolbars = boolean()?,
             _ => continue,

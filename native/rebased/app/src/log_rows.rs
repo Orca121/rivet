@@ -24,6 +24,7 @@ pub(super) struct LogTable {
     pub(super) graph_rows: Vec<GraphRow>,
     pub(super) log_start: usize,
     pub(super) vertical_scroll_handle: UniformListScrollHandle,
+    wheel: wheel::Wheel,
     head_oid: String,
     refs: std::sync::Arc<Vec<LogReference>>,
     labels: BTreeMap<String, Vec<usize>>,
@@ -290,6 +291,7 @@ impl Render for LogTable {
             .overflow_hidden()
             .bg(rgb(ui::palette().log))
             .child(div().flex_1().min_h_0().pr(px(13.0)).child(list))
+            .child(self.wheel.list(&self.vertical_scroll_handle))
             .child(Scrollbar::vertical(&self.vertical_scroll_handle).viewport_from_layout())
             .when(self.total == 0, |el| {
                 el.child(
@@ -359,6 +361,7 @@ impl RootView {
             graph_rows: self.git.graph_rows.clone(),
             log_start: self.git.log_start,
             vertical_scroll_handle: UniformListScrollHandle::new(),
+            wheel: wheel::Wheel::default(),
             author_width: author_width(&self.git.commits),
             columns,
             head_oid: head.to_string(),
@@ -375,6 +378,7 @@ impl RootView {
                     log_refresh::restore_scroll(old, &self.git);
                 }
                 page.vertical_scroll_handle = old.vertical_scroll_handle.clone();
+                page.wheel = old.wheel.clone();
                 if !preserve || page.commits.is_empty() {
                     page.vertical_scroll_handle.scroll_to_item_strict(selected, ScrollStrategy::Top);
                 }

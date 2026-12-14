@@ -97,6 +97,7 @@ pub struct Preferences {
     pub project_colors: bool,
     pub keep_popups: bool,
     pub alt_drag: bool,
+    pub smooth_scrolling: bool,
     pub control_mnemonics: bool,
     pub menu_mnemonics: bool,
     pub menu_icons: bool,
@@ -149,6 +150,7 @@ impl Default for Preferences {
             project_colors: true,
             keep_popups: true,
             alt_drag: false,
+            smooth_scrolling: true,
             control_mnemonics: true,
             menu_mnemonics: true,
             menu_icons: true,
@@ -205,6 +207,7 @@ impl Preferences {
             "project_colors" => self.project_colors = value.parse().unwrap_or(self.project_colors),
             "keep_popups" => self.keep_popups = value.parse().unwrap_or(self.keep_popups),
             "alt_drag" => self.alt_drag = value.parse().unwrap_or(self.alt_drag),
+            "smooth_scrolling" => self.smooth_scrolling = value.parse().unwrap_or(self.smooth_scrolling),
             "control_mnemonics" => self.control_mnemonics = value.parse().unwrap_or(self.control_mnemonics),
             "menu_mnemonics" => self.menu_mnemonics = value.parse().unwrap_or(self.menu_mnemonics),
             "menu_icons" => self.menu_icons = value.parse().unwrap_or(self.menu_icons),
@@ -259,6 +262,7 @@ impl Preferences {
         let _ = writeln!(text, "project_colors={}", self.project_colors);
         let _ = writeln!(text, "keep_popups={}", self.keep_popups);
         let _ = writeln!(text, "alt_drag={}", self.alt_drag);
+        let _ = writeln!(text, "smooth_scrolling={}", self.smooth_scrolling);
         let _ = writeln!(text, "control_mnemonics={}", self.control_mnemonics);
         let _ = writeln!(text, "menu_mnemonics={}", self.menu_mnemonics);
         let _ = writeln!(text, "menu_icons={}", self.menu_icons);
@@ -569,6 +573,7 @@ mod tests {
     fn m5_ui_options_preserve_rebased_menu_modes() {
         let mut settings = Settings::default();
         settings.preferences.alt_drag = true;
+        settings.preferences.smooth_scrolling = false;
         settings.preferences.control_mnemonics = false;
         settings.preferences.menu_mnemonics = false;
         settings.preferences.menu_icons = false;

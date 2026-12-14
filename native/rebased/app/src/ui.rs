@@ -224,6 +224,9 @@ pub fn editor() -> crate::colors::Editor {
 pub fn source(text: String) -> gpui::StyledText {
     STYLE.with_borrow(|s| crate::colors::source(text, s.editor, &s.options))
 }
+pub fn smooth_scrolling() -> bool {
+    STYLE.with_borrow(|s| s.options.smooth_scrolling)
+}
 pub fn show_numbers() -> bool {
     STYLE.with_borrow(|s| s.options.line_numbers)
 }

@@ -50,6 +50,20 @@ def run_log(hwnd, pid, out, head):
     record("tree")
     click(hwnd, 235, 101)
     record("rail")
+    def wheel(ticks):
+        pos = wintypes.POINT(round(270 * scale), round(268 * scale))
+        if not user.ClientToScreen(hwnd, ctypes.byref(pos)):
+            raise RuntimeError("Cannot position a wheel event")
+        for _ in range(abs(ticks)):
+            amount = 120 if ticks > 0 else -120
+            user.PostMessageW(hwnd, 0x20A, (amount & 0xFFFF) << 16, (pos.x & 0xFFFF) | (pos.y << 16))
+            time.sleep(0.025)
+        time.sleep(0.55)
+
+    wheel(-4)
+    record("wheel-down")
+    wheel(6)
+    record("wheel-top")
     click(hwnd, 270, selected)
     wait_selection("selected", selected)
     for message, pressed in ((0x204, 2), (0x205, 0)):
@@ -92,6 +106,9 @@ def run_log(hwnd, pid, out, head):
         delta = ImageChops.lighter(ImageChops.lighter(channels[0], channels[1]), channels[2])
         changed = sum(delta.histogram()[6:]) / (delta.width * delta.height)
     tests = {
+        "wheel_moves_rows": compare("rail", "wheel-down", out) > 4000 * scale,
+        "wheel_returns_to_top": sample("rail", 355, y0) == sample("wheel-top", 355, y0)
+        and sample("wheel-down", 355, y0) != sample("wheel-top", 355, y0),
         "branch_tree": compare("tree", "rail", out) > 10000 * scale,
         "context_menu": changed > 0.85,
         "diff_tab": compare("file-diff", "back", out) > 18000 * scale,
@@ -118,7 +135,7 @@ def run_log(hwnd, pid, out, head):
     if (removed == added or sample("unified", width - 340, 180) != removed
             or sample("unified", 450, 205) != added or sample("split", width - 340, 180) != added):
         raise RuntimeError("The split and unified change bands disagree")
-    for check in ("branch_tree", "context_menu", "diff_tab", "unified", "split_again", "hash_empty_below_tip", "jump_kept_rows"):
+    for check in ("wheel_moves_rows", "wheel_returns_to_top", "branch_tree", "context_menu", "diff_tab", "unified", "split_again", "hash_empty_below_tip", "jump_kept_rows"):
         if not tests[check]:
             raise RuntimeError(f"Log workflow failed at {check}")
     for field in ("parent_selected", "child_selected", "jump_selected"):

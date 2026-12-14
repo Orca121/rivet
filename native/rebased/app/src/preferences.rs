@@ -183,6 +183,8 @@ pub(super) struct Dialog {
     fonts: Vec<String>,
     fixed_fonts: Option<Vec<String>>,
     tree: ScrollHandle,
+    tree_wheel: wheel::Wheel,
+    content_wheel: wheel::Wheel,
     content: ScrollHandle,
     inspection: usize,
     os_dark: bool,
@@ -206,6 +208,8 @@ impl Dialog {
             fonts: Vec::new(),
             fixed_fonts: None,
             tree: ScrollHandle::new(),
+            tree_wheel: wheel::Wheel::default(),
+            content_wheel: wheel::Wheel::default(),
             content: ScrollHandle::new(),
             inspection: 0,
             os_dark: true,
@@ -585,9 +589,6 @@ fn check(key: &'static str, checked: bool, set: fn(&mut Settings, bool), cx: &Co
         }))
         .into_any_element()
 }
-fn fixed_check(key: &'static str, on: bool) -> Div {
-    row().h(px(23.)).gap(px(8.)).opacity(0.64).child(ui::checkbox(on)).child(label(key))
-}
 type SetChoice = fn(&mut Settings, &str);
 struct Choice {
     key: &'static str,
@@ -776,6 +777,7 @@ impl Dialog {
                 .min_h_0()
                 .flex_1()
                 .child(tree)
+                .child(self.tree_wheel.layer(&self.tree))
                 .child(Scrollbar::vertical(&self.tree).viewport_from_layout()),
         )
         .into_any_element()
@@ -911,7 +913,7 @@ impl Dialog {
         let right = column()
             .gap(px(6.))
             .child(check("alt", o.alt_drag, |s, v| s.preferences.alt_drag = v, cx))
-            .child(fixed_check("smooth", true))
+            .child(check("smooth", o.smooth_scrolling, |s, v| s.preferences.smooth_scrolling = v, cx))
             .child(check(
                 "mnemonics",
                 o.control_mnemonics,
@@ -1596,6 +1598,7 @@ impl RootView {
                             .overflow_scroll()
                             .child(d.page(self, cx)),
                     )
+                    .child(d.content_wheel.layer(&d.content))
                     .child(Scrollbar::vertical(&d.content).viewport_from_layout()),
             );
         let dirty = self.settings != d.draft;

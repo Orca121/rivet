@@ -57,6 +57,7 @@ mod shell_menu;
 mod skin;
 mod terminal;
 mod ui;
+mod wheel;
 mod workspace;
 mod workspace_skin;
 
@@ -671,6 +672,7 @@ struct RootView {
     multi_commits: Vec<CombinedCommit>,
     multi_note: Option<String>,
     focus_handle: FocusHandle,
+    status_wheel: wheel::Wheel,
     status_scroll: UniformListScrollHandle,
     diff_scroll: UniformListScrollHandle,
     unified_diff: bool,
@@ -2713,6 +2715,7 @@ impl RootView {
             multi_commits: Vec::new(),
             multi_note: None,
             focus_handle: cx.focus_handle(),
+            status_wheel: wheel::Wheel::default(),
             status_scroll: UniformListScrollHandle::new(),
             diff_scroll: UniformListScrollHandle::new(),
             unified_diff: false,
