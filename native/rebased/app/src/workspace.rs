@@ -175,6 +175,9 @@ impl RootView {
                 return;
             }
         }
+        if matches!(kind, WorkspacePanelKind::File) && self.focus_project_editor(window, cx) {
+            return;
+        }
         window.focus(&self.focus_handle, cx);
     }
 

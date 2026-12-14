@@ -1,0 +1,416 @@
+//! The editable Project tab and its unsaved changes dialog.
+use super::*;
+use gpui::component::input::{Editor, EditorState, GutterStyle, InputEvent, TabSize};
+use gpui::{AnyElement, Entity, Subscription};
+use rebased_core::project::{Document, SaveError};
+use ui::message as tr;
+
+pub(super) enum Leave {
+    Close,
+    Exit,
+    Open(PathBuf),
+    Diff(String),
+    Repository(PathBuf),
+    Reload,
+}
+
+pub(super) struct FileEditor {
+    field: Entity<EditorState>,
+    document: Document,
+    dirty: bool,
+    saving: bool,
+    error: Option<String>,
+    options: Options,
+    position: (u32, u32),
+    _cursor: Subscription,
+    _subscription: Subscription,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct Options {
+    numbers: bool,
+    whitespace: bool,
+    tab: usize,
+    syntax: bool,
+}
+
+impl Options {
+    fn tabs(self) -> TabSize {
+        TabSize {
+            tab_size: self.tab,
+            hard_tabs: false,
+        }
+    }
+}
+
+impl FileEditor {
+    fn modified(&self, cx: &App) -> bool {
+        let value = self.field.read(cx);
+        value.text().len() != self.document.text().len() || value.value().as_ref() != self.document.text()
+    }
+}
+
+fn save_error(error: SaveError) -> String {
+    match error {
+        SaveError::Changed => tr("project.changed").into(),
+        SaveError::InvalidText => tr("project.save.invalid").into(),
+        SaveError::TooLarge => tr("project.save.limit").into(),
+        SaveError::Io(e) => format!("{} · {e}", tr("project.save.failed")),
+    }
+}
+
+impl RootView {
+    pub(super) fn sync_project_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.project.leave.is_some() {
+            if !self.focus_handle.is_focused(window) {
+                window.focus(&self.focus_handle, cx);
+            }
+            return;
+        }
+        let prefs = &self.style.as_ref().expect("installed appearance").options;
+        let options = Options {
+            numbers: prefs.line_numbers,
+            whitespace: prefs.whitespace,
+            tab: prefs.tab_size as usize,
+            syntax: prefs.highlight_syntax,
+        };
+        if let Some(editor) = &mut self.project.editor {
+            if editor.options != options {
+                editor.field.update(cx, |state, cx| {
+                    state.set_line_number(options.numbers, window, cx);
+                    state.set_show_whitespaces(options.whitespace, window, cx);
+                    state.set_tab_size(options.tabs(), cx);
+                    state.set_highlighter_factory(colors::editor_highlighter(options.syntax), cx);
+                });
+                editor.options = options;
+            }
+            return;
+        }
+        let Some(document) = self.project.pending.take() else { return };
+        let field = cx.new(|cx| {
+            let mut state = EditorState::new(window, cx)
+                .language("rivet")
+                .default_value(document.text().to_owned())
+                .line_number(options.numbers)
+                .show_whitespaces(options.whitespace)
+                .tab_size(options.tabs())
+                .indent_guides(true)
+                .soft_wrap(false)
+                .searchable(true);
+            state.set_highlighter_factory(colors::editor_highlighter(options.syntax), cx);
+            state
+        });
+        let changes = cx.subscribe(&field, |this, field, event: &InputEvent, cx| {
+            let Some(editor) = &mut this.project.editor else { return };
+            if field != editor.field {
+                return;
+            }
+            match event {
+                InputEvent::Change => {
+                    editor.dirty = editor.modified(cx);
+                    if !editor.dirty {
+                        editor.error = None;
+                    }
+                }
+                InputEvent::Focus if this.surface.workspace() && this.preferences.is_none() && this.new_entry.is_none() => {
+                    this.surface = Surface::ProjectFile;
+                    this.log_focused = false;
+                    this.input = None;
+                }
+                _ => return,
+            }
+            cx.notify();
+        });
+        let cursor = cx.observe(&field, |this, field, cx| {
+            let Some(editor) = &mut this.project.editor else { return };
+            if field == editor.field {
+                let point = field.read(cx).cursor_position();
+                let position = (point.line, point.character);
+                if editor.position != position {
+                    editor.position = position;
+                    cx.notify();
+                }
+            }
+        });
+        self.project.editor = Some(FileEditor {
+            position: (0, 0),
+            _cursor: cursor,
+            field,
+            document,
+            dirty: false,
+            saving: false,
+            error: None,
+            options,
+            _subscription: changes,
+        });
+        if self.surface == Surface::ProjectFile && self.preferences.is_none() && self.new_entry.is_none() {
+            self.focus_project_editor(window, cx);
+        }
+    }
+
+    pub(super) fn editor_dirty(&self) -> bool {
+        self.project.editor.as_ref().is_some_and(|editor| editor.dirty)
+    }
+
+    pub(super) fn focus_project_editor(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(editor) = &self.project.editor else { return false };
+        editor.field.update(cx, |v, cx| v.focus(window, cx));
+        true
+    }
+
+    pub(super) fn editor_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(editor) = &self.project.editor else { return false };
+        if !editor.field.read(cx).focus_handle(cx).contains_focused(window, cx) {
+            return false;
+        }
+        let key = event.keystroke.key.as_str();
+        let mods = event.keystroke.modifiers;
+        if key == "escape" && self.panel_visible(WorkspacePanelKind::Project, cx) {
+            self.workspace_selected(WorkspacePanelKind::Project, window, cx);
+            cx.stop_propagation();
+        } else if key == "f5" && mods.secondary(cx) {
+            self.reload_project_editor(cx);
+            cx.stop_propagation();
+        }
+        true
+    }
+
+    pub(super) fn protect_editor(&mut self, action: Leave, cx: &mut Context<Self>) -> bool {
+        let Some(editor) = &mut self.project.editor else { return false };
+        editor.dirty = editor.modified(cx);
+        if !editor.dirty && !editor.saving {
+            return false;
+        }
+        self.project.leave.get_or_insert(action);
+        cx.notify();
+        true
+    }
+
+    fn reload_project_editor(&mut self, cx: &mut Context<Self>) {
+        if !self.protect_editor(Leave::Reload, cx) {
+            if let Some(path) = self.project.file.clone() {
+                self.read_project_file(path, cx);
+            }
+        }
+    }
+
+    fn cancel_leave(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.project.leave = None;
+        if self.panel_visible(WorkspacePanelKind::File, cx) && self.preferences.is_none() && self.new_entry.is_none() {
+            self.workspace_selected(WorkspacePanelKind::File, window, cx);
+        }
+        cx.notify();
+    }
+
+    fn finish_leave(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.project.editor.as_ref().is_some_and(|e| e.saving) {
+            return;
+        }
+        let Some(action) = self.project.leave.take() else { return };
+        self.project.editor = None;
+        match action {
+            Leave::Close => self.close_project_file(window, cx),
+            Leave::Open(file) => self.open_project_file(file, window, cx),
+            Leave::Diff(path) => self.open_change_diff(path, window, cx),
+            Leave::Repository(path) => self.open_repository(path, cx),
+            Leave::Exit => window.remove_window(),
+            Leave::Reload => self.reload_project_editor(cx),
+        }
+    }
+
+    pub(super) fn save_project_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(editor) = &mut self.project.editor else { return };
+        if editor.saving {
+            return;
+        }
+        if !editor.modified(cx) {
+            self.finish_leave(window, cx);
+            return;
+        }
+        if self.project.leave.is_none() && self.surface == Surface::ProjectFile {
+            editor.field.update(cx, |state, cx| state.focus(window, cx));
+        }
+        let document = editor.document.clone();
+        let text = editor.field.read(cx).text().clone();
+        let field = editor.field.clone();
+        editor.error = None;
+        editor.saving = true;
+        cx.notify();
+        cx.spawn_in(window, async move |owner, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { document.save(&text.to_string()) })
+                .await;
+            let _ = owner.update_in(cx, |this, window, cx| {
+                let Some(editor) = &mut this.project.editor else { return };
+                if field != editor.field {
+                    return;
+                }
+                editor.saving = false;
+                match result {
+                    Ok(document) => {
+                        editor.document = document;
+                        editor.dirty = editor.modified(cx);
+                        let clean = !editor.dirty;
+                        if this.project.file.as_ref().is_some_and(|path| !path.is_absolute()) {
+                            this.git.refresh_status();
+                            this.start_indexing(true, cx);
+                        }
+                        if clean {
+                            this.finish_leave(window, cx);
+                        }
+                    }
+                    Err(error) => editor.error = Some(save_error(error)),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn unsaved_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        match event.keystroke.key.as_str() {
+            "escape" => self.cancel_leave(window, cx),
+            "enter" => self.save_project_editor(window, cx),
+            "s" if event.keystroke.modifiers.secondary(cx) => self.save_project_editor(window, cx),
+            _ => {}
+        }
+        cx.stop_propagation();
+    }
+
+    pub(super) fn unsaved_dialog(&self, cx: &Context<Self>) -> AnyElement {
+        let p = ui::palette();
+        let name = self
+            .project
+            .file
+            .as_deref()
+            .and_then(Path::file_name)
+            .unwrap_or_default()
+            .to_string_lossy();
+        let editor = self.project.editor.as_ref().expect("unsaved editor");
+        let row = div()
+            .flex()
+            .gap_2()
+            .justify_end()
+            .when(!editor.saving, |row| {
+                row.child(
+                    ui::button("save-file", tr("project.save"), true)
+                        .on_click(cx.listener(|this, _, window, cx| this.save_project_editor(window, cx))),
+                )
+                .child(
+                    ui::button("discard-file", tr("project.discard"), false)
+                        .on_click(cx.listener(|this, _, window, cx| this.finish_leave(window, cx))),
+                )
+            })
+            .when(editor.saving, |row| row.child(ui::disabled_button(tr("project.saving"))))
+            .child(
+                ui::button("cancel-file", tr("cancel"), false).on_click(cx.listener(|this, _, window, cx| this.cancel_leave(window, cx))),
+            );
+        let dialog = div()
+            .w(px(430.))
+            .max_w(gpui::relative(0.95))
+            .flex()
+            .flex_col()
+            .gap_3()
+            .p_4()
+            .bg(rgb(p.bg))
+            .border_1()
+            .border_color(rgb(p.outline))
+            .rounded(px(8.))
+            .shadow_xl()
+            .child(
+                div()
+                    .font_weight(gpui::FontWeight::BOLD)
+                    .truncate()
+                    .child(format!("{} “{name}”?", tr("project.unsaved"))),
+            )
+            .child(tr("project.unsaved.detail"))
+            .when_some(editor.error.clone(), |el, msg| el.child(div().text_color(rgb(p.error)).child(msg)))
+            .child(row);
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .occlude()
+            .bg(gpui::rgba(0x00000044))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(dialog)
+            .into_any_element()
+    }
+
+    pub(super) fn project_editor_panel(&self, editor: &FileEditor, cx: &Context<Self>) -> AnyElement {
+        let p = ui::palette();
+        let e = ui::editor();
+        let gutter = GutterStyle::default()
+            .with_gap(px(12.))
+            .with_line_number_color(rgb(e.numbers).into())
+            .with_active_line_number_color(rgb(e.active_number).into());
+        let view = Editor::new(&editor.field)
+            .appearance(false)
+            .bordered(false)
+            .aria_label(tr("project.editor"))
+            .gutter_style(gutter)
+            .font_family(ui::editor_font())
+            .text_size(px(ui::editor_size()))
+            .line_height(px(ui::editor_height()))
+            .bg(rgb(e.bg))
+            .text_color(rgb(e.fg))
+            .h(gpui::relative(1.));
+        div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .min_h_0()
+            .min_w_0()
+            .bg(rgb(e.bg))
+            .overflow_hidden()
+            .when_some(editor.error.clone(), |el, msg| {
+                el.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .px_2()
+                        .py_1()
+                        .bg(rgb(p.panel))
+                        .text_color(rgb(p.error))
+                        .child(div().flex_1().child(msg))
+                        .child(
+                            ui::button("reload-file", tr("project.reload"), false)
+                                .on_click(cx.listener(|this, _, _, cx| this.reload_project_editor(cx))),
+                        ),
+                )
+            })
+            .child(div().flex_1().min_h_0().overflow_hidden().child(view))
+            .into_any_element()
+    }
+
+    pub(super) fn editor_status(&self, cx: &Context<Self>) -> AnyElement {
+        let Some(editor) = &self.project.editor else {
+            return div().into_any_element();
+        };
+        let (line, col) = editor.position;
+        div()
+            .flex()
+            .items_center()
+            .gap_3()
+            .child(format!("{}:{}", line + 1, col + 1))
+            .child(if editor.document.crlf() { "CRLF" } else { "LF" })
+            .child(if editor.document.bom() { "UTF-8 BOM" } else { "UTF-8" })
+            .when(editor.saving, |el| el.child(tr("project.saving")))
+            .when(editor.dirty && !editor.saving, |el| {
+                el.child(
+                    ui::interactive("save-document")
+                        .w(px(56.))
+                        .justify_center()
+                        .text_color(rgb(ui::accent()))
+                        .child(tr("project.save"))
+                        .on_click(cx.listener(|this, _, window, cx| this.save_project_editor(window, cx))),
+                )
+            })
+            .into_any_element()
+    }
+}

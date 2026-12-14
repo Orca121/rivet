@@ -69,6 +69,12 @@ pub fn apply(cx: &mut App, dark: bool, palette: ui::Palette) {
         theme.font_size = px(ui::body());
         theme.mono_font_family = ui::editor_font();
         theme.mono_font_size = px(ui::editor_size());
+        let editor = ui::editor();
+        let style = &mut std::sync::Arc::make_mut(&mut theme.highlight_theme).style;
+        style.editor_background = Some(rgb(editor.bg).into());
+        style.editor_foreground = Some(rgb(editor.fg).into());
+        style.editor_gutter_background = Some(rgb(editor.gutter).into());
+        style.editor_active_line = Some(rgb(if ui::highlight_line() { editor.current } else { editor.bg }).into());
         theme.radius = px(ui::metrics::RADIUS);
         theme.radius_lg = px(ui::metrics::ISLAND);
     });

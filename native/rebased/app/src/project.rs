@@ -1,4 +1,4 @@
-//! Project tool window and the read-only file tab.
+//! Project tool window, file previews and change diffs.
 use super::*;
 use gpui::{
     component::{
@@ -8,6 +8,7 @@ use gpui::{
     },
     AnyElement, ClipboardItem,
 };
+use project_editor::{FileEditor, Leave};
 use rebased_core::project::{preview, DirectoryCache, EntryKind, Preview, ProjectTree};
 use std::collections::BTreeSet;
 use ui::{message as tr, metrics as m};
@@ -29,6 +30,9 @@ pub(super) struct ProjectView {
     pub(super) file: Option<PathBuf>,
     pub(super) diff: Option<rebased_core::RowPage>,
     content: Option<Result<Preview, String>>,
+    pub(super) editor: Option<FileEditor>,
+    pub(super) pending: Option<rebased_core::project::Document>,
+    pub(super) leave: Option<Leave>,
     return_to_diff: bool,
     line: usize,
 }
@@ -179,6 +183,9 @@ impl RootView {
         if !self.project.tree.rows.is_empty() || self.project.scan.is_some() {
             self.scan_project(true, cx);
         }
+        if self.project.editor.is_some() || self.project.pending.is_some() {
+            return;
+        }
         if let Some(file) = self.project.file.clone() {
             if self.project.diff.is_some() {
                 if let Some(path) = git_path(&file) {
@@ -238,6 +245,13 @@ impl RootView {
     }
 
     pub(super) fn open_project_file(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        if self.project.file.as_ref() == Some(&path) && self.project.editor.is_some() {
+            self.workspace_selected(WorkspacePanelKind::File, window, cx);
+            return;
+        }
+        if self.protect_editor(Leave::Open(path.clone()), cx) {
+            return;
+        }
         if !self.panel_visible(WorkspacePanelKind::File, cx) {
             self.project.return_to_diff = self.panel_visible(WorkspacePanelKind::Diff, cx);
         }
@@ -248,7 +262,9 @@ impl RootView {
         self.workspace_selected(WorkspacePanelKind::File, window, cx);
     }
 
-    fn read_project_file(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+    pub(super) fn read_project_file(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        self.project.editor = None;
+        self.project.pending = None;
         let repo = self.git.repo_path.clone();
         self.project.diff = None;
         self.project.file = Some(path.clone());
@@ -262,15 +278,23 @@ impl RootView {
             (repo, path)
         };
         self.project.read = Some(cx.spawn(async move |owner, cx| {
-            let data = cx
+            let (data, document) = cx
                 .background_executor()
-                .spawn(async move { preview(&repo, &path).map_err(|e| e.to_string()) })
+                .spawn(async move {
+                    let data = preview(&repo, &path).map_err(|e| e.to_string());
+                    let document = data
+                        .as_ref()
+                        .ok()
+                        .and_then(|view| rebased_core::project::Document::from_preview(&repo, &path, view));
+                    (document.is_none().then_some(data), document)
+                })
                 .await;
             let _ = owner.update(cx, |this, cx| {
-                if let Ok(Preview::Text { file, .. }) = &data {
+                if let Some(Ok(Preview::Text { file, .. })) = &data {
                     this.project.line = this.project.line.min(file.line_count().saturating_sub(1));
                 }
-                this.project.content = Some(data);
+                this.project.pending = document;
+                this.project.content = data;
                 this.project.read = None;
                 cx.notify();
             });
@@ -279,6 +303,11 @@ impl RootView {
     }
 
     pub(super) fn close_project_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.protect_editor(Leave::Close, cx) {
+            return;
+        }
+        self.project.editor = None;
+        self.project.pending = None;
         self.project.read = None;
         self.project.diff = None;
         self.project.file = None;
@@ -696,6 +725,9 @@ impl RootView {
     }
 
     pub(super) fn open_change_diff(&mut self, path: String, window: &mut Window, cx: &mut Context<Self>) {
+        if self.protect_editor(Leave::Diff(path.clone()), cx) {
+            return;
+        }
         if !self.panel_visible(WorkspacePanelKind::File, cx) {
             self.project.return_to_diff = self.panel_visible(WorkspacePanelKind::Diff, cx);
         }
@@ -705,6 +737,8 @@ impl RootView {
     }
 
     fn read_change_diff(&mut self, path: String, cx: &mut Context<Self>) {
+        self.project.editor = None;
+        self.project.pending = None;
         self.project.file = Some(path.clone().into());
         self.project.content = None;
         self.project.diff = None;
@@ -783,6 +817,9 @@ impl RootView {
     }
 
     pub(super) fn project_file_panel(&self, cx: &mut Context<Self>) -> AnyElement {
+        if let Some(editor) = &self.project.editor {
+            return self.project_editor_panel(editor, cx);
+        }
         if let Some(page) = &self.project.diff {
             return self.change_diff_panel(page, cx);
         }

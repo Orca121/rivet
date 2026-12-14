@@ -49,6 +49,7 @@ use log_rows::LogTable;
 mod preferences;
 mod preview;
 mod project;
+mod project_editor;
 mod project_new;
 mod settings_import;
 mod shell;
@@ -507,6 +508,12 @@ fn main() {
             move |window, cx| {
                 let view = cx.new(|cx| RootView::new(session_marker.clone(), startup_note, restore_recent, cx));
                 let focus = view.read(cx).focus_handle.clone();
+                let owner = view.downgrade();
+                window.on_window_should_close(cx, move |_, cx| {
+                    owner
+                        .update(cx, |this, cx| !this.protect_editor(project_editor::Leave::Exit, cx))
+                        .unwrap_or(true)
+                });
                 window.set_window_title("Rivet");
                 window.focus(&focus, cx);
                 cx.new(|cx| gpui::component::Root::new(view, window, cx))
@@ -1888,6 +1895,11 @@ impl GitPanel {
     }
 
     fn refresh(&mut self) {
+        self.refresh_status();
+        self.refresh_log(true);
+    }
+
+    fn refresh_status(&mut self) {
         let Some(session) = self.session.clone() else {
             return;
         };
@@ -1903,7 +1915,6 @@ impl GitPanel {
             }
             Err(error) => self.error = Some(format!("status: {error}")),
         }
-        self.refresh_log(true);
     }
 
     fn refresh_log(&mut self, preserve: bool) {
@@ -2945,6 +2956,10 @@ impl RootView {
     /// starts a new branch name. Settings use a separate modal key handler.
     /// Escape returns to the parent surface.
     fn handle_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.project.leave.is_some() {
+            self.unsaved_key(event, window, cx);
+            return;
+        }
         if self.new_entry.is_some() {
             if event.keystroke.key == "escape" {
                 self.cancel_project_entry(window, cx);
@@ -3001,6 +3016,9 @@ impl RootView {
             return;
         }
         if self.shell_shortcut(event, window, cx) {
+            return;
+        }
+        if self.editor_key(event, window, cx) {
             return;
         }
         if self.input.is_none() && (self.project_key(event, window, cx) || self.changes_key(event, window, cx)) {
@@ -3629,6 +3647,9 @@ impl RootView {
 
     /// Open a repository path and remember it in the recent list.
     fn open_repository(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        if self.protect_editor(project_editor::Leave::Repository(path.clone()), cx) {
+            return;
+        }
         self.terminal = None;
         self.console_tab = 1;
         self.cancel_indexing();
@@ -5959,6 +5980,7 @@ impl Render for RootView {
         self.sync_conflict_editor(window, cx);
         self.sync_preferences(os_dark, window, cx);
         self.sync_new_entry(window, cx);
+        self.sync_project_editor(window, cx);
         if self.frame_log.is_some() && !self.frame_started {
             self.frame_started = true;
             self.schedule_frame(window, cx);
@@ -5994,7 +6016,8 @@ impl Render for RootView {
                 root.child(self.shell_status_bar(cx))
             })
             .when_some(self.preferences.as_ref(), |root, p| root.child(self.settings_overlay(p, cx)))
-            .when_some(self.new_entry.as_ref(), |root, p| root.child(self.project_entry_dialog(p, cx)));
+            .when_some(self.new_entry.as_ref(), |root, p| root.child(self.project_entry_dialog(p, cx)))
+            .when(self.project.leave.is_some(), |root| root.child(self.unsaved_dialog(cx)));
         root
     }
 }

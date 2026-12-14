@@ -137,8 +137,9 @@ def exercise(exe, out, theme, root):
         opened = frame("source")
         if active(opened, "center") != "RivetFile" or active(opened, "left_dock") != "RivetProject":
             raise RuntimeError(f"Enter did not open the file {opened}")
-        key(hwnd, 0x23)
-        frame("end")
+        key(hwnd, 0x22)
+        key(hwnd, 0x22)
+        frame("paged")
         key(hwnd, 0x1B)
         key(hwnd, 0x25)
         key(hwnd, 0x25)
@@ -157,9 +158,9 @@ def exercise(exe, out, theme, root):
         result["width"] = resized["left_dock"]["size"]
         tree = (52, 204, 300, 295)
         editor = (430, 120, 800, 600)
-        result.update(expand=delta("tree", "expanded", tree), collapse=delta("end", "collapsed", tree),
-                      reopen=delta("collapsed", "reopened", tree), scroll=delta("source", "end", editor),
-                      open_other=delta("end", "local", editor))
+        result.update(expand=delta("tree", "expanded", tree), collapse=delta("paged", "collapsed", tree),
+                      reopen=delta("collapsed", "reopened", tree), scroll=delta("source", "paged", editor),
+                      open_other=delta("paged", "local", editor))
         print(result, flush=True)
         if min(result[k] for k in ("expand", "collapse", "reopen", "scroll", "open_other")) < 100 * scale:
             raise RuntimeError("A Project action had no visible effect")

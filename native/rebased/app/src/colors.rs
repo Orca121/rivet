@@ -149,6 +149,66 @@ impl Style {
     }
 }
 
+use gpui::component::input::{
+    EditorState, FoldRange, HighlightStyleResolver, InputEdit, InputHighlighter, InputHighlighterFactory, Rope, RopeExt,
+};
+use std::ops::Range;
+
+struct SourceHighlighter(Rope);
+
+pub(super) fn editor_highlighter(enabled: bool) -> InputHighlighterFactory {
+    std::rc::Rc::new(move |_| enabled.then(|| Box::new(SourceHighlighter(Rope::new())) as Box<dyn InputHighlighter>))
+}
+
+impl InputHighlighter for SourceHighlighter {
+    fn language(&self) -> gpui::SharedString {
+        "rivet".into()
+    }
+
+    fn update(&mut self, _: Option<InputEdit>, text: &Rope, _: bool, _: &mut gpui::Window, _: &mut gpui::Context<EditorState>) {
+        self.0 = text.clone();
+    }
+
+    fn styles(&self, range: &Range<usize>, _: &dyn HighlightStyleResolver) -> Vec<(Range<usize>, gpui::HighlightStyle)> {
+        source_styles(&self.0, range.clone(), ui::editor())
+    }
+
+    fn fold_ranges(&self, _: &Rope) -> Vec<FoldRange> {
+        Vec::new()
+    }
+}
+
+fn source_styles(text: &Rope, range: Range<usize>, editor: Editor) -> Vec<(Range<usize>, gpui::HighlightStyle)> {
+    let mut result = Vec::new();
+    let mut next = range.start;
+    if !range.is_empty() && range.end <= text.len() {
+        let first = text.offset_to_point(range.start).row;
+        let last = text.offset_to_point(range.end.saturating_sub(1)).row;
+        for line in first..=last {
+            let offset = text.line_start_offset(line);
+            if text.line_len(line) > 16384 {
+                continue;
+            }
+            for (run, style) in spans(&text.slice_line(line).to_string(), editor) {
+                let start = (offset + run.start).max(range.start);
+                let end = (offset + run.end).min(range.end);
+                if start >= end {
+                    continue;
+                }
+                if next < start {
+                    result.push((next..start, gpui::HighlightStyle::default()));
+                }
+                result.push((start..end, style));
+                next = end;
+            }
+        }
+    }
+    if next < range.end {
+        result.push((next..range.end, gpui::HighlightStyle::default()));
+    }
+    result
+}
+
 fn spans(text: &str, e: Editor) -> Vec<(std::ops::Range<usize>, gpui::HighlightStyle)> {
     let mut out = Vec::new();
     let mut chars = text.char_indices().peekable();
@@ -248,6 +308,25 @@ mod tests {
         s.preferences.theme_id.clear();
         assert_eq!(scheme_name(&s, true), "Islands Dark");
     }
+    #[test]
+    fn m5_editor_highlights_cover_the_requested_bytes_without_splitting_unicode() {
+        let text = "fn 测试() {\n    // 你好\n    let x = 42;\n}";
+        let rope = Rope::from(text);
+        let region = text.find('测').unwrap()..text.find(';').unwrap();
+        let runs = source_styles(&rope, region.clone(), Editor::from_name("Islands Dark"));
+        let mut cursor = region.start;
+        let mut colored = Vec::new();
+        for (range, style) in runs {
+            assert_eq!(range.start, cursor);
+            cursor = range.end;
+            if style.color.is_some() {
+                colored.push(&text[range]);
+            }
+        }
+        assert_eq!(cursor, region.end);
+        assert_eq!(colored, ["测试", "// 你好", "let", "42"]);
+    }
+
     #[test]
     fn m5_preview_colors_use_character_boundaries() {
         let line = "fn 名字() { let 值 = \"👋\"; } // 说明";

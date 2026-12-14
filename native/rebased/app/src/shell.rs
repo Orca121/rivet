@@ -116,8 +116,14 @@ impl RootView {
                 let git = root.clone();
                 let tools = root.clone();
                 let toggle = root.clone();
+                let exit = root.clone();
+                let save = root.clone();
+                let dirty = root.upgrade().is_some_and(|r| r.read(cx).editor_dirty());
                 menu.min_w(px(220.0))
                     .item(target(&root, "open", Surface::Welcome))
+                    .item(Item::new(tr("project.save")).disabled(!dirty).on_click(move |_, window, cx| {
+                        let _ = save.update(cx, |this, cx| this.save_project_editor(window, cx));
+                    }))
                     .separator()
                     .submenu(tr("git"), window, cx, move |menu, _, _| pages(menu, &git, GIT_PAGES))
                     .submenu(tr("tools.title"), window, cx, move |menu, _, _| pages(menu, &tools, TOOLS))
@@ -132,7 +138,13 @@ impl RootView {
                     }))
                     .item(target(&root, "settings", Surface::Settings))
                     .separator()
-                    .item(Item::new(tr("exit")).on_click(|_, window, _| window.remove_window()))
+                    .item(Item::new(tr("exit")).on_click(move |_, window, cx| {
+                        let _ = exit.update(cx, |this, cx| {
+                            if !this.protect_editor(project_editor::Leave::Exit, cx) {
+                                window.remove_window();
+                            }
+                        });
+                    }))
             })
     }
 
@@ -467,7 +479,13 @@ impl RootView {
                         },
                     )
                     .child(div().max_w(px(320.0)).truncate().child(path))
-                    .on_click(cx.listener(|this, _, _, cx| this.set_surface(Surface::CommitLog, cx))),
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        if this.surface == Surface::ProjectFile {
+                            this.locate_project_file(window, cx);
+                        } else {
+                            this.set_surface(Surface::CommitLog, cx);
+                        }
+                    })),
             )
             .child(
                 div()
@@ -485,6 +503,10 @@ impl RootView {
                         .on_click(cx.listener(|this, _, _, cx| this.set_surface(Surface::Status, cx))),
                 )
             })
+            .when(
+                self.project.editor.is_some() && self.panel_visible(WorkspacePanelKind::File, cx),
+                |bar| bar.child(self.editor_status(cx)),
+            )
             .child(
                 ui::action("status-refresh", "icons/refresh.svg", tr("refresh"), false).on_click(cx.listener(|this, _, _, cx| {
                     this.git.refresh();
@@ -499,6 +521,7 @@ impl RootView {
         let key = event.keystroke.key.as_str();
         let mods = event.keystroke.modifiers;
         match (mods.secondary(cx), mods.alt, mods.shift, key) {
+            (true, false, false, "s") if self.project.editor.is_some() => self.save_project_editor(window, cx),
             (false, true, false, "1") => self.toggle_project(window, cx),
             (true, false, false, "f4") if self.panel_visible(WorkspacePanelKind::File, cx) => self.close_project_file(window, cx),
             (false, true, false, "0") => self.toggle_commit(window, cx),

@@ -213,6 +213,8 @@ impl TabGroupRenderer for Tabs {
             };
             if is_file && root.as_ref().is_some_and(|r| r.read(cx).project.diff.is_some()) {
                 label = format!("{}: {}", tr("commit"), label);
+            } else if is_file && root.as_ref().is_some_and(|r| r.read(cx).editor_dirty()) {
+                label.push_str(" *");
             }
             let close = self.root.clone();
             let tab = ui::interactive(("workspace-tab", ix))
@@ -224,6 +226,11 @@ impl TabGroupRenderer for Tabs {
                 })
                 .when(single, |el| el.font_weight(gpui::FontWeight::BOLD))
                 .when(!tool, |el| {
+                    if is_file {
+                        if let Some(path) = root.as_ref().and_then(|r| r.read(cx).project.file.as_ref()) {
+                            return el.child(ui::file_type(&path.to_string_lossy()));
+                        }
+                    }
                     el.child(ui::icon(match kind {
                         WorkspacePanelKind::Project => "icons/project.svg",
                         WorkspacePanelKind::File => "icons/file.svg",
