@@ -327,22 +327,7 @@ impl RootView {
     }
 
     pub(super) fn log_details(&self, ui: &LogUi, cx: &mut Context<Self>) -> AnyElement {
-        let splitter = ui::horizontal_splitter(
-            "log-summary-split",
-            cx.listener(|this, event: &MouseDownEvent, _, _| {
-                if let Some(ui) = &mut this.log_ui {
-                    ui.summary_drag = Some((f32::from(event.position.y), ui.summary_height));
-                }
-            }),
-            cx.listener(|this, event: &gpui::DragMoveEvent<ui::SplitHandle>, _, cx| {
-                if let Some(ui) = &mut this.log_ui {
-                    if let Some((start, height)) = ui.summary_drag {
-                        ui.summary_height = (height + start - f32::from(event.event.position.y)).clamp(76., 590.);
-                        cx.notify();
-                    }
-                }
-            }),
-        );
+        let splitter = self.pane_split("log-summary-split", ui::SplitHandle::Summary, cx);
         div()
             .flex()
             .flex_col()

@@ -482,8 +482,14 @@ pub fn separator(horizontal: bool) -> impl IntoElement {
 }
 
 /// The empty payload that GPUI carries while a splitter is dragged.
-#[derive(Clone, Copy)]
-pub struct SplitHandle;
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum SplitHandle {
+    Summary,
+    Details,
+    Branches,
+    Untracked,
+    Message,
+}
 
 struct SplitPreview;
 
@@ -512,6 +518,7 @@ pub fn splitter<T: Clone + 'static>(
         .flex()
         .justify_center()
         .cursor(CursorStyle::ResizeLeftRight)
+        .hover(|s| s.bg(rgb(selection_dim())))
         .child(div().w(px(1.0)).h_full().bg(rgb(border())))
         .on_mouse_down(MouseButton::Left, on_drag_start)
         .on_drag(drag_value, |_, _, _, cx| cx.new(|_| SplitPreview))
@@ -520,6 +527,7 @@ pub fn splitter<T: Clone + 'static>(
 
 pub fn horizontal_splitter(
     id: &'static str,
+    handle: SplitHandle,
     on_start: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
     on_move: impl Fn(&DragMoveEvent<SplitHandle>, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
@@ -531,9 +539,10 @@ pub fn horizontal_splitter(
         .flex()
         .items_center()
         .cursor(CursorStyle::ResizeUpDown)
+        .hover(|s| s.bg(rgb(selection_dim())))
         .child(div().h(px(1.0)).w_full().bg(rgb(border())))
         .on_mouse_down(MouseButton::Left, on_start)
-        .on_drag(SplitHandle, |_, _, _, cx| cx.new(|_| SplitPreview))
+        .on_drag(handle, |_, _, _, cx| cx.new(|_| SplitPreview))
         .on_drag_move(on_move)
 }
 

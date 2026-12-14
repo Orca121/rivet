@@ -59,8 +59,8 @@ use gpui::{
     div, point,
     prelude::*,
     px, rgb, size, uniform_list, App, Bounds, Context, EventEmitter, FocusHandle, Focusable, KeyDownEvent, MouseButton, MouseDownEvent,
-    MouseMoveEvent, PathBuilder, ScrollHandle, ScrollStrategy, SharedString, UniformListScrollHandle, WeakEntity, Window, WindowAppearance,
-    WindowBounds, WindowOptions,
+    PathBuilder, ScrollHandle, ScrollStrategy, SharedString, UniformListScrollHandle, WeakEntity, Window, WindowAppearance, WindowBounds,
+    WindowOptions,
 };
 use rebased_core::{
     blame_file, build_text_index, cherry_pick, clone_repository, combined_log, create_tag, default_path, delete_tag, diff_lines, init_repo,
@@ -609,7 +609,10 @@ struct RootView {
     settings_note: Option<String>,
     import_backup: bool,
     log_detail_width: f32,
-    drag_split: Option<(f32, f32)>,
+    branch_width: f32,
+    untracked_height: f32,
+    message_height: f32,
+    drag_split: Option<(ui::SplitHandle, f32, f32)>,
     detail_expanded: HashSet<String>,
     detail_selected: Option<String>,
     log_speed_search: String,
@@ -2678,6 +2681,9 @@ impl RootView {
             settings_path,
             settings_selected: 0,
             log_detail_width: 394.0,
+            branch_width: 210.,
+            untracked_height: 110.,
+            message_height: 96.,
             drag_split: None,
             detail_expanded: HashSet::new(),
             detail_selected: None,
@@ -2738,14 +2744,44 @@ impl RootView {
         cx.notify();
     }
 
-    fn start_split(&mut self, event: &MouseDownEvent) {
-        self.drag_split = Some((f32::from(event.position.x), self.log_detail_width));
-    }
-
-    fn drag_split(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
-        if let Some((start, width)) = self.drag_split {
-            self.log_detail_width = (width + start - f32::from(event.position.x)).clamp(210.0, 800.0);
+    fn pane_split(&self, id: &'static str, pane: ui::SplitHandle, cx: &mut Context<Self>) -> gpui::AnyElement {
+        use ui::SplitHandle::*;
+        let vertical = matches!(pane, Summary | Message | Untracked);
+        let start = cx.listener(move |this, event: &MouseDownEvent, _, _| {
+            let size = match pane {
+                Summary => this.log_ui.as_ref().map_or(220., |ui| ui.summary_height),
+                Details => this.log_detail_width,
+                Branches => this.branch_width,
+                Message => this.message_height,
+                Untracked => this.untracked_height,
+            };
+            let pos = if vertical { event.position.y } else { event.position.x };
+            this.drag_split = Some((pane, pos.into(), size));
+        });
+        let resize = cx.listener(move |this, event: &gpui::DragMoveEvent<ui::SplitHandle>, _, cx| {
+            let Some((active, origin, size)) = this.drag_split else { return };
+            if active != pane || *event.drag(cx) != pane {
+                return;
+            }
+            let pos = event.event.position;
+            let delta = origin - f32::from(if vertical { pos.y } else { pos.x });
+            match pane {
+                Summary => {
+                    if let Some(ui) = &mut this.log_ui {
+                        ui.summary_height = (size + delta).clamp(76., 590.)
+                    }
+                }
+                Details => this.log_detail_width = (size + delta).clamp(210., 800.),
+                Branches => this.branch_width = (size - delta).clamp(124., 520.),
+                Untracked => this.untracked_height = (size + delta).clamp(24., 520.),
+                Message => this.message_height = (size + delta).clamp(54., 360.),
+            }
             cx.notify();
+        });
+        if vertical {
+            ui::horizontal_splitter(id, pane, start, resize).into_any_element()
+        } else {
+            ui::splitter(id, pane, start, resize).into_any_element()
         }
     }
 
@@ -4280,11 +4316,11 @@ impl RootView {
                                     .flex()
                                     .items_center()
                                     .gap_1()
-                                    .py_1()
+                                    .h(px(ui::metrics::TREE_ROW))
                                     .pl(px(depth as f32 * 12.0 + 8.0))
                                     .pr_2()
                                     .cursor_pointer()
-                                    .text_xs()
+                                    .text_size(px(ui::metrics::BODY))
                                     .text_color(rgb(ui::fg()))
                                     .child(if expanded { "▾" } else { "▸" })
                                     .child(name)
@@ -4308,7 +4344,7 @@ impl RootView {
                                         .pl(px(depth as f32 * 12.0 + 8.0))
                                         .pr_2()
                                         .cursor_pointer()
-                                        .text_xs()
+                                        .text_size(px(ui::metrics::BODY))
                                         .text_color(rgb(ui::error()))
                                         .hover(|el| el.bg(rgb(ui::hover())))
                                         .child(div().flex_1().truncate().child(name))
@@ -4325,12 +4361,12 @@ impl RootView {
                                     .flex()
                                     .items_center()
                                     .gap_2()
-                                    .py_1()
+                                    .h(px(ui::metrics::TREE_ROW))
                                     .pl(px(depth as f32 * 12.0 + 8.0))
                                     .pr_2()
                                     .cursor_pointer()
                                     .bg(if selected { rgb(ui::selection()) } else { rgb(ui::panel()) })
-                                    .text_xs()
+                                    .text_size(px(ui::metrics::BODY))
                                     .text_color(color)
                                     .child(
                                         div()
@@ -4370,11 +4406,11 @@ impl RootView {
                                     .flex()
                                     .items_center()
                                     .gap_1()
-                                    .py_1()
+                                    .h(px(ui::metrics::TREE_ROW))
                                     .pl(px(depth as f32 * 12.0 + 8.0))
                                     .pr_2()
                                     .cursor_pointer()
-                                    .text_xs()
+                                    .text_size(px(ui::metrics::BODY))
                                     .text_color(rgb(ui::fg()))
                                     .child(if expanded { "▾" } else { "▸" })
                                     .child(name)
@@ -4391,12 +4427,12 @@ impl RootView {
                                     .flex()
                                     .items_center()
                                     .gap_2()
-                                    .py_1()
+                                    .h(px(ui::metrics::TREE_ROW))
                                     .pl(px(depth as f32 * 12.0 + 8.0))
                                     .pr_2()
                                     .cursor_pointer()
                                     .bg(if selected { rgb(ui::selection()) } else { rgb(ui::panel()) })
-                                    .text_xs()
+                                    .text_size(px(ui::metrics::BODY))
                                     .text_color(rgb(ui::success()))
                                     .child(
                                         div()
@@ -4451,30 +4487,37 @@ impl RootView {
                         div()
                             .px_2()
                             .py_1()
-                            .text_xs()
+                            .text_size(px(ui::metrics::BODY))
                             .text_color(rgb(ui::muted()))
                             .child(format!("Changes {}", self.git.status_changes.len())),
                     )
                     .child(div().flex_1().min_h_0().child(changes))
-                    .child(ui::separator(true))
+                    .child(self.pane_split("split-untracked", ui::SplitHandle::Untracked, cx))
                     .child(
                         div()
                             .px_2()
                             .py_1()
-                            .text_xs()
+                            .text_size(px(ui::metrics::BODY))
                             .text_color(rgb(ui::muted()))
                             .child(format!("Unversioned Files {}", self.git.status_untracked.len())),
                     )
-                    .child(div().h(px(110.0)).flex_none().min_h_0().child(untracked)),
+                    .child(
+                        div()
+                            .h(px(self.untracked_height))
+                            .max_h(gpui::relative(0.5))
+                            .flex_none()
+                            .min_h_0()
+                            .child(untracked),
+                    ),
             )
-            .child(ui::separator(true))
+            .child(self.pane_split("split-message", ui::SplitHandle::Message, cx))
             .child(
                 div()
                     .flex()
                     .items_center()
                     .px_2()
                     .py_1()
-                    .text_xs()
+                    .text_size(px(ui::metrics::BODY))
                     .text_color(rgb(ui::muted()))
                     .id("workspace-amend")
                     .gap_1()

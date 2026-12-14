@@ -208,7 +208,7 @@ impl RootView {
             field = field.child(
                 Textarea::new(&editor.state)
                     .aria_label(label("message"))
-                    .h(px(96.))
+                    .h(px(self.message_height))
                     .text_size(px(ui::metrics::BODY)),
             );
         }

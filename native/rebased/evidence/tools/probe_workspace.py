@@ -48,6 +48,45 @@ def drag(hwnd, start, end):
     time.sleep(0.65)
 
 
+def pane_steps(hwnd, pid, out):
+    """Check independent dividers at 1440 by 852 logical pixels."""
+    scale = ctypes.windll.user32.GetDpiForWindow(hwnd) / 96
+    results = []
+
+    def check(name, horizontal, vertical=()):
+        path = out / (name + ".png")
+        capture(hwnd, path, pid)
+        with Image.open(path) as image:
+            if image.size != (1440 * scale, 852 * scale):
+                raise RuntimeError("Expected a maximized 1440 by 852 client")
+            for x, y in horizontal + list(vertical):
+                axis = (x, y) in vertical
+                def pixel(i, offset):
+                    a, b = (offset, i) if axis else (i, offset)
+                    return image.getpixel((round((x+a)*scale), round((y+b)*scale)))
+                if not any(all(pixel(i, j) != pixel(i, j - 4) and pixel(i, j) != pixel(i, j + 4)
+                               for i in range(-60, 61, 10)) for j in range(-2, 3)):
+                    raise RuntimeError(f"{name} missing divider at {x}, {y}")
+        results.append(name)
+
+    drag(hwnd, (1002, 275), (944, 275))
+    check("detail-wide", [(1150, 599)], [(944, 275)])
+    drag(hwnd, (1150, 599), (1150, 535))
+    check("summary-tall", [(1150, 535)], [(944, 275)])
+    drag(hwnd, (1150, 535), (1150, 599))
+    check("summary-back", [(1150, 599)], [(944, 275)])
+    click(hwnd, 20, 62)
+    drag(hwnd, (204, 503), (204, 455))
+    check("untracked-tall", [(204, 455), (204, 646)])
+    drag(hwnd, (204, 646), (204, 590))
+    check("draft-tall", [(204, 399), (204, 590)])
+    drag(hwnd, (204, 590), (204, 646))
+    check("draft-back", [(204, 455), (204, 646)])
+    drag(hwnd, (204, 455), (204, 503))
+    check("untracked-back", [(204, 503), (204, 646)])
+    return results
+
+
 def compare(before, after, out):
     with Image.open(out / (before + ".png")) as first, Image.open(out / (after + ".png")) as second:
         delta = ImageChops.difference(first, second).convert("L")

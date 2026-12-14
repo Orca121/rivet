@@ -67,6 +67,9 @@ def run(args, scenario, theme):
         if args.log_actions and scenario == "log":
             from probe_log import run_log
             info["log"] = run_log(hwnd, process.pid, args.out, info["head"])
+        if args.pane_actions and scenario == "log":
+            from probe_workspace import pane_steps
+            info["panes"] = pane_steps(hwnd, process.pid, args.out)
         if args.commit_actions and scenario == "log":
             from probe_commit import run_commit
             info["commit"] = run_commit(hwnd, process.pid, args.out, args.repo, env)
@@ -112,8 +115,9 @@ if __name__ == "__main__":
     parser.add_argument("--dock-actions", action="store_true")
     parser.add_argument("--maximize", action="store_true")
     parser.add_argument("--settle", type=float, default=2.0)
+    parser.add_argument("--pane-actions", action="store_true")
     args = parser.parse_args()
-    if sum((args.dock_actions, args.log_actions, args.commit_actions)) > 1:
+    if sum((args.dock_actions, args.log_actions, args.commit_actions, args.pane_actions)) > 1:
         parser.error("Use separate configurations for the dock and log workflows")
     if any(s != "controls" for s in args.scenarios) and (args.repo is None or not args.repo.is_dir()):
         parser.error("Repository scenarios require --repo")

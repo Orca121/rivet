@@ -27,7 +27,6 @@ pub(super) struct LogUi {
     pub(super) tree: bool,
     pub(super) files_open: bool,
     pub(super) summary_height: f32,
-    pub(super) summary_drag: Option<(f32, f32)>,
     pub(super) containing: Vec<String>,
     selected: Option<String>,
     containing_task: Option<gpui::Task<()>>,
@@ -178,7 +177,6 @@ impl RootView {
                 tree: true,
                 files_open: true,
                 summary_height: 220.0,
-                summary_drag: None,
                 containing: Vec::new(),
                 selected: None,
                 containing_task: None,
@@ -705,7 +703,7 @@ impl RootView {
         div()
             .flex()
             .flex_col()
-            .w(px(210.0))
+            .w(px(self.branch_width))
             .max_w(gpui::relative(0.29))
             .h_full()
             .flex_none()
@@ -799,15 +797,13 @@ impl RootView {
             .overflow_hidden()
             .bg(rgb(ui::panel()))
             .child(self.branch_column(ui, cx))
+            .when(ui.show_branches, |panel| {
+                panel.child(self.pane_split("split-branches", ui::SplitHandle::Branches, cx))
+            })
             .child(rows)
             .when(ui.show_details, |pane| {
-                pane.child(ui::splitter(
-                    "split-log-detail",
-                    ui::SplitHandle,
-                    cx.listener(|this, event, _, _| this.start_split(event)),
-                    cx.listener(|this, event: &gpui::DragMoveEvent<ui::SplitHandle>, _, cx| this.drag_split(&event.event, cx)),
-                ))
-                .child(self.log_details(ui, cx))
+                pane.child(self.pane_split("split-log-detail", ui::SplitHandle::Details, cx))
+                    .child(self.log_details(ui, cx))
             })
             .into_any_element()
     }
