@@ -52,6 +52,10 @@ impl LargeFile {
         self.bytes.len()
     }
 
+    pub(crate) fn as_utf8(&self) -> Option<&str> {
+        std::str::from_utf8(&self.bytes).ok()
+    }
+
     /// Number of addressable lines.
     pub fn line_count(&self) -> usize {
         let trailing_empty = self.line_starts.last() == Some(&self.bytes.len()) && !self.bytes.is_empty();

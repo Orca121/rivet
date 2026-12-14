@@ -1,4 +1,7 @@
-//! On-demand work tree directories and bounded, read-only previews.
+//! On-demand work tree directories, previews and text documents.
+
+mod document;
+pub use document::{Document, SaveError};
 
 use crate::LargeFile;
 use std::collections::{BTreeMap, BTreeSet};
@@ -73,6 +76,13 @@ fn checked(root: &Path, path: &Path) -> io::Result<(PathBuf, fs::Metadata)> {
         };
         if name.eq_ignore_ascii_case(std::ffi::OsStr::new(".git")) {
             return Err(invalid_path());
+        }
+        #[cfg(windows)]
+        {
+            let part = name.to_string_lossy();
+            if part.contains(':') || part.ends_with(['.', ' ']) || part.eq_ignore_ascii_case("git~1") {
+                return Err(invalid_path());
+            }
         }
         full.push(name);
         let meta = fs::symlink_metadata(&full)?;
@@ -264,6 +274,94 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    fn open_text(root: &TempDir, data: &[u8]) -> Option<Document> {
+        let path = Path::new("示例.txt");
+        fs::write(root.0.join(path), data).unwrap();
+        Document::from_preview(&root.0, path, &preview(&root.0, path).unwrap())
+    }
+
+    #[test]
+    fn m5_project_document_preserves_bom_line_endings_and_final_newlines() {
+        let root = TempDir::new();
+        let file = root.0.join("示例.txt");
+        for (raw, text, suffix, crlf) in [
+            ("\u{feff}A\r\nB\r\n", "A\nB\n", "中\r\n", true),
+            ("A\r\nB", "A\nB", "中\r\n", true),
+            ("", "", "中\n", false),
+            ("\u{feff}\u{feff}字\n", "\u{feff}字\n", "中\n", false),
+            ("A\n", "A\n", "中\n", false),
+        ] {
+            let doc = open_text(&root, raw.as_bytes()).unwrap();
+            assert_eq!(doc.text(), text);
+            assert_eq!(doc.crlf(), crlf);
+            assert_eq!(doc.bom(), raw.starts_with('\u{feff}'));
+            let doc = doc.save(&format!("{text}中\n")).unwrap();
+            assert_eq!(fs::read_to_string(&file).unwrap(), format!("{raw}{suffix}"));
+            doc.save(text).unwrap();
+            assert_eq!(fs::read_to_string(&file).unwrap(), raw);
+        }
+    }
+
+    #[test]
+    fn m5_project_document_rejects_changed_removed_and_read_only_files() {
+        let root = TempDir::new();
+        let file = root.0.join("示例.txt");
+        let doc = open_text(&root, b"first").unwrap();
+        fs::write(&file, "other").unwrap();
+        assert!(matches!(doc.save("mine"), Err(SaveError::Changed)));
+        assert_eq!(fs::read_to_string(&file).unwrap(), "other");
+        assert_eq!(fs::read_dir(&root.0).unwrap().count(), 1);
+        fs::remove_file(&file).unwrap();
+        assert!(doc.save("mine").is_err());
+        assert!(!file.exists());
+        fs::write(&file, "first").unwrap();
+        let original = fs::metadata(&file).unwrap().permissions();
+        let mut permissions = original.clone();
+        permissions.set_readonly(true);
+        fs::set_permissions(&file, permissions).unwrap();
+        let result = doc.save("mine");
+        fs::set_permissions(&file, original).unwrap();
+        assert!(result.is_err());
+        assert_eq!(fs::read_to_string(&file).unwrap(), "first");
+    }
+
+    #[test]
+    fn m5_project_document_does_not_edit_lossy_or_partial_previews() {
+        let root = TempDir::new();
+        for data in [
+            b"one\r\ntwo\n".as_slice(),
+            b"a\rb",
+            b"\xff",
+            b"a\0b",
+            &vec![b'a'; PREVIEW_LIMIT + 1],
+        ] {
+            assert!(open_text(&root, data).is_none());
+        }
+        let doc = open_text(&root, b"one\r\n").unwrap();
+        assert!(matches!(doc.save("a\0b"), Err(SaveError::InvalidText)));
+        assert!(matches!(doc.save(&"\n".repeat(PREVIEW_LIMIT)), Err(SaveError::TooLarge)));
+        assert_eq!(fs::read(root.0.join("示例.txt")).unwrap(), b"one\r\n");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn m5_project_document_preserves_mode_and_refuses_links() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let root = TempDir::new();
+        let file = root.0.join("示例.txt");
+        let doc = open_text(&root, b"one").unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o750)).unwrap();
+        let doc = doc.save("two").unwrap();
+        assert_eq!(fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o750);
+        let other = root.0.join("other");
+        fs::hard_link(&file, &other).unwrap();
+        assert!(doc.save("three").is_err());
+        fs::remove_file(&file).unwrap();
+        symlink(&other, &file).unwrap();
+        assert!(doc.save("three").is_err());
+        assert_eq!(fs::read(&other).unwrap(), b"two");
     }
 
     #[test]
