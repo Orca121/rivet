@@ -87,7 +87,7 @@ def exercise(exe, out, theme, root):
                 if sum(delta.histogram()[20:]) < 250:
                     raise RuntimeError(f"Result editor did not change after {after}")
 
-        click(hwnd, 130, 117)
+        click(hwnd, 130, 159)
         time.sleep(1)
         record("conflict")
         click(hwnd, 95, height - 58)
@@ -99,7 +99,7 @@ def exercise(exe, out, theme, root):
         check_result_change("left", "cancelled")
         if path.read_bytes() != original or git("ls-files", "-u") != stages:
             raise RuntimeError("Cancel changed the file or index")
-        click(hwnd, 130, 117)
+        click(hwnd, 130, 159)
         time.sleep(1)
         click(hwnd, 211, height - 58)
         record("right")

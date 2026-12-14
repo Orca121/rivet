@@ -191,6 +191,58 @@ pub fn unstage_path(repo: &Path, path: &str) -> Result<(), String> {
     git_ok(repo, &["restore", "--staged", "--", path])
 }
 
+/// Change the index for exactly the paths checked in the Commit tree.
+pub fn set_paths_staged(repo: &Path, paths: &[&str], staged: bool) -> Result<(), String> {
+    if paths.is_empty()
+        || paths.iter().any(|path| {
+            path.is_empty()
+                || path.contains('\0')
+                || !Path::new(path)
+                    .components()
+                    .all(|part| matches!(part, std::path::Component::Normal(_)))
+        })
+    {
+        return Err("Expected a list of relative file names".into());
+    }
+    let mut command = Command::new("git");
+    command
+        .arg("-C")
+        .arg(repo)
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .arg("--literal-pathspecs");
+    if staged {
+        command.arg("add");
+    } else {
+        command.args(["reset", "-q"]);
+    }
+    let mut child = command
+        .args(["--pathspec-from-file=-", "--pathspec-file-nul"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    let mut input = child.stdin.take().ok_or("Git has no input pipe")?;
+    let (written, output) = std::thread::scope(|scope| {
+        let writer = scope.spawn(move || -> std::io::Result<()> {
+            use std::io::Write;
+            let mut buf = std::io::BufWriter::new(&mut input);
+            for path in paths {
+                buf.write_all(path.as_bytes())?;
+                buf.write_all(&[0])?;
+            }
+            buf.flush()
+        });
+        let output = child.wait_with_output();
+        (writer.join(), output)
+    });
+    let output = output.map_err(|e| e.to_string())?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).trim().to_owned());
+    }
+    written.map_err(|_| "Git input writer failed")?.map_err(|e| e.to_string())
+}
+
 /// Apply a unified diff to the index with `git apply --cached`.
 ///
 /// This is the line/hunk staging path: the caller builds a patch that covers
@@ -238,7 +290,10 @@ pub fn worktree_unified_diff(repo: &Path, path: &str) -> Result<String, String> 
     if path.is_empty() || path.starts_with('-') {
         return Err("path must be a non-empty relative path".to_string());
     }
-    git_stdout(repo, &["diff", "--no-ext-diff", "--no-color", "HEAD", "--", path])
+    git_stdout(
+        repo,
+        &["--literal-pathspecs", "diff", "--no-ext-diff", "--no-color", "HEAD", "--", path],
+    )
 }
 
 /// Read the index to work-tree diff for one path as unified diff text.
@@ -1457,6 +1512,25 @@ mod tests {
 
     fn numbered_lines(count: usize) -> String {
         (1..=count).map(|index| format!("line{index}\n")).collect()
+    }
+
+    #[test]
+    fn m3_change_group_checks_literal_paths_without_touching_other_files() {
+        let repo = TempRepo::new("change_group");
+        let root = repo.path();
+        for name in ["[x].txt", "x.txt", "-leading", "space file"] {
+            fs::write(root.join(name), "new\n").unwrap();
+        }
+        let paths = ["[x].txt", "-leading", "space file"];
+        set_paths_staged(root, &paths, true).unwrap();
+        let staged = git_stdout(root, &["diff", "--cached", "--name-only"]).unwrap();
+        assert!(staged.lines().any(|s| s == "[x].txt"));
+        assert!(!staged.lines().any(|s| s == "x.txt"));
+        set_paths_staged(root, &paths, false).unwrap();
+        assert!(git_stdout(root, &["diff", "--cached", "--name-only"]).unwrap().trim().is_empty());
+        assert_eq!(fs::read_to_string(root.join("space file")).unwrap(), "new\n");
+        assert!(set_paths_staged(root, &[], false).is_err());
+        assert!(set_paths_staged(root, &["../outside"], true).is_err());
     }
 
     #[test]

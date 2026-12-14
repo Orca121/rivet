@@ -13,7 +13,7 @@ pub(super) struct SideRow {
     source: usize,
 }
 
-fn rows(page: &RowPage, unified: bool) -> Vec<SideRow> {
+pub(super) fn rows(page: &RowPage, unified: bool) -> Vec<SideRow> {
     let mut result = Vec::new();
     let mut i = 0;
     while i < page.len() {
@@ -99,7 +99,7 @@ fn code(text: &str, changed: bool, added: bool) -> impl IntoElement {
         .child(text.to_owned())
 }
 
-fn render_row(row: &SideRow, unified: bool) -> impl IntoElement {
+pub(super) fn render_row(row: &SideRow, unified: bool) -> impl IntoElement {
     let line = div()
         .flex()
         .w_full()

@@ -29,6 +29,7 @@ use std::process::Command;
 use std::rc::Rc;
 use std::time::Instant;
 
+mod changes;
 mod commit;
 mod commit_diff;
 mod conflict_editor;
@@ -494,7 +495,7 @@ fn main() {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 #[cfg(target_os = "windows")]
                 titlebar: Some(gpui::TitlebarOptions {
-                    title: Some("Rebased".into()),
+                    title: Some("Rivet".into()),
                     appears_transparent: true,
                     ..Default::default()
                 }),
@@ -503,7 +504,7 @@ fn main() {
             move |window, cx| {
                 let view = cx.new(|cx| RootView::new(session_marker.clone(), startup_note, restore_recent, cx));
                 let focus = view.read(cx).focus_handle.clone();
-                window.set_window_title("Rebased");
+                window.set_window_title("Rivet");
                 window.focus(&focus, cx);
                 cx.new(|cx| gpui::component::Root::new(view, window, cx))
             },
@@ -621,7 +622,6 @@ struct RootView {
     import_backup: bool,
     log_detail_width: f32,
     branch_width: f32,
-    untracked_height: f32,
     message_height: f32,
     drag_split: Option<(ui::SplitHandle, f32, f32)>,
     detail_expanded: HashSet<String>,
@@ -659,7 +659,6 @@ struct RootView {
     multi_note: Option<String>,
     focus_handle: FocusHandle,
     status_scroll: UniformListScrollHandle,
-    untracked_scroll: UniformListScrollHandle,
     diff_scroll: UniformListScrollHandle,
     unified_diff: bool,
     write_diff_scroll: UniformListScrollHandle,
@@ -681,6 +680,7 @@ struct GitPanel {
     status: Vec<StatusEntry>,
     status_changes: Vec<usize>,
     status_untracked: Vec<usize>,
+    changes: changes::ChangeList,
     change_rows: Vec<ChangeRow>,
     untracked_rows: Vec<ChangeRow>,
     expanded_change_dirs: HashSet<String>,
@@ -793,6 +793,7 @@ impl GitPanel {
             status: Vec::new(),
             status_changes: Vec::new(),
             status_untracked: Vec::new(),
+            changes: changes::ChangeList::default(),
             change_rows: Vec::new(),
             untracked_rows: Vec::new(),
             expanded_change_dirs: HashSet::new(),
@@ -1870,11 +1871,6 @@ impl GitPanel {
         self.rebuild_change_tree();
     }
 
-    fn rebuild_change_tree(&mut self) {
-        self.change_rows = build_change_rows(&self.status, &self.status_changes, &self.expanded_change_dirs);
-        self.untracked_rows = build_change_rows(&self.status, &self.status_untracked, &self.expanded_untracked_dirs);
-    }
-
     fn toggle_change_dir(&mut self, path: &str, untracked: bool) {
         let set = if untracked {
             &mut self.expanded_untracked_dirs
@@ -1885,27 +1881,6 @@ impl GitPanel {
             set.insert(path.to_string());
         }
         self.rebuild_change_tree();
-    }
-
-    fn toggle_staged(&mut self, index: usize) {
-        let Some(entry) = self.status.get(index).cloned() else {
-            return;
-        };
-        let Some(session) = self.session.clone() else {
-            return;
-        };
-        let result = if entry.index == '?' || entry.worktree == '?' {
-            session.stage_path(&entry.path, false)
-        } else if entry.index != ' ' {
-            session.unstage_path(&entry.path)
-        } else {
-            session.stage_path(&entry.path, false)
-        };
-        self.last_write_note = Some(match result {
-            Ok(()) => format!("index: {}", entry.path),
-            Err(error) => format!("index {}: {error}", entry.path),
-        });
-        self.refresh();
     }
 
     fn refresh(&mut self) {
@@ -2651,8 +2626,7 @@ impl RootView {
             settings_selected: 0,
             log_detail_width: 394.0,
             branch_width: 210.,
-            untracked_height: 110.,
-            message_height: 96.,
+            message_height: 212.,
             drag_split: None,
             detail_expanded: HashSet::new(),
             detail_selected: None,
@@ -2693,7 +2667,6 @@ impl RootView {
             multi_note: None,
             focus_handle: cx.focus_handle(),
             status_scroll: UniformListScrollHandle::new(),
-            untracked_scroll: UniformListScrollHandle::new(),
             diff_scroll: UniformListScrollHandle::new(),
             unified_diff: false,
             write_diff_scroll: UniformListScrollHandle::new(),
@@ -2719,14 +2692,13 @@ impl RootView {
 
     fn pane_split(&self, id: &'static str, pane: ui::SplitHandle, cx: &mut Context<Self>) -> gpui::AnyElement {
         use ui::SplitHandle::*;
-        let vertical = matches!(pane, Summary | Message | Untracked);
+        let vertical = matches!(pane, Summary | Message);
         let start = cx.listener(move |this, event: &MouseDownEvent, _, _| {
             let size = match pane {
                 Summary => this.log_ui.as_ref().map_or(220., |ui| ui.summary_height),
                 Details => this.log_detail_width,
                 Branches => this.branch_width,
                 Message => this.message_height,
-                Untracked => this.untracked_height,
             };
             let pos = if vertical { event.position.y } else { event.position.x };
             this.drag_split = Some((pane, pos.into(), size));
@@ -2746,7 +2718,6 @@ impl RootView {
                 }
                 Details => this.log_detail_width = (size + delta).clamp(210., 800.),
                 Branches => this.branch_width = (size - delta).clamp(124., 520.),
-                Untracked => this.untracked_height = (size + delta).clamp(24., 520.),
                 Message => this.message_height = (size + delta).clamp(54., 360.),
             }
             cx.notify();
@@ -2976,7 +2947,7 @@ impl RootView {
         if self.shell_shortcut(event, window, cx) {
             return;
         }
-        if self.input.is_none() && self.project_key(event, window, cx) {
+        if self.input.is_none() && (self.project_key(event, window, cx) || self.changes_key(event, window, cx)) {
             cx.stop_propagation();
             return;
         }
@@ -4275,280 +4246,6 @@ impl RootView {
         cx.notify();
     }
 
-    fn commit_pane(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let changes = uniform_list(
-            "workspace-changes",
-            self.git.change_rows.len(),
-            cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
-                range
-                    .map(|position| {
-                        let row = this.git.change_rows[position].clone();
-                        match row {
-                            ChangeRow::Dir { path, name, depth, count } => {
-                                let expanded = this.git.expanded_change_dirs.contains(&path);
-                                div()
-                                    .id(SharedString::from(format!("change-dir-{path}")))
-                                    .flex()
-                                    .items_center()
-                                    .gap_1()
-                                    .h(px(ui::metrics::TREE_ROW))
-                                    .pl(px(depth as f32 * 12.0 + 8.0))
-                                    .pr_2()
-                                    .cursor_pointer()
-                                    .text_size(px(ui::metrics::BODY))
-                                    .text_color(rgb(ui::fg()))
-                                    .child(if expanded { "▾" } else { "▸" })
-                                    .child(name)
-                                    .child(div().text_color(rgb(ui::muted())).child(format!("{count}")))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.git.toggle_change_dir(&path, false);
-                                        cx.notify();
-                                    }))
-                            }
-                            ChangeRow::File { index, name, depth } => {
-                                let entry = &this.git.status[index];
-                                let selected = this.git.status_selected == Some(index);
-                                if entry.is_unmerged() {
-                                    let path = entry.path.clone();
-                                    return div()
-                                        .id(SharedString::from(format!("conflict-{index}")))
-                                        .flex()
-                                        .items_center()
-                                        .gap_2()
-                                        .py_1()
-                                        .pl(px(depth as f32 * 12.0 + 8.0))
-                                        .pr_2()
-                                        .cursor_pointer()
-                                        .text_size(px(ui::metrics::BODY))
-                                        .text_color(rgb(ui::error()))
-                                        .hover(|el| el.bg(rgb(ui::hover())))
-                                        .child(div().flex_1().truncate().child(name))
-                                        .child(div().text_color(rgb(ui::accent())).child(ui::message("merge.open")))
-                                        .on_click(cx.listener(move |this, _, _, cx| this.open_conflict_path(path.clone(), cx)));
-                                }
-                                let color = if entry.index == 'D' || entry.worktree == 'D' {
-                                    rgb(ui::error())
-                                } else {
-                                    rgb(ui::fg())
-                                };
-                                div()
-                                    .id(SharedString::from(format!("workspace-change-{index}")))
-                                    .flex()
-                                    .items_center()
-                                    .gap_2()
-                                    .h(px(ui::metrics::TREE_ROW))
-                                    .pl(px(depth as f32 * 12.0 + 8.0))
-                                    .pr_2()
-                                    .cursor_pointer()
-                                    .bg(if selected { rgb(ui::selection()) } else { rgb(ui::panel()) })
-                                    .text_size(px(ui::metrics::BODY))
-                                    .text_color(color)
-                                    .child(
-                                        div()
-                                            .id(SharedString::from(format!("check-change-{index}")))
-                                            .cursor_pointer()
-                                            .child(ui::checkbox(entry.index != ' ' && entry.index != '?'))
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                this.git.toggle_staged(index);
-                                                cx.notify();
-                                            })),
-                                    )
-                                    .child(name)
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.git.status_selected = Some(index);
-                                        cx.notify();
-                                    }))
-                            }
-                        }
-                    })
-                    .collect::<Vec<_>>()
-            }),
-        )
-        .track_scroll(&self.status_scroll)
-        .h_full();
-        let untracked = uniform_list(
-            "workspace-untracked",
-            self.git.untracked_rows.len(),
-            cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
-                range
-                    .map(|position| {
-                        let row = this.git.untracked_rows[position].clone();
-                        match row {
-                            ChangeRow::Dir { path, name, depth, count } => {
-                                let expanded = this.git.expanded_untracked_dirs.contains(&path);
-                                div()
-                                    .id(SharedString::from(format!("untracked-dir-{path}")))
-                                    .flex()
-                                    .items_center()
-                                    .gap_1()
-                                    .h(px(ui::metrics::TREE_ROW))
-                                    .pl(px(depth as f32 * 12.0 + 8.0))
-                                    .pr_2()
-                                    .cursor_pointer()
-                                    .text_size(px(ui::metrics::BODY))
-                                    .text_color(rgb(ui::fg()))
-                                    .child(if expanded { "▾" } else { "▸" })
-                                    .child(name)
-                                    .child(div().text_color(rgb(ui::muted())).child(format!("{count}")))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.git.toggle_change_dir(&path, true);
-                                        cx.notify();
-                                    }))
-                            }
-                            ChangeRow::File { index, name, depth } => {
-                                let selected = this.git.status_selected == Some(index);
-                                div()
-                                    .id(SharedString::from(format!("workspace-untracked-{index}")))
-                                    .flex()
-                                    .items_center()
-                                    .gap_2()
-                                    .h(px(ui::metrics::TREE_ROW))
-                                    .pl(px(depth as f32 * 12.0 + 8.0))
-                                    .pr_2()
-                                    .cursor_pointer()
-                                    .bg(if selected { rgb(ui::selection()) } else { rgb(ui::panel()) })
-                                    .text_size(px(ui::metrics::BODY))
-                                    .text_color(rgb(ui::success()))
-                                    .child(
-                                        div()
-                                            .id(SharedString::from(format!("check-untracked-{index}")))
-                                            .cursor_pointer()
-                                            .child(ui::checkbox(
-                                                this.git.status[index].index != ' ' && this.git.status[index].index != '?',
-                                            ))
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                this.git.toggle_staged(index);
-                                                cx.notify();
-                                            })),
-                                    )
-                                    .child(name)
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.git.status_selected = Some(index);
-                                        cx.notify();
-                                    }))
-                            }
-                        }
-                    })
-                    .collect::<Vec<_>>()
-            }),
-        )
-        .track_scroll(&self.untracked_scroll)
-        .h_full();
-
-        div()
-            .flex()
-            .flex_col()
-            .w_full()
-            .min_w_0()
-            .h_full()
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, window, cx| {
-                    this.log_focused = false;
-                    this.surface = Surface::Status;
-                    window.focus(&this.focus_handle, cx);
-                }),
-            )
-            .bg(rgb(ui::panel()))
-            .child(ui::separator(true))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_hidden()
-                    .child(
-                        div()
-                            .px_2()
-                            .py_1()
-                            .text_size(px(ui::metrics::BODY))
-                            .text_color(rgb(ui::muted()))
-                            .child(format!("Changes {}", self.git.status_changes.len())),
-                    )
-                    .child(div().flex_1().min_h_0().child(changes))
-                    .child(self.pane_split("split-untracked", ui::SplitHandle::Untracked, cx))
-                    .child(
-                        div()
-                            .px_2()
-                            .py_1()
-                            .text_size(px(ui::metrics::BODY))
-                            .text_color(rgb(ui::muted()))
-                            .child(format!("Unversioned Files {}", self.git.status_untracked.len())),
-                    )
-                    .child(
-                        div()
-                            .h(px(self.untracked_height))
-                            .max_h(gpui::relative(0.5))
-                            .flex_none()
-                            .min_h_0()
-                            .child(untracked),
-                    ),
-            )
-            .child(self.pane_split("split-message", ui::SplitHandle::Message, cx))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .px_2()
-                    .py_1()
-                    .text_size(px(ui::metrics::BODY))
-                    .text_color(rgb(ui::muted()))
-                    .id("workspace-amend")
-                    .gap_1()
-                    .cursor_pointer()
-                    .child(ui::checkbox(self.git.amend.is_some()))
-                    .child(commit::label("amend"))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.toggle_commit_amend(cx);
-                    })),
-            )
-            .child(self.commit_message_field(cx))
-            .child(self.remote_controls(cx))
-            .when(self.git.remote_review.is_none() && !self.git.remote_running, |panel| {
-                panel.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .px_2()
-                        .pb_2()
-                        .child(
-                            ui::button(
-                                "workspace-commit-button",
-                                if self.git.amend.is_some() {
-                                    commit::label("amend.action")
-                                } else {
-                                    "Commit"
-                                },
-                                true,
-                            )
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.input = None;
-                                this.git.submit_index(false);
-                                cx.notify();
-                            })),
-                        )
-                        .child(
-                            ui::button(
-                                "workspace-commit-push",
-                                if self.git.amend.is_some() {
-                                    commit::label("amend.push")
-                                } else {
-                                    "Commit and Push…"
-                                },
-                                false,
-                            )
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.input = None;
-                                this.git.submit_index(true);
-                                cx.notify();
-                            })),
-                        ),
-                )
-            })
-    }
-
     fn git_console_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let note = self.git.last_write_note.clone().unwrap_or_else(|| "no command yet".to_string());
         let branch = self
@@ -4813,7 +4510,7 @@ impl RootView {
                         .items_center()
                         .gap_2()
                         .child(ui::logo(32.0))
-                        .child(div().text_lg().child("Rebased")),
+                        .child(div().text_lg().child("Rivet")),
                 )
                 .child(div().text_sm().text_color(rgb(ui::fg())).child(
                     "Open a recent repository. Up/Down selects, Enter opens. o opens a path. c clones a URL into a chosen directory.",

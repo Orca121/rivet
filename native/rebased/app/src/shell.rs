@@ -140,7 +140,7 @@ impl RootView {
             .repo_path
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "Rebased".to_string());
+            .unwrap_or_else(|| "Rivet".to_string());
         let badge = div()
             .size(px(m::STRIPE_ICON))
             .flex_none()
@@ -256,9 +256,9 @@ impl RootView {
                 linear_color_stop(rgb(tint), 0.),
                 linear_color_stop(rgb(p.chrome), 0.5),
             ))
-            .child(div().w(px(m::STRIPE)).flex().justify_center().child(ui::logo(18.0)))
+            .child(div().w(px(m::STRIPE)).flex().justify_center().child(ui::logo(16.0)))
             .child(self.main_menu(cx))
-            .child(div().w(px(14.0)))
+            .child(div().w(px(19.0)))
             .child(self.project_selector(cx))
             .child(
                 ui::action("update-project", "icons/update.svg", tr("pull"), false)
@@ -323,7 +323,7 @@ impl RootView {
                 ui::stripe_button("icons/commit@20x20.svg", tr("commit"), commit)
                     .on_click(cx.listener(|this, _, window, cx| this.toggle_commit(window, cx))),
             )
-            .child(div().w(px(24.0)).h(px(1.0)).bg(rgb(ui::palette().outline)))
+            .child(div().my(px(5.)).w(px(24.0)).h(px(1.0)).bg(rgb(ui::palette().outline)))
             .child(
                 ui::stripe_button(
                     "icons/project@20x20.svg",

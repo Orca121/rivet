@@ -122,7 +122,7 @@ def exercise(exe, out, theme, root):
             return group["children"][group["info"]["tabs"]["active_index"]]["panel_name"]
 
         frame("start")
-        click(hwnd, 20, 103)
+        click(hwnd, 20, 112)
         opened = frame("tree")
         if active(opened, "left_dock") != "RivetProject" or opened["left_dock"]["size"] != 380:
             raise RuntimeError(f"Failed to upgrade existing layout {opened}")
@@ -143,15 +143,15 @@ def exercise(exe, out, theme, root):
         key(hwnd, 0x25)
         key(hwnd, 0x25)
         frame("collapsed")
-        click(hwnd, 140, 143, twice=True)
+        click(hwnd, 140, 148, twice=True)
         frame("reopened")
-        click(hwnd, 146, 191, twice=True)
+        click(hwnd, 146, 196, twice=True)
         frame("local")
-        click(hwnd, 20, 103)
+        click(hwnd, 20, 112)
         hidden = frame("hidden")
         if hidden["left_dock"]["open"] or active(hidden, "center") != "RivetFile":
             raise RuntimeError("Hiding Project hid the editor")
-        click(hwnd, 20, 103)
+        click(hwnd, 20, 112)
         drag(hwnd, (418, 310), (469, 310))
         resized = frame("resized")
         result["width"] = resized["left_dock"]["size"]

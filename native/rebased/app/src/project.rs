@@ -24,6 +24,7 @@ pub(super) struct ProjectView {
     scroll: UniformListScrollHandle,
     lines: UniformListScrollHandle,
     pub(super) file: Option<PathBuf>,
+    pub(super) diff: Option<rebased_core::RowPage>,
     content: Option<Result<Preview, String>>,
     return_to_diff: bool,
     line: usize,
@@ -117,7 +118,13 @@ impl RootView {
             self.scan_project(true, cx);
         }
         if let Some(file) = self.project.file.clone() {
-            self.read_project_file(file, cx);
+            if self.project.diff.is_some() {
+                if let Some(path) = git_path(&file) {
+                    self.read_change_diff(path, cx);
+                }
+            } else {
+                self.read_project_file(file, cx);
+            }
         }
     }
 
@@ -177,6 +184,7 @@ impl RootView {
 
     fn read_project_file(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let repo = self.git.repo_path.clone();
+        self.project.diff = None;
         self.project.file = Some(path.clone());
         self.project.content = None;
         self.project.read = Some(cx.spawn(async move |owner, cx| {
@@ -198,6 +206,7 @@ impl RootView {
 
     pub(super) fn close_project_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.project.read = None;
+        self.project.diff = None;
         self.project.file = None;
         self.project.content = None;
         let previous = if self.project.return_to_diff || self.log_layout == LogLayout::ToolWindow {
@@ -365,17 +374,7 @@ impl RootView {
             relative
                 .as_ref()
                 .and_then(|key| self.git.status.iter().find(|s| &s.path == key))
-                .map_or(p.fg, |s| {
-                    if s.is_unmerged() || s.index == '?' {
-                        p.error
-                    } else if s.index == 'A' {
-                        p.success
-                    } else if p == ui::Palette::DARK {
-                        0x69a6fa
-                    } else {
-                        0x185dcc
-                    }
-                })
+                .map_or(p.fg, ui::status_color)
         };
         let tip = error.map_or_else(|| full.clone(), |reason| format!("{full}\n{reason}"));
         let action = cx.weak_entity();
@@ -406,9 +405,9 @@ impl RootView {
             .h(px(m::TREE_ROW))
             .w_full()
             .rounded(px(4.))
-            .pl(px(4. + depth as f32 * 16.))
+            .pl(px(depth as f32 * 19.))
             .pr_1()
-            .gap(px(4.))
+            .gap_0()
             .overflow_hidden()
             .text_size(px(m::BODY))
             .text_color(rgb(color))
@@ -420,19 +419,18 @@ impl RootView {
                 }))
             })
             .when(!selected, |el| el.hover(move |s| s.bg(rgb(p.hover))))
-            .child(toggle)
-            .child(ui::icon(if root {
-                "icons/project.svg"
-            } else if folder {
-                "icons/folder.svg"
-            } else {
-                "icons/file.svg"
-            }))
+            .child(div().w(px(21.)).flex_none().child(toggle))
+            .child(
+                div()
+                    .w(px(19.))
+                    .flex_none()
+                    .child(if folder { ui::folder() } else { ui::file_type(&name) }),
+            )
             .child(
                 div()
                     .truncate()
                     .when(root, |el| {
-                        el.flex_none().max_w(gpui::relative(0.65)).font_weight(gpui::FontWeight::SEMIBOLD)
+                        el.flex_none().max_w(gpui::relative(0.65)).font_weight(gpui::FontWeight::BOLD)
                     })
                     .child(name),
             )
@@ -444,7 +442,9 @@ impl RootView {
                         .truncate()
                         .text_size(px(m::SMALL))
                         .text_color(rgb(p.muted))
-                        .child(self.git.repo_path.parent().unwrap_or(Path::new("")).to_string_lossy().into_owned()),
+                        .ml(px(6.))
+                        .text_color(rgb(ui::secondary()))
+                        .child(self.git.repo_path.to_string_lossy().into_owned()),
                 )
             })
             .when(entry.kind == EntryKind::Link, |el| {
@@ -530,8 +530,8 @@ impl RootView {
             .flex()
             .flex_col()
             .min_h_0()
-            .pt(px(3.))
-            .px(px(5.))
+            .pt(px(4.))
+            .px(px(12.))
             .bg(rgb(ui::panel()))
             .font_family(ui::FONT_UI)
             .text_size(px(m::BODY))
@@ -573,7 +573,97 @@ impl RootView {
             .into_any_element()
     }
 
+    pub(super) fn open_change_diff(&mut self, path: String, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.panel_visible(WorkspacePanelKind::File, cx) {
+            self.project.return_to_diff = self.panel_visible(WorkspacePanelKind::Diff, cx);
+        }
+        self.project.lines = UniformListScrollHandle::new();
+        self.read_change_diff(path, cx);
+        self.workspace_selected(WorkspacePanelKind::File, window, cx);
+    }
+
+    fn read_change_diff(&mut self, path: String, cx: &mut Context<Self>) {
+        self.project.file = Some(path.clone().into());
+        self.project.content = None;
+        self.project.diff = None;
+        let root = self.git.repo_path.clone();
+        self.project.read = Some(cx.spawn(async move |owner, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { rebased_core::worktree_unified_diff(&root, &path).map(|patch| paged_rows(&patch, 0, usize::MAX)) })
+                .await;
+            let _ = owner.update(cx, |this, cx| {
+                match result {
+                    Ok(page) => this.project.diff = Some(page),
+                    Err(reason) => this.project.content = Some(Err(reason)),
+                }
+                this.project.read = None;
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    fn change_diff_panel(&self, page: &rebased_core::RowPage, cx: &mut Context<Self>) -> AnyElement {
+        let unified = self.unified_diff;
+        let rows = commit_diff::rows(page, unified);
+        let mut toolbar = div().flex().items_center().gap_1().h(px(m::ACTION_BAR)).px_3().flex_none().child(
+            div()
+                .flex_1()
+                .truncate()
+                .child(self.project.file.as_deref().unwrap_or(Path::new("")).to_string_lossy().into_owned()),
+        );
+        for mode in [false, true] {
+            let label = if mode { "diff.unified" } else { "diff.split" };
+            toolbar = toolbar.child(
+                ui::interactive(label)
+                    .px_2()
+                    .h(px(28.))
+                    .when(unified == mode, |el| el.bg(rgb(ui::selection_dim())))
+                    .child(tr(label))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.unified_diff = mode;
+                        cx.notify();
+                    })),
+            );
+        }
+        div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .min_w_0()
+            .min_h_0()
+            .child(toolbar)
+            .child(
+                div()
+                    .flex()
+                    .text_color(rgb(ui::muted()))
+                    .h(px(28.))
+                    .flex_none()
+                    .child(div().flex_1().pl_3().child(tr("changes.head")))
+                    .child(div().flex_1().pl_3().child(tr("changes.working"))),
+            )
+            .when(rows.is_empty(), |el| el.child(div().p_3().child(tr("diff.empty"))))
+            .child(
+                uniform_list(
+                    "changes-diff",
+                    rows.len(),
+                    cx.processor(move |_, range: std::ops::Range<usize>, _, _| {
+                        range.map(|i| commit_diff::render_row(&rows[i], unified)).collect::<Vec<_>>()
+                    }),
+                )
+                .track_scroll(&self.project.lines)
+                .flex_1()
+                .min_h_0()
+                .w_full(),
+            )
+            .into_any_element()
+    }
+
     pub(super) fn project_file_panel(&self, cx: &mut Context<Self>) -> AnyElement {
+        if let Some(page) = &self.project.diff {
+            return self.change_diff_panel(page, cx);
+        }
         let p = ui::palette();
         let view = &self.project;
         let container = div()

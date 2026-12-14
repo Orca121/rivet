@@ -169,13 +169,21 @@ impl TabGroupRenderer for Tabs {
                 continue;
             }
             let tool = placement.is_some_and(|p| p != DockPlacement::Center);
-            let single = tool && group.panels().len() == 1;
+            let side_tools = tool
+                && group
+                    .panels()
+                    .iter()
+                    .all(|p| matches!(p.panel_name(cx), "RivetCommit" | "RivetProject"));
+            if side_tools && !active {
+                continue;
+            }
+            let single = tool && (side_tools || group.panels().len() == 1);
             let owner = self.root.clone();
             let select = group.clone();
             let zoom = group.clone();
             let drop_here = group.clone();
             let title = kind.label();
-            let label = if is_file {
+            let mut label = if is_file {
                 root.as_ref()
                     .and_then(|r| {
                         r.read(cx)
@@ -203,15 +211,18 @@ impl TabGroupRenderer for Tabs {
             } else {
                 title.to_string()
             };
+            if is_file && root.as_ref().is_some_and(|r| r.read(cx).project.diff.is_some()) {
+                label = format!("{}: {}", tr("commit"), label);
+            }
             let close = self.root.clone();
             let tab = ui::interactive(("workspace-tab", ix))
                 .h(px(28.0))
                 .px(px(7.0))
                 .gap(px(5.0))
                 .when(active && !single, |el| {
-                    el.bg(rgb(ui::selection_dim())).border_color(rgb(ui::selection()))
+                    el.bg(rgb(ui::chrome())).border_color(rgb(ui::palette().outline))
                 })
-                .when(single, |el| el.font_weight(gpui::FontWeight::SEMIBOLD))
+                .when(single, |el| el.font_weight(gpui::FontWeight::BOLD))
                 .when(!tool, |el| {
                     el.child(ui::icon(match kind {
                         WorkspacePanelKind::Project => "icons/project.svg",

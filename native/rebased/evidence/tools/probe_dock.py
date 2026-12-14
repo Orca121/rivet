@@ -24,7 +24,7 @@ def window_for(pid, expected_title="Rebased"):
         if owner.value == pid and user.IsWindowVisible(hwnd):
             title = ctypes.create_unicode_buffer(256)
             user.GetWindowTextW(hwnd, title, len(title))
-            if title.value == expected_title:
+            if title.value == expected_title or (expected_title == "Rebased" and title.value == "Rivet"):
                 found.append(hwnd)
         return True
 

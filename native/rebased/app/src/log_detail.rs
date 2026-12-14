@@ -333,7 +333,13 @@ impl RootView {
             .flex_col()
             .flex_none()
             .w(px(self.log_detail_width))
-            .max_w(gpui::relative(0.39))
+            .max_w(gpui::relative(
+                if self.panel_visible(WorkspacePanelKind::Commit, cx) || self.panel_visible(WorkspacePanelKind::Project, cx) {
+                    0.29
+                } else {
+                    0.39
+                },
+            ))
             .h_full()
             .min_h_0()
             .min_w_0()

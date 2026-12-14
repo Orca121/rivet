@@ -192,8 +192,8 @@ impl RootView {
     pub(super) fn commit_message_field(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let mut field = div()
             .id("workspace-commit-message")
-            .mx_2()
-            .mb_2()
+            .mx(px(12.))
+            .mb(px(10.))
             .flex_none()
             .min_w_0()
             .on_mouse_down(
@@ -209,7 +209,9 @@ impl RootView {
                 Textarea::new(&editor.state)
                     .aria_label(label("message"))
                     .h(px(self.message_height))
-                    .text_size(px(ui::metrics::BODY)),
+                    .font_family(ui::FONT_MONO)
+                    .text_size(px(13.))
+                    .bg(rgb(ui::panel())),
             );
         }
         field

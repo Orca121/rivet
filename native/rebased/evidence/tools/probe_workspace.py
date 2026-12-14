@@ -76,14 +76,11 @@ def pane_steps(hwnd, pid, out):
     drag(hwnd, (1150, 535), (1150, 599))
     check("summary-back", [(1150, 599)], [(944, 275)])
     click(hwnd, 20, 62)
-    drag(hwnd, (204, 503), (204, 455))
-    check("untracked-tall", [(204, 455), (204, 646)])
-    drag(hwnd, (204, 646), (204, 590))
-    check("draft-tall", [(204, 399), (204, 590)])
-    drag(hwnd, (204, 590), (204, 646))
-    check("draft-back", [(204, 455), (204, 646)])
-    drag(hwnd, (204, 455), (204, 503))
-    check("untracked-back", [(204, 503), (204, 646)])
+    check("draft-start", [(204, 526)])
+    drag(hwnd, (204, 526), (204, 470))
+    check("draft-tall", [(204, 470)])
+    drag(hwnd, (204, 470), (204, 526))
+    check("draft-back", [(204, 526)])
     return results
 
 

@@ -225,3 +225,43 @@ The following files keep their original headers. Paths in the first column are r
 The native `refMarker.svg` is a new outline for a Git reference.
 The vertical Branches caption uses outlines from the embedded Inter Regular under the SIL Open Font License 1.1.
 The outline conversion used ttf-parser 0.25.1 under MIT or Apache-2.0. No runtime crate was added.
+
+## File type icons, 2026-12-14
+
+The Windows Project and Commit trees use these unmodified IntelliJ icons under the repository Apache-2.0 terms.
+Each row maps the embedded file to its source under platform/icons/src/expui/fileTypes.
+
+| Asset in app/assets/icons | Source |
+|---|---|
+| ft-archive.svg | archive.svg |
+| ft-archive_dark.svg | archive_dark.svg |
+| ft-gitignore.svg | gitignore.svg |
+| ft-gitignore_dark.svg | gitignore.svg |
+| ft-html.svg | html.svg |
+| ft-html_dark.svg | html_dark.svg |
+| ft-ideaModule.svg | ideaModule.svg |
+| ft-ideaModule_dark.svg | ideaModule_dark.svg |
+| ft-image.svg | image.svg |
+| ft-image_dark.svg | image_dark.svg |
+| ft-java.svg | java.svg |
+| ft-java_dark.svg | java_dark.svg |
+| ft-javaScript.svg | javaScript.svg |
+| ft-javaScript_dark.svg | javaScript_dark.svg |
+| ft-json.svg | json.svg |
+| ft-json_dark.svg | json_dark.svg |
+| ft-markdown.svg | markdown.svg |
+| ft-markdown_dark.svg | markdown_dark.svg |
+| ft-properties.svg | properties.svg |
+| ft-properties_dark.svg | properties_dark.svg |
+| ft-scratches.svg | scratches.svg |
+| ft-scratches_dark.svg | scratches_dark.svg |
+| ft-shell.svg | shell.svg |
+| ft-shell_dark.svg | shell_dark.svg |
+| ft-toml.svg | toml.svg |
+| ft-toml_dark.svg | toml_dark.svg |
+| ft-typeScript.svg | typeScript.svg |
+| ft-typeScript_dark.svg | typeScript_dark.svg |
+| ft-xml.svg | xml.svg |
+| ft-xml_dark.svg | xml_dark.svg |
+| ft-yaml.svg | yaml.svg |
+| ft-yaml_dark.svg | yaml_dark.svg |

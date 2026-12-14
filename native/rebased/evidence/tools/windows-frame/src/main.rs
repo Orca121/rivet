@@ -33,7 +33,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         GetWindowTextW(hwnd, &mut title)
     };
     let title = String::from_utf16_lossy(&title[..len.max(0) as usize]);
-    if owner == 0 || owner != pid || !matches!(title.as_str(), "Rebased" | "Interface Preview") {
+    if owner == 0 || owner != pid || !matches!(title.as_str(), "Rivet" | "Rebased" | "Interface Preview") {
         return Err("The selected window does not belong to the test process".into());
     }
 

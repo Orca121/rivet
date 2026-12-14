@@ -16,6 +16,9 @@ use gpui::{
 };
 
 /// The UI font used by the original New UI.
+#[cfg(windows)]
+pub const FONT_UI: &str = "Microsoft YaHei UI";
+#[cfg(not(windows))]
 pub const FONT_UI: &str = "Inter";
 /// The monospace font used for diffs, logs and commit bodies.
 pub const FONT_MONO: &str = "JetBrains Mono";
@@ -34,8 +37,8 @@ pub mod metrics {
     pub const STRIPE_ICON: f32 = 20.0;
     pub const ISLAND: f32 = 10.0;
     pub const GUTTER: f32 = 5.0;
-    pub const BODY: f32 = 13.0;
-    pub const SMALL: f32 = 12.0;
+    pub const BODY: f32 = 12.0;
+    pub const SMALL: f32 = 11.0;
     pub const RADIUS: f32 = 6.0;
 }
 
@@ -380,17 +383,109 @@ pub fn disabled_button(label: impl Into<SharedString>) -> Div {
 }
 
 pub fn checkbox(checked: bool) -> impl IntoElement {
+    check_state(checked, false)
+}
+pub fn check_state(checked: bool, partial: bool) -> impl IntoElement {
+    let active = checked || partial;
+    let dark = is_dark();
+    let edge = if dark { 0x56595e } else { 0x818594 };
+    let accent = if palette().panel == 0 { palette().accent } else { 0x3574f0 };
     div()
-        .size(px(14.0))
+        .size(px(16.))
         .flex_none()
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(3.0))
+        .rounded(px(3.))
         .border_1()
-        .border_color(rgb(if checked { accent() } else { muted() }))
-        .bg(rgb(if checked { accent() } else { bg() }))
-        .when(checked, |el| el.child(tinted_icon("icons/checked.svg", 14.0, 0xffffff)))
+        .border_color(rgb(if active { accent } else { edge }))
+        .bg(rgb(if active {
+            accent
+        } else if dark {
+            0x2b2d30
+        } else {
+            0xffffff
+        }))
+        .when(checked, |el| el.child(tinted_icon("icons/checked.svg", 14., 0xffffff)))
+        .when(partial, |el| el.child(div().w(px(9.)).h(px(2.)).bg(rgb(0xffffff))))
+}
+pub fn is_dark() -> bool {
+    (palette().panel >> 16) < 128
+}
+pub fn link() -> u32 {
+    if is_dark() {
+        0x548af7
+    } else {
+        0x175ecc
+    }
+}
+pub fn secondary() -> u32 {
+    if palette() == Palette::DARK {
+        0x6f737a
+    } else {
+        muted()
+    }
+}
+pub fn status_color(entry: &rebased_core::StatusEntry) -> u32 {
+    if entry.is_unmerged() {
+        return error();
+    }
+    let dark = is_dark();
+    match entry.code() {
+        ['?', _] | [_, '?'] => {
+            if dark {
+                0xff8577
+            } else {
+                0xbf5700
+            }
+        }
+        ['D', _] | [_, 'D'] => muted(),
+        ['A', _] => {
+            if dark {
+                0x73bd79
+            } else {
+                0x067d17
+            }
+        }
+        _ => {
+            if dark {
+                0x69a6fa
+            } else {
+                0x185dcc
+            }
+        }
+    }
+}
+pub fn folder() -> gpui::AnyElement {
+    gpui::img(if is_dark() { "icons/folder_dark.svg" } else { "icons/folder.svg" })
+        .size(px(16.))
+        .flex_none()
+        .into_any_element()
+}
+
+pub fn file_type(name: &str) -> gpui::AnyElement {
+    let ext = name.rsplit('.').next().unwrap_or_default().to_ascii_lowercase();
+    let asset = match ext.as_str() {
+        "md" | "markdown" => "markdown",
+        "xml" | "xsd" | "svg" => "xml",
+        "iml" => "ideaModule",
+        "json" | "jsonc" => "json",
+        "gitignore" => "gitignore",
+        "toml" => "toml",
+        "yml" | "yaml" => "yaml",
+        "properties" => "properties",
+        "html" | "htm" => "html",
+        "js" | "jsx" => "javaScript",
+        "ts" | "tsx" => "typeScript",
+        "java" => "java",
+        "sh" | "bash" | "ps1" => "shell",
+        "png" | "jpg" | "gif" | "webp" => "image",
+        "zip" | "7z" | "jar" => "archive",
+        "scratches" => "scratches",
+        _ => return icon("icons/file.svg").into_any_element(),
+    };
+    let name = format!("icons/ft-{}{}.svg", asset, if is_dark() { "_dark" } else { "" });
+    gpui::img(SharedString::from(name)).size(px(16.)).flex_none().into_any_element()
 }
 
 /// One column of a table header.
@@ -487,7 +582,6 @@ pub enum SplitHandle {
     Summary,
     Details,
     Branches,
-    Untracked,
     Message,
 }
 
