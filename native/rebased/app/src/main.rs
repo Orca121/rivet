@@ -45,6 +45,7 @@ mod log_view;
 mod log_viewport;
 use log_rows::LogTable;
 mod preview;
+mod project;
 mod settings_import;
 mod shell;
 mod skin;
@@ -64,7 +65,7 @@ use gpui::{
 };
 use rebased_core::{
     blame_file, build_text_index, cherry_pick, clone_repository, combined_log, create_tag, default_path, delete_tag, diff_lines, init_repo,
-    interactive_rebase, layout_graph_lanes, list_remotes, list_tags, ls_files, merge, paged_hunks, paged_rows, reset_hard, resolve_inside,
+    interactive_rebase, layout_graph_lanes, list_remotes, list_tags, merge, paged_hunks, paged_rows, reset_hard, resolve_inside,
     resolve_repository, revert_commit, search_everywhere, search_files, search_text, shelf_apply, shelf_delete, shelf_list, shelf_save,
     stash_drop, stash_list, stash_pop, stash_push, BlameLine, Bookmarks, BranchInfo, CombinedCommit, CommitDetail, CommitSummary,
     CredentialSshFacts, DiffLine, FileRevision, GraphRow, IntelliJHistory, LargeFile, LocalHistory, LogQuery, MergeHunk, MergeResult,
@@ -86,6 +87,7 @@ enum Surface {
     Search,
     Rebase,
     Project,
+    ProjectFile,
     LocalHistory,
     Multi,
     Bookmarks,
@@ -513,6 +515,8 @@ fn main() {
 
 #[derive(Clone, Copy)]
 enum WorkspacePanelKind {
+    Project,
+    File,
     Commit,
     Diff,
     Log,
@@ -550,6 +554,8 @@ impl BasePanel for WorkspacePanel {
 
     fn panel_name(&self) -> &'static str {
         match self.kind {
+            WorkspacePanelKind::Project => "RivetProject",
+            WorkspacePanelKind::File => "RivetFile",
             WorkspacePanelKind::Commit => "RivetCommit",
             WorkspacePanelKind::Diff => "RivetDiff",
             WorkspacePanelKind::Log => "RivetLog",
@@ -561,6 +567,8 @@ impl BasePanel for WorkspacePanel {
 impl DockPanel for WorkspacePanel {
     fn title(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         match self.kind {
+            WorkspacePanelKind::Project => ui::message("project"),
+            WorkspacePanelKind::File => ui::message("file"),
             WorkspacePanelKind::Commit => "Commit",
             WorkspacePanelKind::Diff => "Diff",
             WorkspacePanelKind::Log => "Log",
@@ -583,6 +591,8 @@ impl Render for WorkspacePanel {
             return div().into_any_element();
         };
         match self.kind {
+            WorkspacePanelKind::Project => root.update(cx, |root, cx| root.project_panel(cx)),
+            WorkspacePanelKind::File => root.update(cx, |root, cx| root.project_file_panel(cx)),
             WorkspacePanelKind::Commit => root.update(cx, |root, cx| root.commit_pane(cx).into_any_element()),
             WorkspacePanelKind::Diff => root.update(cx, |root, cx| root.commit_diff_panel(cx).into_any_element()),
             WorkspacePanelKind::Log => root.update(cx, |root, cx| root.commit_log_panel(cx).into_any_element()),
@@ -593,6 +603,7 @@ impl Render for WorkspacePanel {
 
 struct RootView {
     surface: Surface,
+    project: project::ProjectView,
     session_marker: PathBuf,
     startup_note: Option<String>,
     log_layout: LogLayout,
@@ -738,8 +749,6 @@ struct GitPanel {
     rebase_selected: Option<usize>,
     rebase_note: Option<String>,
     project_files: Vec<String>,
-    project_selected: Option<usize>,
-    project_preview: String,
     local_history: Option<LocalHistory>,
     intellij_history: Option<IntelliJHistory>,
     imported: Option<LocalHistory>,
@@ -850,8 +859,6 @@ impl GitPanel {
             rebase_selected: None,
             rebase_note: None,
             project_files: Vec::new(),
-            project_selected: None,
-            project_preview: String::new(),
             local_history: None,
             intellij_history: None,
             imported: None,
@@ -1011,8 +1018,8 @@ impl GitPanel {
             .map(|entry| entry.path.clone())
     }
 
-    fn load_blame(&mut self) {
-        let Some(path) = self.selected_status_path_name() else {
+    fn load_blame(&mut self, path: Option<String>) {
+        let Some(path) = path else {
             self.blame.clear();
             self.blame_path = None;
             return;
@@ -1030,8 +1037,8 @@ impl GitPanel {
         }
     }
 
-    fn load_file_history(&mut self) {
-        let Some(path) = self.selected_status_path_name() else {
+    fn load_file_history(&mut self, path: Option<String>) {
+        let Some(path) = path else {
             self.file_history.clear();
             self.history_path = None;
             return;
@@ -1700,46 +1707,6 @@ impl GitPanel {
             Err(error) => format!("rebase: {error}"),
         });
         self.load_rebase();
-    }
-
-    fn load_project(&mut self) {
-        match ls_files(&self.repo_path) {
-            Ok(files) => {
-                self.project_selected = self
-                    .project_selected
-                    .filter(|index| *index < files.len())
-                    .or_else(|| (!files.is_empty()).then_some(0));
-                self.project_files = files;
-                self.load_project_preview();
-            }
-            Err(error) => {
-                self.project_files.clear();
-                self.project_selected = None;
-                self.project_preview = format!("project: {error}");
-            }
-        }
-    }
-
-    fn load_project_preview(&mut self) {
-        let Some(index) = self.project_selected else {
-            self.project_preview.clear();
-            return;
-        };
-        let Some(path) = self.project_files.get(index).cloned() else {
-            return;
-        };
-        let Some(full) = resolve_inside(&self.repo_path, &path).ok() else {
-            self.project_preview = format!("{path} leaves the repository");
-            return;
-        };
-        match std::fs::read(full) {
-            Ok(bytes) => {
-                let end = bytes.len().min(16 * 1024);
-                let text = String::from_utf8_lossy(&bytes[..end]);
-                self.project_preview = text.lines().take(200).collect::<Vec<_>>().join("\n");
-            }
-            Err(error) => self.project_preview = format!("read {path}: {error}"),
-        }
     }
 
     fn snapshot_local(&mut self, label: &str) {
@@ -2656,6 +2623,7 @@ impl RootView {
             LogLayout::ToolWindow
         };
         let surface = match std::env::var("REBASED_START").ok().as_deref() {
+            Some("project") => Surface::Project,
             Some("log") => Surface::CommitLog,
             Some("status") => Surface::Status,
             Some("settings") => Surface::Settings,
@@ -2665,6 +2633,7 @@ impl RootView {
 
         let mut view = RootView {
             surface,
+            project: project::ProjectView::default(),
             session_marker,
             startup_note,
             log_layout,
@@ -2695,7 +2664,11 @@ impl RootView {
             workspace_dock: None,
             workspace: None,
             diff_open: false,
-            workspace_target: (surface == Surface::CommitLog).then_some(WorkspacePanelKind::Log),
+            workspace_target: match surface {
+                Surface::CommitLog => Some(WorkspacePanelKind::Log),
+                Surface::Project => Some(WorkspacePanelKind::Project),
+                _ => None,
+            },
             log_ui: None,
             commit_editor: None,
             focus_commit: false,
@@ -2885,6 +2858,17 @@ impl RootView {
         } else {
             self.conflict_editor = None;
         }
+        let source_path = if matches!(surface, Surface::Blame | Surface::History) {
+            if matches!(self.surface, Surface::Project | Surface::ProjectFile) {
+                self.project_path()
+                    .filter(|path| !path.as_os_str().is_empty())
+                    .and_then(project::git_path)
+            } else {
+                self.git.selected_status_path_name()
+            }
+        } else {
+            None
+        };
         self.surface = surface;
         if surface == Surface::CommitDiff {
             self.diff_open = true;
@@ -2894,6 +2878,8 @@ impl RootView {
             }
         }
         self.workspace_target = match surface {
+            Surface::Project => Some(WorkspacePanelKind::Project),
+            Surface::ProjectFile => Some(WorkspacePanelKind::File),
             Surface::CommitLog => Some(WorkspacePanelKind::Log),
             Surface::CommitDiff => Some(WorkspacePanelKind::Diff),
             Surface::Status => Some(WorkspacePanelKind::Commit),
@@ -2912,8 +2898,8 @@ impl RootView {
             Surface::Merge => self.load_merge_view(cx),
             Surface::Branches => self.git.load_branches(),
             Surface::Stash => self.git.load_stashes(),
-            Surface::Blame => self.git.load_blame(),
-            Surface::History => self.git.load_file_history(),
+            Surface::Blame => self.git.load_blame(source_path),
+            Surface::History => self.git.load_file_history(source_path),
             Surface::Shelf => self.git.load_shelf(),
             Surface::Search => {
                 if self.git.text_index_ready {
@@ -2924,7 +2910,7 @@ impl RootView {
                 self.git.load_search_preview();
             }
             Surface::Rebase => self.git.load_rebase(),
-            Surface::Project => self.git.load_project(),
+            Surface::Project => self.ensure_project(cx),
             Surface::LocalHistory => {
                 self.git.local_path = None;
                 self.git.load_local();
@@ -2990,6 +2976,10 @@ impl RootView {
         if self.shell_shortcut(event, window, cx) {
             return;
         }
+        if self.input.is_none() && self.project_key(event, window, cx) {
+            cx.stop_propagation();
+            return;
+        }
         if event.keystroke.key == "tab" && !modifiers.alt && !modifiers.platform {
             if modifiers.control {
                 let next = match self.surface {
@@ -3005,7 +2995,7 @@ impl RootView {
                     Surface::Shelf => Surface::Search,
                     Surface::Search => Surface::Rebase,
                     Surface::Rebase => Surface::Project,
-                    Surface::Project => Surface::LocalHistory,
+                    Surface::Project | Surface::ProjectFile => Surface::LocalHistory,
                     Surface::LocalHistory => Surface::Multi,
                     Surface::Multi => Surface::Bookmarks,
                     Surface::Bookmarks => Surface::Tags,
@@ -3422,6 +3412,7 @@ impl RootView {
                 | Surface::Search
                 | Surface::Rebase
                 | Surface::Project
+                | Surface::ProjectFile
                 | Surface::LocalHistory
                 | Surface::Multi
                 | Surface::Bookmarks
@@ -3615,6 +3606,7 @@ impl RootView {
         self.terminal = None;
         self.console_tab = 1;
         self.cancel_indexing();
+        self.project = project::ProjectView::default();
         self.git = GitPanel::open(&path, "recent");
         self.conflict_editor = None;
         self.commit_editor = None;
@@ -3921,15 +3913,6 @@ impl RootView {
                 self.git.rebase_selected = Some((current + delta).clamp(0, self.git.rebase_commits.len() as isize - 1) as usize);
                 cx.notify();
             }
-            Surface::Project => {
-                if self.git.project_files.is_empty() {
-                    return;
-                }
-                let current = self.git.project_selected.unwrap_or(0) as isize;
-                self.git.project_selected = Some((current + delta).clamp(0, self.git.project_files.len() as isize - 1) as usize);
-                self.git.load_project_preview();
-                cx.notify();
-            }
             Surface::LocalHistory => {
                 if self.git.local_revisions.is_empty() {
                     return;
@@ -4064,14 +4047,6 @@ impl RootView {
                     return;
                 }
                 self.git.rebase_selected = Some(if to_end { self.git.rebase_commits.len() - 1 } else { 0 });
-                cx.notify();
-            }
-            Surface::Project => {
-                if self.git.project_files.is_empty() {
-                    return;
-                }
-                self.git.project_selected = Some(if to_end { self.git.project_files.len() - 1 } else { 0 });
-                self.git.load_project_preview();
                 cx.notify();
             }
             Surface::LocalHistory => {
@@ -4688,15 +4663,14 @@ impl RootView {
             .min_w_0()
             .min_h_0()
             .overflow_hidden()
-            .when(
-                !matches!(self.surface, Surface::Status | Surface::CommitLog | Surface::CommitDiff),
-                |el| el.p_1().gap_1().rounded(px(ui::metrics::ISLAND)).bg(rgb(ui::panel())),
-            );
+            .when(!self.surface.workspace(), |el| {
+                el.p_1().gap_1().rounded(px(ui::metrics::ISLAND)).bg(rgb(ui::panel()))
+            });
         if let Some(note) = &self.startup_note {
             container = container.child(div().text_xs().text_color(rgb(ui::muted())).child(note.clone()));
         }
         match self.surface {
-            Surface::Status | Surface::CommitLog | Surface::CommitDiff => {
+            Surface::Status | Surface::CommitLog | Surface::CommitDiff | Surface::Project | Surface::ProjectFile => {
                 if let Some(area) = &self.workspace_dock {
                     container = container.child(area.clone());
                 }
@@ -4765,9 +4739,6 @@ impl RootView {
             }
             Surface::Rebase => {
                 container = container.child(self.rebase_panel(cx));
-            }
-            Surface::Project => {
-                container = container.child(self.project_panel(cx));
             }
             Surface::LocalHistory => {
                 container = container.child(self.local_history_panel(cx));
@@ -5422,80 +5393,6 @@ impl RootView {
             )
             .child(list)
             .child(div().text_xs().child(self.git.rebase_note.clone().unwrap_or_default()))
-    }
-
-    fn project_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let files = uniform_list(
-            "project-files",
-            self.git.project_files.len(),
-            cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
-                range
-                    .map(|index| {
-                        let path = this.git.project_files[index].clone();
-                        let selected = this.git.project_selected == Some(index);
-                        div()
-                            .id(index)
-                            .px_2()
-                            .text_xs()
-                            .bg(if selected { rgb(ui::selection()) } else { rgb(ui::bg()) })
-                            .child(path)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.git.project_selected = Some(index);
-                                this.git.load_project_preview();
-                                cx.notify();
-                            }))
-                    })
-                    .collect::<Vec<_>>()
-            }),
-        )
-        .h_full();
-        let mut preview = div().flex().flex_col();
-        for line in self.git.project_preview.lines() {
-            preview = preview.child(div().px_2().text_xs().child(line.to_string()));
-        }
-        div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_h_0()
-            .gap_2()
-            .child(
-                div()
-                    .text_sm()
-                    .child(format!("Project — {} tracked files", self.git.project_files.len())),
-            )
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(rgb(ui::muted()))
-                    .child("Up/Down selects · the preview shows up to 200 lines · Esc back"),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .flex_1()
-                    .min_h_0()
-                    .gap_2()
-                    .child(
-                        div()
-                            .id("project-list")
-                            .w(px(420.0))
-                            .flex_none()
-                            .border_1()
-                            .border_color(rgb(ui::border()))
-                            .child(files),
-                    )
-                    .child(
-                        div()
-                            .id("project-preview")
-                            .flex_1()
-                            .overflow_y_scroll()
-                            .border_1()
-                            .border_color(rgb(ui::border()))
-                            .child(preview),
-                    ),
-            )
     }
 
     fn local_history_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -6411,6 +6308,9 @@ impl Render for RootView {
         self.sync_log_controls(window, cx);
         self.sync_log_table(cx);
         self.sync_workspace_dock(window, cx);
+        if self.panel_visible(WorkspacePanelKind::Project, cx) {
+            self.ensure_project(cx);
+        }
         self.sync_commit_editor(window, cx);
         self.sync_conflict_editor(window, cx);
         if self.frame_log.is_some() && !self.frame_started {

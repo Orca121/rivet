@@ -86,6 +86,8 @@ impl Render for MovingTab {
 impl WorkspacePanelKind {
     fn from_name(name: &str) -> Self {
         match name {
+            "RivetProject" => Self::Project,
+            "RivetFile" => Self::File,
             "RivetCommit" => Self::Commit,
             "RivetConsole" => Self::Console,
             "RivetDiff" => Self::Diff,
@@ -94,6 +96,8 @@ impl WorkspacePanelKind {
     }
     fn label(self) -> &'static str {
         tr(match self {
+            Self::Project => "project",
+            Self::File => "file",
             Self::Commit => "commit",
             Self::Console => "console",
             Self::Log => "log",
@@ -160,6 +164,7 @@ impl TabGroupRenderer for Tabs {
             }
             let shared_editor = placement == Some(DockPlacement::Center) && group.panels().len() > 1;
             let is_diff = matches!(kind, WorkspacePanelKind::Diff);
+            let is_file = matches!(kind, WorkspacePanelKind::File);
             if is_diff && shared_editor && !active && root.as_ref().is_some_and(|r| !r.read(cx).diff_open) {
                 continue;
             }
@@ -170,7 +175,18 @@ impl TabGroupRenderer for Tabs {
             let zoom = group.clone();
             let drop_here = group.clone();
             let title = kind.label();
-            let label = if is_diff {
+            let label = if is_file {
+                root.as_ref()
+                    .and_then(|r| {
+                        r.read(cx)
+                            .project
+                            .file
+                            .as_ref()?
+                            .file_name()
+                            .map(|p| p.to_string_lossy().into_owned())
+                    })
+                    .unwrap_or_else(|| title.into())
+            } else if is_diff {
                 root.as_ref()
                     .and_then(|r| {
                         let state = r.read(cx);
@@ -198,6 +214,8 @@ impl TabGroupRenderer for Tabs {
                 .when(single, |el| el.font_weight(gpui::FontWeight::SEMIBOLD))
                 .when(!tool, |el| {
                     el.child(ui::icon(match kind {
+                        WorkspacePanelKind::Project => "icons/project.svg",
+                        WorkspacePanelKind::File => "icons/file.svg",
                         WorkspacePanelKind::Log => "icons/vcs.svg",
                         WorkspacePanelKind::Commit => "icons/commit.svg",
                         WorkspacePanelKind::Diff => "icons/diff.svg",
@@ -205,17 +223,26 @@ impl TabGroupRenderer for Tabs {
                     }))
                 })
                 .child(div().max_w(px(250.0)).truncate().child(label))
-                .when(is_diff && shared_editor, |el| {
+                .when(is_file || is_diff && shared_editor, |el| {
                     el.child(
-                        ui::action("close-diff", "icons/close.svg", tr("close"), false)
-                            .size(px(18.0))
-                            .on_click(move |_, window, cx| {
-                                cx.stop_propagation();
-                                let _ = close.update(cx, |this, cx| {
-                                    this.diff_open = false;
-                                    this.workspace_selected(WorkspacePanelKind::Log, window, cx);
-                                });
-                            }),
+                        ui::action(
+                            if is_file { "close-project-file" } else { "close-diff" },
+                            "icons/close.svg",
+                            tr("close"),
+                            false,
+                        )
+                        .size(px(18.0))
+                        .on_click(move |_, window, cx| {
+                            cx.stop_propagation();
+                            let _ = close.update(cx, |this, cx| {
+                                if is_file {
+                                    this.close_project_file(window, cx);
+                                    return;
+                                }
+                                this.diff_open = false;
+                                this.workspace_selected(WorkspacePanelKind::Log, window, cx);
+                            });
+                        }),
                     )
                 })
                 .on_click(move |event, window, cx| {
@@ -247,6 +274,32 @@ impl TabGroupRenderer for Tabs {
             cx.stop_propagation();
             end.drop_panel(drag.clone(), None, true, window, cx);
         }));
+        if matches!(active_kind, Some(WorkspacePanelKind::Project)) {
+            let refresh = self.root.clone();
+            let collapse = self.root.clone();
+            let locate = self.root.clone();
+            if root.as_ref().is_some_and(|r| r.read(cx).project.file.is_some()) {
+                bar = bar.child(ui::action("locate-file", "icons/locate.svg", tr("project.locate"), false).on_click(
+                    move |_, window, cx| {
+                        let _ = locate.update(cx, |this, cx| this.locate_project_file(window, cx));
+                    },
+                ));
+            }
+            bar = bar
+                .child(
+                    ui::action("refresh-project", "icons/refresh.svg", tr("refresh"), false).on_click(move |_, window, cx| {
+                        let _ = refresh.update(cx, |this, cx| {
+                            window.focus(&this.focus_handle, cx);
+                            this.refresh_project(cx)
+                        });
+                    }),
+                )
+                .child(
+                    ui::action("collapse-project", "icons/collapseAll.svg", tr("collapse"), false).on_click(move |_, window, cx| {
+                        let _ = collapse.update(cx, |this, cx| this.collapse_project(window, cx));
+                    }),
+                );
+        }
         let zoom = group.clone();
         let zoom_label = if group.is_zoomed() { tr("restore") } else { tr("maximize") };
         let owner = self.root.clone();

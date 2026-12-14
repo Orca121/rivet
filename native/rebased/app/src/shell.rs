@@ -325,17 +325,12 @@ impl RootView {
             )
             .child(div().w(px(24.0)).h(px(1.0)).bg(rgb(ui::palette().outline)))
             .child(
-                ui::stripe_button("icons/project@20x20.svg", tr("project"), self.surface == Surface::Project).on_click(cx.listener(
-                    |this, _, window, cx| {
-                        let page = if this.surface == Surface::Project {
-                            Surface::CommitLog
-                        } else {
-                            Surface::Project
-                        };
-                        this.set_surface(page, cx);
-                        window.focus(&this.focus_handle, cx);
-                    },
-                )),
+                ui::stripe_button(
+                    "icons/project@20x20.svg",
+                    tr("project"),
+                    self.panel_visible(WorkspacePanelKind::Project, cx),
+                )
+                .on_click(cx.listener(|this, _, window, cx| this.toggle_project(window, cx))),
             )
             .child(
                 trigger("all-tools", tr("tools"))
@@ -419,7 +414,12 @@ impl RootView {
             .or(self.git.last_write_note.as_ref())
             .or(self.startup_note.as_ref())
             .map(|note| note.lines().next().unwrap_or_default().to_string());
-        let path = if matches!(self.surface, Surface::CommitLog | Surface::Status | Surface::CommitDiff) {
+        let path = if matches!(self.surface, Surface::Project | Surface::ProjectFile) {
+            self.project_path()
+                .map(|path| path.to_string_lossy().into_owned())
+                .filter(|name| !name.is_empty())
+                .unwrap_or_else(|| tr("project").into())
+        } else if self.surface.workspace() {
             self.detail_selected.clone().unwrap_or_else(|| tr("log").to_string())
         } else {
             self.git
@@ -468,6 +468,7 @@ impl RootView {
                 ui::action("status-refresh", "icons/refresh.svg", tr("refresh"), false).on_click(cx.listener(|this, _, _, cx| {
                     this.git.refresh();
                     this.git.load_branches();
+                    this.refresh_project(cx);
                     cx.notify();
                 })),
             )
@@ -477,7 +478,8 @@ impl RootView {
         let key = event.keystroke.key.as_str();
         let mods = event.keystroke.modifiers;
         match (mods.secondary(cx), mods.alt, mods.shift, key) {
-            (false, true, false, "1") => self.set_surface(Surface::Project, cx),
+            (false, true, false, "1") => self.toggle_project(window, cx),
+            (true, false, false, "f4") if self.panel_visible(WorkspacePanelKind::File, cx) => self.close_project_file(window, cx),
             (false, true, false, "0") => self.toggle_commit(window, cx),
             (false, true, false, "9") => self.toggle_git(window, cx),
             (false, true, false, "f12") => self.toggle_console(2, window, cx),

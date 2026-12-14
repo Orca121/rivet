@@ -12,6 +12,7 @@ use std::path::Path;
 pub struct LargeFile {
     bytes: Vec<u8>,
     line_starts: Vec<usize>,
+    widest_line: usize,
 }
 
 impl LargeFile {
@@ -29,7 +30,21 @@ impl LargeFile {
                 line_starts.push(i + 1);
             }
         }
-        Self { bytes, line_starts }
+        let widest_line = bytes
+            .split(|b| *b == b'\n')
+            .enumerate()
+            .max_by_key(|(_, line)| line.len())
+            .map_or(0, |(i, _)| i);
+        Self {
+            bytes,
+            line_starts,
+            widest_line,
+        }
+    }
+
+    /// Estimate the horizontal extent with the longest line in bytes.
+    pub fn widest_line(&self) -> usize {
+        self.widest_line.min(self.line_count().saturating_sub(1))
     }
 
     /// File size in bytes.

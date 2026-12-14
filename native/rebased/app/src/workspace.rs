@@ -1,12 +1,14 @@
 use super::*;
 use crate::workspace_skin::WorkspaceSkin;
-use gpui::component::dock::PaneRef;
 use gpui::component::dock::{register_panel, DockAreaState, DockEvent, PanelId, PanelInfo, PanelState};
+use gpui::component::dock::{DockState, PaneRef};
 
 pub(super) struct Workspace {
     mode: LogLayout,
     _skin: Rc<WorkspaceSkin>,
     _changes: gpui::Subscription,
+    project: PanelId,
+    file: gpui::Entity<WorkspacePanel>,
     commit: PanelId,
     log: PanelId,
     diff: PanelId,
@@ -18,6 +20,8 @@ pub(super) struct Workspace {
 impl Workspace {
     fn id(&self, kind: WorkspacePanelKind) -> PanelId {
         match kind {
+            WorkspacePanelKind::Project => self.project,
+            WorkspacePanelKind::File => PanelId::from(self.file.entity_id()),
             WorkspacePanelKind::Commit => self.commit,
             WorkspacePanelKind::Log => self.log,
             WorkspacePanelKind::Diff => self.diff,
@@ -46,7 +50,16 @@ fn layout_path(settings: &Path, mode: LogLayout) -> PathBuf {
     })
 }
 
-fn valid_layout(state: &DockAreaState) -> bool {
+impl Surface {
+    pub(super) fn workspace(self) -> bool {
+        matches!(
+            self,
+            Self::Status | Self::CommitLog | Self::CommitDiff | Self::Project | Self::ProjectFile
+        )
+    }
+}
+
+fn layout_panels(state: &DockAreaState) -> Option<Vec<&str>> {
     fn visit<'a>(node: &'a PanelState, names: &mut Vec<&'a str>) -> bool {
         match &node.info {
             PanelInfo::Panel(_) => {
@@ -67,15 +80,51 @@ fn valid_layout(state: &DockAreaState) -> bool {
     }
     let mut names = Vec::new();
     if state.version != Some(1) || !visit(&state.center, &mut names) {
-        return false;
+        return None;
     }
     for dock in [&state.bottom_dock, &state.left_dock, &state.right_dock].into_iter().flatten() {
         if !visit(dock.panel(), &mut names) {
-            return false;
+            return None;
         }
     }
     names.sort_unstable();
-    names == ["RivetCommit", "RivetConsole", "RivetDiff", "RivetLog"]
+    Some(names)
+}
+
+fn valid_layout(state: &DockAreaState) -> bool {
+    matches!(
+        layout_panels(state).as_deref(),
+        Some(
+            ["RivetCommit", "RivetConsole", "RivetDiff", "RivetLog", "RivetProject"]
+                | ["RivetCommit", "RivetConsole", "RivetDiff", "RivetFile", "RivetLog", "RivetProject"]
+        )
+    )
+}
+
+fn restore_layout(mut state: DockAreaState) -> Option<DockAreaState> {
+    if valid_layout(&state) {
+        return Some(state);
+    }
+    if layout_panels(&state)? != ["RivetCommit", "RivetConsole", "RivetDiff", "RivetLog"] {
+        return None;
+    }
+    let (mut panel, size, open) = if let Some(left) = state.left_dock.take() {
+        (left.panel().clone(), left.size(), left.open())
+    } else {
+        let mut panel = PanelState::new("TabPanel");
+        panel.info = PanelInfo::tabs(0);
+        (panel, px(365.), false)
+    };
+    let mut group = &mut panel;
+    while matches!(group.info, PanelInfo::Stack { .. }) {
+        group = group.children.first_mut()?;
+    }
+    if !matches!(group.info, PanelInfo::Tabs { .. }) {
+        return None;
+    }
+    group.children.push(PanelState::new("RivetProject"));
+    state.left_dock = Some(DockState::new(panel, DockPlacement::Left, size, open));
+    valid_layout(&state).then_some(state)
 }
 
 impl RootView {
@@ -92,7 +141,7 @@ impl RootView {
     }
 
     pub(super) fn panel_visible(&self, kind: WorkspacePanelKind, cx: &App) -> bool {
-        if !matches!(self.surface, Surface::Status | Surface::CommitLog | Surface::CommitDiff) {
+        if !self.surface.workspace() {
             return false;
         }
         let (Some(workspace), Some(dock)) = (&self.workspace, &self.workspace_dock) else {
@@ -116,6 +165,8 @@ impl RootView {
 
     pub(super) fn workspace_selected(&mut self, kind: WorkspacePanelKind, window: &mut Window, cx: &mut Context<Self>) {
         match kind {
+            WorkspacePanelKind::Project => self.set_surface(Surface::Project, cx),
+            WorkspacePanelKind::File => self.set_surface(Surface::ProjectFile, cx),
             WorkspacePanelKind::Commit => self.set_surface(Surface::Status, cx),
             WorkspacePanelKind::Log => self.set_surface(Surface::CommitLog, cx),
             WorkspacePanelKind::Diff => self.set_surface(Surface::CommitDiff, cx),
@@ -142,7 +193,9 @@ impl RootView {
         self.workspace_target = None;
         let log = self.panel_visible(WorkspacePanelKind::Log, cx);
         self.log_focused = log;
-        self.surface = if log {
+        self.surface = if self.panel_visible(WorkspacePanelKind::File, cx) {
+            Surface::ProjectFile
+        } else if log {
             Surface::CommitLog
         } else if self.panel_visible(WorkspacePanelKind::Commit, cx) {
             Surface::Status
@@ -168,6 +221,12 @@ impl RootView {
         true
     }
 
+    pub(super) fn toggle_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.hide_visible(WorkspacePanelKind::Project, window, cx) {
+            self.workspace_selected(WorkspacePanelKind::Project, window, cx);
+        }
+    }
+
     pub(super) fn toggle_commit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.hide_visible(WorkspacePanelKind::Commit, window, cx) {
             self.workspace_selected(WorkspacePanelKind::Commit, window, cx);
@@ -178,7 +237,7 @@ impl RootView {
         if self.console_tab == tab && self.hide_visible(WorkspacePanelKind::Console, window, cx) {
             return;
         }
-        if !matches!(self.surface, Surface::Status | Surface::CommitLog | Surface::CommitDiff) {
+        if !self.surface.workspace() {
             self.set_surface(Surface::Status, cx);
         }
         self.show_console_tab(tab, window, cx);
@@ -193,7 +252,7 @@ impl RootView {
     }
 
     pub(super) fn sync_workspace_dock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !matches!(self.surface, Surface::Status | Surface::CommitLog | Surface::CommitDiff) {
+        if !self.surface.workspace() {
             return;
         }
         if self.workspace.as_ref().is_none_or(|w| w.mode != self.log_layout) {
@@ -202,9 +261,33 @@ impl RootView {
         let (Some(workspace), Some(dock)) = (&self.workspace, &self.workspace_dock) else {
             return;
         };
+        let file_id = workspace.id(WorkspacePanelKind::File);
+        let open = self.project.file.is_some();
+        if open != dock.read(cx).panel(file_id).is_some() {
+            dock.update(cx, |area, cx| {
+                if open {
+                    area.add_panel_view(panel_handle(workspace.file.clone()), DockPlacement::Center, None, window, cx);
+                } else {
+                    area.remove_panel(workspace.file.clone(), window, cx);
+                }
+            });
+        }
         let Some(target) = self.workspace_target.take() else { return };
         let panel = workspace.id(target);
         dock.update(cx, |area, cx| {
+            if let Some(zoom) = area.zoomed_group() {
+                if ![
+                    DockPlacement::Center,
+                    DockPlacement::Bottom,
+                    DockPlacement::Left,
+                    DockPlacement::Right,
+                ]
+                .into_iter()
+                .any(|side| area.layout(side).is_some_and(|tree| tree.find_panel_node(panel) == Some(zoom)))
+                {
+                    area.set_zoomed_out(window, cx);
+                }
+            }
             for placement in [DockPlacement::Bottom, DockPlacement::Left, DockPlacement::Right] {
                 if area.layout(placement).is_some_and(|tree| tree.find_panel_node(panel).is_some()) && !area.is_dock_open(placement) {
                     area.toggle_dock(placement, window, cx);
@@ -221,7 +304,7 @@ impl RootView {
         let saved = std::fs::read(&path)
             .ok()
             .and_then(|data| serde_json::from_slice::<DockAreaState>(&data).ok())
-            .filter(valid_layout);
+            .and_then(restore_layout);
         let root = cx.weak_entity();
         let mut skin = None;
         let dock = cx.new(|cx| {
@@ -231,6 +314,9 @@ impl RootView {
         });
         let skin = skin.expect("dock skin");
         let weak = cx.entity().downgrade();
+        let file = cx.new(|cx| WorkspacePanel::new(weak.clone(), WorkspacePanelKind::File, cx));
+        let restored_file = panel_handle(file.clone());
+        register_panel(cx, "RivetFile", move |_, _, _| restored_file.clone());
         let mut make = |kind| {
             let view = cx.new(|cx| WorkspacePanel::new(weak.clone(), kind, cx));
             let name = view.read(cx).panel_name();
@@ -239,10 +325,12 @@ impl RootView {
             register_panel(cx, name, move |_, _, _| restored.clone());
             handle
         };
+        let project = make(WorkspacePanelKind::Project);
         let commit = make(WorkspacePanelKind::Commit);
         let log = make(WorkspacePanelKind::Log);
         let diff = make(WorkspacePanelKind::Diff);
         let console = make(WorkspacePanelKind::Console);
+        let project_id = project.panel_id(cx);
         let ids = (commit.panel_id(cx), log.panel_id(cx), diff.panel_id(cx), console.panel_id(cx));
         dock.update(cx, |area, cx| {
             if saved.is_some_and(|state| area.load(state, window, cx).is_ok()) {
@@ -255,12 +343,17 @@ impl RootView {
                 LogLayout::ToolWindow => bottom = bottom.panel_view(log, cx),
             }
             area.set_center(editor.panel_view(diff, cx), window, cx);
-            area.set_dock(DockPlacement::Left, DockLayout::tabs().panel_view(commit, cx), window, cx);
+            area.set_dock(
+                DockPlacement::Left,
+                DockLayout::tabs().panel_view(commit, cx).panel_view(project, cx),
+                window,
+                cx,
+            );
             area.set_dock_size(DockPlacement::Left, px(365.0), window, cx);
             area.set_dock(DockPlacement::Bottom, bottom.panel_view(console, cx), window, cx);
             area.set_dock_size(DockPlacement::Bottom, px(310.0), window, cx);
             for (placement, open) in [
-                (DockPlacement::Left, self.surface == Surface::Status),
+                (DockPlacement::Left, matches!(self.surface, Surface::Status | Surface::Project)),
                 (DockPlacement::Bottom, mode == LogLayout::ToolWindow),
             ] {
                 if open != area.is_dock_open(placement) {
@@ -294,6 +387,8 @@ impl RootView {
             mode,
             _skin: skin,
             _changes: changes,
+            project: project_id,
+            file,
             commit: ids.0,
             log: ids.1,
             diff: ids.2,
@@ -307,7 +402,6 @@ impl RootView {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::component::dock::DockState;
 
     fn tabs(names: &[&str]) -> PanelState {
         let mut panel = PanelState::new("tabs");
@@ -327,24 +421,44 @@ mod tests {
             ..Default::default()
         };
         let restored = serde_json::from_slice(&serde_json::to_vec(&state).unwrap()).unwrap();
-        assert!(valid_layout(&restored));
         assert_eq!(state, restored);
+        let upgraded = restore_layout(restored).unwrap();
+        assert!(valid_layout(&upgraded));
+        assert_eq!(state.bottom_dock, upgraded.bottom_dock);
+        assert!(!upgraded.left_dock.unwrap().open());
         let path = Path::new("settings.txt");
         assert_ne!(layout_path(path, LogLayout::EditorArea), layout_path(path, LogLayout::ToolWindow));
+    }
+
+    #[test]
+    fn m5_upgrade_keeps_left_width_visibility_and_active_tab() {
+        let state = DockAreaState {
+            version: Some(1),
+            center: tabs(&["RivetLog", "RivetDiff", "RivetConsole"]),
+            left_dock: Some(DockState::new(tabs(&["RivetCommit"]), DockPlacement::Left, px(489.), true)),
+            ..Default::default()
+        };
+        let restored = restore_layout(state).unwrap();
+        let left = restored.left_dock.as_ref().unwrap();
+        assert_eq!(left.size(), px(489.));
+        assert!(left.open());
+        assert_eq!(left.panel().info, PanelInfo::tabs(0));
+        assert_eq!(left.panel().children[1].panel_name, "RivetProject");
+        assert_eq!(restore_layout(restored.clone()), Some(restored));
     }
 
     #[test]
     fn m1_reject_stale_duplicate_and_invalid_dock_tabs() {
         let mut state = DockAreaState {
             version: Some(1),
-            center: tabs(&["RivetCommit", "RivetDiff", "RivetLog", "RivetConsole"]),
+            center: tabs(&["RivetCommit", "RivetDiff", "RivetLog", "RivetConsole", "RivetProject"]),
             ..Default::default()
         };
         assert!(valid_layout(&state));
         state.version = Some(0);
         assert!(!valid_layout(&state));
         state.version = Some(1);
-        state.center.info = PanelInfo::tabs(4);
+        state.center.info = PanelInfo::tabs(5);
         assert!(!valid_layout(&state));
         state.center.info = PanelInfo::tabs(0);
         state.center.children[0] = PanelState::new("RivetLog");

@@ -123,7 +123,7 @@ fn filter_options(git: &GitPanel, filter: Filter) -> Vec<String> {
 
 impl RootView {
     pub(super) fn sync_log_controls(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !matches!(self.surface, Surface::CommitLog | Surface::Status | Surface::CommitDiff) {
+        if !self.surface.workspace() {
             return;
         }
         if self.log_ui.is_none() {

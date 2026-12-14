@@ -21,6 +21,7 @@ pub mod log;
 pub mod merge;
 pub mod multi_repo;
 pub mod paths;
+pub mod project;
 pub mod query_index;
 pub mod refresh;
 pub mod repo;

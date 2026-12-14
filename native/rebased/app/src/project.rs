@@ -1,0 +1,681 @@
+//! Project tool window and the read-only file tab.
+use super::*;
+use gpui::{
+    component::{
+        menu::{ContextMenuExt, PopupMenuItem as Item},
+        scroll::Scrollbar,
+        tooltip::Tooltip,
+    },
+    AnyElement, ClipboardItem,
+};
+use rebased_core::project::{preview, DirectoryCache, EntryKind, Preview, ProjectTree};
+use std::collections::BTreeSet;
+use ui::{message as tr, metrics as m};
+
+#[derive(Default)]
+pub(super) struct ProjectView {
+    tree: ProjectTree,
+    expanded: BTreeSet<PathBuf>,
+    selected: usize,
+    reveal: Option<PathBuf>,
+    query: String,
+    scan: Option<gpui::Task<()>>,
+    read: Option<gpui::Task<()>>,
+    scroll: UniformListScrollHandle,
+    lines: UniformListScrollHandle,
+    pub(super) file: Option<PathBuf>,
+    content: Option<Result<Preview, String>>,
+    return_to_diff: bool,
+    line: usize,
+}
+
+pub(super) fn git_path(path: &Path) -> Option<String> {
+    path.components()
+        .map(|component| component.as_os_str().to_str())
+        .collect::<Option<Vec<_>>>()
+        .map(|parts| parts.join("/"))
+}
+
+fn find_name(tree: &ProjectTree, start: usize, query: &str, forward: bool) -> Option<usize> {
+    let count = tree.rows.len();
+    let query = query.to_lowercase();
+    (0..count)
+        .map(|n| {
+            if forward {
+                (start + n) % count
+            } else {
+                (start + count - n) % count
+            }
+        })
+        .find(|&i| {
+            tree.rows[i]
+                .path
+                .file_name()
+                .is_some_and(|name| name.to_string_lossy().to_lowercase().contains(&query))
+        })
+}
+
+impl RootView {
+    pub(super) fn project_path(&self) -> Option<&Path> {
+        if self.surface == Surface::ProjectFile {
+            self.project.file.as_deref()
+        } else {
+            self.project.tree.rows.get(self.project.selected).map(|entry| entry.path.as_path())
+        }
+    }
+
+    pub(super) fn ensure_project(&mut self, cx: &mut Context<Self>) {
+        if self.project.tree.rows.is_empty() && self.project.scan.is_none() && self.git.session.is_some() {
+            self.project.expanded.insert(PathBuf::new());
+            self.scan_project(false, cx);
+        }
+    }
+
+    fn scan_project(&mut self, fresh: bool, cx: &mut Context<Self>) {
+        if self.git.session.is_none() {
+            return;
+        }
+        let repo = self.git.repo_path.clone();
+        let expanded = self.project.expanded.clone();
+        let cache = if fresh {
+            DirectoryCache::default()
+        } else {
+            self.project.tree.cache.clone()
+        };
+        self.project.scan = Some(cx.spawn(async move |owner, cx| {
+            let tree = cx
+                .background_executor()
+                .spawn(async move { ProjectTree::load(&repo, &expanded, cache) })
+                .await;
+            let _ = owner.update(cx, |this, cx| {
+                let view = &mut this.project;
+                let reveal = view.reveal.take();
+                let chosen = reveal
+                    .as_deref()
+                    .or_else(|| view.tree.rows.get(view.selected).map(|e| e.path.as_path()));
+                view.selected = chosen.map_or(0, |path| tree.nearest(path));
+                this.git.project_files = tree
+                    .rows
+                    .iter()
+                    .filter(|e| e.kind == EntryKind::File)
+                    .filter_map(|e| git_path(&e.path))
+                    .take(300)
+                    .collect();
+                view.tree = tree;
+                view.scan = None;
+                if reveal.is_some() {
+                    view.scroll.scroll_to_item(view.selected, ScrollStrategy::Center);
+                }
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    pub(super) fn refresh_project(&mut self, cx: &mut Context<Self>) {
+        if !self.project.tree.rows.is_empty() || self.project.scan.is_some() {
+            self.scan_project(true, cx);
+        }
+        if let Some(file) = self.project.file.clone() {
+            self.read_project_file(file, cx);
+        }
+    }
+
+    pub(super) fn locate_project_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(path) = self.project.file.clone() {
+            self.project.expanded.extend(path.ancestors().skip(1).map(Path::to_owned));
+            self.project.reveal = Some(path);
+            self.project.query.clear();
+            self.workspace_selected(WorkspacePanelKind::Project, window, cx);
+            self.scan_project(true, cx);
+        }
+    }
+
+    pub(super) fn collapse_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.project.expanded.clear();
+        self.project.expanded.insert(PathBuf::new());
+        self.select_project(0, window, cx);
+        self.scan_project(false, cx);
+    }
+
+    fn select_project(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.project.selected = index.min(self.project.tree.rows.len().saturating_sub(1));
+        self.project.reveal = None;
+        self.project.query.clear();
+        self.surface = Surface::Project;
+        self.log_focused = false;
+        self.input = None;
+        window.focus(&self.focus_handle, cx);
+        cx.notify();
+    }
+
+    fn activate_project(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.select_project(index, window, cx);
+        let Some(entry) = self.project.tree.rows.get(index) else { return };
+        let path = entry.path.clone();
+        if entry.directory() {
+            let retry = self.project.tree.errors.contains_key(&path);
+            if retry || !self.project.expanded.remove(&path) {
+                self.project.expanded.insert(path);
+            }
+            self.scan_project(false, cx);
+        } else {
+            self.open_project_file(path, window, cx);
+        }
+    }
+
+    pub(super) fn open_project_file(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.panel_visible(WorkspacePanelKind::File, cx) {
+            self.project.return_to_diff = self.panel_visible(WorkspacePanelKind::Diff, cx);
+        }
+        self.project.query.clear();
+        self.project.lines = UniformListScrollHandle::new();
+        self.project.line = 0;
+        self.read_project_file(path, cx);
+        self.workspace_selected(WorkspacePanelKind::File, window, cx);
+    }
+
+    fn read_project_file(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let repo = self.git.repo_path.clone();
+        self.project.file = Some(path.clone());
+        self.project.content = None;
+        self.project.read = Some(cx.spawn(async move |owner, cx| {
+            let data = cx
+                .background_executor()
+                .spawn(async move { preview(&repo, &path).map_err(|e| e.to_string()) })
+                .await;
+            let _ = owner.update(cx, |this, cx| {
+                if let Ok(Preview::Text { file, .. }) = &data {
+                    this.project.line = this.project.line.min(file.line_count().saturating_sub(1));
+                }
+                this.project.content = Some(data);
+                this.project.read = None;
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    pub(super) fn close_project_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.project.read = None;
+        self.project.file = None;
+        self.project.content = None;
+        let previous = if self.project.return_to_diff || self.log_layout == LogLayout::ToolWindow {
+            WorkspacePanelKind::Diff
+        } else {
+            WorkspacePanelKind::Log
+        };
+        self.workspace_selected(previous, window, cx);
+    }
+
+    fn project_speed_search(&mut self, delta: isize, cx: &mut Context<Self>) {
+        let view = &mut self.project;
+        let count = view.tree.rows.len();
+        if count != 0 && !view.query.is_empty() {
+            let start = (view.selected as isize + delta).rem_euclid(count as isize) as usize;
+            if let Some(hit) = find_name(&view.tree, start, &view.query, delta >= 0) {
+                view.selected = hit;
+                view.scroll.scroll_to_item(hit, ScrollStrategy::Center);
+            }
+        }
+        cx.notify();
+    }
+
+    pub(super) fn project_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !matches!(self.surface, Surface::Project | Surface::ProjectFile) {
+            return false;
+        }
+        let key = event.keystroke.key.as_str();
+        let mods = event.keystroke.modifiers;
+        if key == "tab" || mods.alt {
+            return false;
+        }
+        if mods.secondary(cx) && key == "c" {
+            if let Some(path) = self.project_path() {
+                let text = if mods.shift {
+                    self.git.repo_path.join(path)
+                } else {
+                    path.to_owned()
+                };
+                cx.write_to_clipboard(ClipboardItem::new_string(text.to_string_lossy().into_owned()));
+            }
+            return true;
+        }
+        if mods.secondary(cx) && key == "f5" {
+            self.refresh_project(cx);
+            return true;
+        }
+        if mods.control || mods.platform {
+            return false;
+        }
+        let delta = match key {
+            "down" => Some(1),
+            "up" => Some(-1),
+            "pagedown" => Some(20),
+            "pageup" => Some(-20),
+            "home" => Some(isize::MIN),
+            "end" => Some(isize::MAX),
+            _ => None,
+        };
+        if self.surface == Surface::ProjectFile {
+            if key == "escape" && self.panel_visible(WorkspacePanelKind::Project, cx) {
+                self.workspace_selected(WorkspacePanelKind::Project, window, cx);
+            } else if let (Some(delta), Some(Ok(Preview::Text { file, .. }))) = (delta, &self.project.content) {
+                self.project.line = self
+                    .project
+                    .line
+                    .saturating_add_signed(delta)
+                    .min(file.line_count().saturating_sub(1));
+                self.project.lines.scroll_to_item(self.project.line, ScrollStrategy::Center);
+                cx.notify();
+            }
+            return true;
+        }
+        let index = self.project.selected;
+        let Some(entry) = self.project.tree.rows.get(index) else {
+            return true;
+        };
+        let folder = entry.directory();
+        let open = folder && self.project.expanded.contains(&entry.path);
+        match key {
+            "escape" if !self.project.query.is_empty() => {
+                self.project.query.clear();
+                cx.notify();
+            }
+            "escape" => {
+                let focus = if self.panel_visible(WorkspacePanelKind::File, cx) {
+                    WorkspacePanelKind::File
+                } else if self.panel_visible(WorkspacePanelKind::Diff, cx) {
+                    WorkspacePanelKind::Diff
+                } else {
+                    WorkspacePanelKind::Log
+                };
+                self.workspace_selected(focus, window, cx);
+            }
+            "enter" | "f4" => self.activate_project(index, window, cx),
+            "right" if folder && !open => self.activate_project(index, window, cx),
+            "left" if open => self.activate_project(index, window, cx),
+            "left" => {
+                if let Some(parent) = entry.path.parent() {
+                    self.project.selected = self.project.tree.nearest(parent);
+                }
+            }
+            "right" => {
+                if open
+                    && self
+                        .project
+                        .tree
+                        .rows
+                        .get(index + 1)
+                        .is_some_and(|child| child.path.parent() == Some(&entry.path))
+                {
+                    self.project.selected += 1;
+                }
+            }
+            "backspace" => {
+                self.project.query.pop();
+                self.project_speed_search(0, cx);
+                return true;
+            }
+            "up" | "down" if !self.project.query.is_empty() => {
+                self.project_speed_search(delta.unwrap(), cx);
+                return true;
+            }
+            _ if delta.is_some() => {
+                self.project.selected = index.saturating_add_signed(delta.unwrap()).min(self.project.tree.rows.len() - 1)
+            }
+            _ => {
+                let text = event.keystroke.key_char.as_deref().unwrap_or(key);
+                if text.chars().count() == 1 && !text.chars().any(char::is_control) {
+                    self.project.query.push_str(text);
+                    self.project_speed_search(0, cx);
+                }
+                return true;
+            }
+        }
+        self.project.scroll.scroll_to_item(self.project.selected, ScrollStrategy::Center);
+        cx.notify();
+        true
+    }
+
+    fn project_row(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
+        let Some(entry) = self.project.tree.rows.get(index) else {
+            return div().h(px(m::TREE_ROW)).into_any_element();
+        };
+        let path = &entry.path;
+        let root = path.as_os_str().is_empty();
+        let name = if root {
+            self.git.repo_path.file_name().unwrap_or(self.git.repo_path.as_os_str())
+        } else {
+            path.file_name().unwrap_or_default()
+        }
+        .to_string_lossy()
+        .into_owned();
+        let full = self.git.repo_path.join(path).to_string_lossy().into_owned();
+        let relative = git_path(path);
+        let depth = path.components().count();
+        let folder = entry.directory();
+        let expanded = folder && self.project.expanded.contains(path);
+        let p = ui::palette();
+        let selected = index == self.project.selected;
+        let error = self.project.tree.errors.get(path);
+        let color = if error.is_some() {
+            p.error
+        } else {
+            relative
+                .as_ref()
+                .and_then(|key| self.git.status.iter().find(|s| &s.path == key))
+                .map_or(p.fg, |s| {
+                    if s.is_unmerged() || s.index == '?' {
+                        p.error
+                    } else if s.index == 'A' {
+                        p.success
+                    } else if p == ui::Palette::DARK {
+                        0x69a6fa
+                    } else {
+                        0x185dcc
+                    }
+                })
+        };
+        let tip = error.map_or_else(|| full.clone(), |reason| format!("{full}\n{reason}"));
+        let action = cx.weak_entity();
+        let target = path.clone();
+        let history = cx.weak_entity();
+        let copy = relative.clone().unwrap_or_else(|| path.to_string_lossy().into_owned());
+        let log = cx.weak_entity();
+        let mut toggle = div().id(("project-toggle", index)).size(px(16.)).flex_none();
+        if folder {
+            toggle = toggle
+                .cursor_pointer()
+                .child(ui::icon(if expanded {
+                    "icons/chevronDown.svg"
+                } else {
+                    "icons/chevronRight.svg"
+                }))
+                .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, window, cx| {
+                    cx.stop_propagation();
+                    if ev.click_count() < 2 {
+                        this.activate_project(index, window, cx);
+                    }
+                }));
+        }
+        div()
+            .id(("project-row", index))
+            .flex()
+            .items_center()
+            .h(px(m::TREE_ROW))
+            .w_full()
+            .rounded(px(4.))
+            .pl(px(4. + depth as f32 * 16.))
+            .pr_1()
+            .gap(px(4.))
+            .overflow_hidden()
+            .text_size(px(m::BODY))
+            .text_color(rgb(color))
+            .when(selected, |el| {
+                el.bg(rgb(if self.surface == Surface::Project {
+                    p.selection
+                } else {
+                    p.inactive
+                }))
+            })
+            .when(!selected, |el| el.hover(move |s| s.bg(rgb(p.hover))))
+            .child(toggle)
+            .child(ui::icon(if root {
+                "icons/project.svg"
+            } else if folder {
+                "icons/folder.svg"
+            } else {
+                "icons/file.svg"
+            }))
+            .child(
+                div()
+                    .truncate()
+                    .when(root, |el| {
+                        el.flex_none().max_w(gpui::relative(0.65)).font_weight(gpui::FontWeight::SEMIBOLD)
+                    })
+                    .child(name),
+            )
+            .when(root, |el| {
+                el.child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(px(m::SMALL))
+                        .text_color(rgb(p.muted))
+                        .child(self.git.repo_path.parent().unwrap_or(Path::new("")).to_string_lossy().into_owned()),
+                )
+            })
+            .when(entry.kind == EntryKind::Link, |el| {
+                el.child(div().text_color(rgb(p.muted)).child(tr("project.link")))
+            })
+            .when(error.is_some(), |el| el.child(div().truncate().child(tr("project.unavailable"))))
+            .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, _, window, cx| this.select_project(index, window, cx)),
+            )
+            .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                if event.click_count() == 2 || matches!(event, gpui::ClickEvent::Keyboard(_)) {
+                    this.activate_project(index, window, cx);
+                } else {
+                    this.select_project(index, window, cx);
+                }
+            }))
+            .context_menu(move |menu, _, _| {
+                let owner = action.clone();
+                let path = target.clone();
+                let history = history.clone();
+                let log = log.clone();
+                let relative = relative.clone();
+                let full = full.clone();
+                let copy = copy.clone();
+                let label = if folder {
+                    if expanded {
+                        "project.collapse"
+                    } else {
+                        "project.expand"
+                    }
+                } else {
+                    "project.open"
+                };
+                let mut menu = menu.item(Item::new(tr(label)).on_click(move |_, window, cx| {
+                    let _ = owner.update(cx, |this, cx| {
+                        if let Some(i) = this.project.tree.rows.iter().position(|e| e.path == path) {
+                            this.activate_project(i, window, cx);
+                        }
+                    });
+                }));
+                if let Some(file) = relative.filter(|s| !s.is_empty()) {
+                    if !folder {
+                        menu = menu.item(Item::new(tr("file.history")).on_click(move |_, window, cx| {
+                            let _ = history.update(cx, |this, cx| {
+                                window.focus(&this.focus_handle, cx);
+                                this.set_surface(Surface::History, cx);
+                            });
+                        }));
+                    }
+                    menu = menu.item(Item::new(tr("branch.show")).on_click(move |_, window, cx| {
+                        let _ = log.update(cx, |this, cx| {
+                            this.git.log_paths_filter = vec![file.clone()];
+                            this.git.reload_log_query();
+                            this.workspace_selected(WorkspacePanelKind::Log, window, cx);
+                        });
+                    }));
+                }
+                menu.separator()
+                    .item(
+                        Item::new(tr("copy.path")).on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(full.clone()))),
+                    )
+                    .item(
+                        Item::new(tr("project.copy.relative"))
+                            .on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()))),
+                    )
+            })
+            .into_any_element()
+    }
+
+    pub(super) fn project_panel(&self, cx: &mut Context<Self>) -> AnyElement {
+        let view = &self.project;
+        let rows = uniform_list(
+            "project-tree",
+            view.tree.rows.len(),
+            cx.processor(|this, range: std::ops::Range<usize>, _, cx| range.map(|i| this.project_row(i, cx)).collect::<Vec<_>>()),
+        )
+        .track_scroll(&view.scroll)
+        .h_full();
+        let panel = div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .min_h_0()
+            .pt(px(3.))
+            .px(px(5.))
+            .bg(rgb(ui::panel()))
+            .font_family(ui::FONT_UI)
+            .text_size(px(m::BODY))
+            .when(!view.query.is_empty(), |el| {
+                let found = find_name(&view.tree, view.selected, &view.query, true).is_some();
+                el.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .h(px(m::CONTROL))
+                        .flex_none()
+                        .border_1()
+                        .border_color(rgb(if found { ui::accent() } else { ui::error() }))
+                        .rounded(px(m::RADIUS))
+                        .px_2()
+                        .gap_2()
+                        .child(ui::icon("icons/search.svg"))
+                        .child(div().truncate().child(view.query.clone())),
+                )
+            });
+        if view.tree.rows.is_empty() {
+            return panel
+                .child(div().p_2().text_color(rgb(ui::muted())).child(tr(if view.scan.is_some() {
+                    "project.loading"
+                } else {
+                    "project.empty"
+                })))
+                .into_any_element();
+        }
+        panel
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .child(rows)
+                    .child(Scrollbar::vertical(&view.scroll).viewport_from_layout()),
+            )
+            .into_any_element()
+    }
+
+    pub(super) fn project_file_panel(&self, cx: &mut Context<Self>) -> AnyElement {
+        let p = ui::palette();
+        let view = &self.project;
+        let container = div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .min_h_0()
+            .min_w_0()
+            .bg(rgb(p.bg))
+            .font_family(ui::FONT_UI)
+            .text_size(px(m::BODY))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| {
+                    window.focus(&this.focus_handle, cx);
+                    this.surface = Surface::ProjectFile;
+                    this.log_focused = false;
+                    cx.notify();
+                }),
+            );
+        let note = match &view.content {
+            None => tr("project.loading").to_owned(),
+            Some(Err(reason)) => format!("{}  {reason}", tr("project.read.error")),
+            Some(Ok(Preview::Binary { bytes })) => format!("{}  {bytes} B", tr("project.binary")),
+            Some(Ok(Preview::Link)) => tr("project.no.follow").to_owned(),
+            Some(Ok(Preview::Other)) => tr("project.not.regular").to_owned(),
+            Some(Ok(Preview::Text { file, truncated })) => {
+                let count = file.line_count();
+                let gutter = ((count.to_string().len() + 2) as f32 * 9.).max(48.);
+                let list = uniform_list(
+                    "project-source",
+                    count,
+                    cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
+                        let Some(Ok(Preview::Text { file, .. })) = &this.project.content else {
+                            return Vec::new();
+                        };
+                        range
+                            .filter(|&i| i < file.line_count())
+                            .map(|i| {
+                                let line = file.line(i);
+                                let text = line.chars().take(4096).collect::<String>().replace('\t', "    ");
+                                div()
+                                    .id(("project-line", i))
+                                    .w_full()
+                                    .flex()
+                                    .items_center()
+                                    .h(px(21.))
+                                    .whitespace_nowrap()
+                                    .font_family(ui::FONT_MONO)
+                                    .text_size(px(m::BODY))
+                                    .text_color(rgb(p.fg))
+                                    .when(i == this.project.line, |el| el.bg(rgb(p.hover)))
+                                    .child(
+                                        div()
+                                            .w(px(gutter))
+                                            .flex_none()
+                                            .pr(px(12.))
+                                            .text_right()
+                                            .text_color(rgb(p.muted))
+                                            .child((i + 1).to_string()),
+                                    )
+                                    .child(div().flex_none().child(text))
+                                    .when(line.chars().nth(4096).is_some(), |el| el.child("…"))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.project.line = i;
+                                        cx.notify();
+                                    }))
+                            })
+                            .collect::<Vec<_>>()
+                    }),
+                )
+                .track_scroll(&view.lines)
+                .with_width_from_item(Some(file.widest_line()))
+                .with_horizontal_sizing_behavior(gpui::ListHorizontalSizingBehavior::Unconstrained)
+                .h_full();
+                let path = view.file.as_deref().unwrap_or(Path::new("")).to_string_lossy().into_owned();
+                return container
+                    .child(
+                        div()
+                            .h(px(m::CONTROL))
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .px_3()
+                            .text_color(rgb(p.muted))
+                            .text_size(px(m::SMALL))
+                            .child(div().flex_1().truncate().child(path))
+                            .when(*truncated, |el| el.child(tr("project.truncated")))
+                            .child(tr("project.read.only")),
+                    )
+                    .child(
+                        div()
+                            .relative()
+                            .flex_1()
+                            .min_h_0()
+                            .child(list)
+                            .child(Scrollbar::vertical(&view.lines).viewport_from_layout()),
+                    )
+                    .into_any_element();
+            }
+        };
+        container.child(div().p_3().text_color(rgb(p.muted)).child(note)).into_any_element()
+    }
+}

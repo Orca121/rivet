@@ -1,0 +1,281 @@
+//! On-demand work tree directories and bounded, read-only previews.
+
+use crate::LargeFile;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::io::{self, Read};
+use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
+
+pub const PREVIEW_LIMIT: usize = 1024 * 1024;
+
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub enum EntryKind {
+    Directory,
+    File,
+    Link,
+    Other,
+}
+
+#[derive(Debug)]
+pub struct ProjectEntry {
+    pub path: PathBuf,
+    pub kind: EntryKind,
+}
+
+impl ProjectEntry {
+    pub fn directory(&self) -> bool {
+        self.kind == EntryKind::Directory
+    }
+}
+
+pub enum Preview {
+    Text { file: LargeFile, truncated: bool },
+    Binary { bytes: u64 },
+    Link,
+    Other,
+}
+
+#[cfg(windows)]
+fn is_link(meta: &fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+    meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+}
+
+#[cfg(not(windows))]
+fn is_link(meta: &fs::Metadata) -> bool {
+    meta.is_symlink()
+}
+
+fn kind(meta: &fs::Metadata) -> EntryKind {
+    if is_link(meta) {
+        EntryKind::Link
+    } else if meta.is_dir() {
+        EntryKind::Directory
+    } else if meta.is_file() {
+        EntryKind::File
+    } else {
+        EntryKind::Other
+    }
+}
+
+fn invalid_path() -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidInput, "Expected a work tree path")
+}
+
+fn checked(root: &Path, path: &Path) -> io::Result<(PathBuf, fs::Metadata)> {
+    let mut full = root.to_path_buf();
+    let mut parts = path.components().peekable();
+    while let Some(part) = parts.next() {
+        let Component::Normal(name) = part else {
+            return Err(invalid_path());
+        };
+        if name.eq_ignore_ascii_case(std::ffi::OsStr::new(".git")) {
+            return Err(invalid_path());
+        }
+        full.push(name);
+        let meta = fs::symlink_metadata(&full)?;
+        if parts.peek().is_none() {
+            return Ok((full, meta));
+        }
+        if kind(&meta) != EntryKind::Directory {
+            return Err(invalid_path());
+        }
+    }
+    Ok((full, fs::metadata(root)?))
+}
+
+pub fn preview(root: &Path, path: &Path) -> io::Result<Preview> {
+    let (full, meta) = checked(root, path)?;
+    match kind(&meta) {
+        EntryKind::Link => return Ok(Preview::Link),
+        EntryKind::Other | EntryKind::Directory => return Ok(Preview::Other),
+        EntryKind::File => {}
+    }
+    let mut bytes = Vec::new();
+    fs::File::open(full)?.take(PREVIEW_LIMIT as u64 + 1).read_to_end(&mut bytes)?;
+    let truncated = bytes.len() > PREVIEW_LIMIT;
+    bytes.truncate(PREVIEW_LIMIT);
+    if bytes.contains(&0) {
+        return Ok(Preview::Binary { bytes: meta.len() });
+    }
+    if truncated {
+        if let Err(error) = std::str::from_utf8(&bytes) {
+            if error.error_len().is_none() {
+                bytes.truncate(error.valid_up_to());
+            }
+        }
+    }
+    Ok(Preview::Text {
+        file: LargeFile::from_bytes(bytes),
+        truncated,
+    })
+}
+
+type Children = Arc<Vec<Arc<ProjectEntry>>>;
+
+fn directory(root: &Path, path: &Path) -> io::Result<Children> {
+    let (parent, meta) = checked(root, path)?;
+    if kind(&meta) != EntryKind::Directory {
+        return Err(invalid_path());
+    }
+    let mut children = Vec::new();
+    for item in fs::read_dir(parent)? {
+        let item = item?;
+        let name = item.file_name();
+        if name.eq_ignore_ascii_case(std::ffi::OsStr::new(".git")) {
+            continue;
+        }
+        let meta = match fs::symlink_metadata(item.path()) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            other => other?,
+        };
+        children.push(Arc::new(ProjectEntry {
+            path: path.join(name),
+            kind: kind(&meta),
+        }));
+    }
+    children.sort_by_cached_key(|entry| {
+        let name = entry.path.file_name().unwrap_or_default();
+        (!entry.directory(), name.to_string_lossy().to_lowercase(), name.to_owned())
+    });
+    Ok(Arc::new(children))
+}
+
+#[derive(Default, Clone)]
+pub struct DirectoryCache {
+    root: PathBuf,
+    children: BTreeMap<PathBuf, Children>,
+}
+
+#[derive(Default)]
+pub struct ProjectTree {
+    pub rows: Vec<Arc<ProjectEntry>>,
+    pub cache: DirectoryCache,
+    pub errors: BTreeMap<PathBuf, String>,
+}
+
+impl ProjectTree {
+    /// Keep a cache only for directories that are still visible and expanded.
+    pub fn load(root: &Path, expanded: &BTreeSet<PathBuf>, mut cache: DirectoryCache) -> Self {
+        let mut tree = Self::default();
+        tree.cache.root = root.to_path_buf();
+        let mut pending = vec![Arc::new(ProjectEntry {
+            path: PathBuf::new(),
+            kind: EntryKind::Directory,
+        })];
+        while let Some(entry) = pending.pop() {
+            let path = &entry.path;
+            if entry.directory() && expanded.contains(path) {
+                let cached = if cache.root == root { cache.children.remove(path) } else { None };
+                match cached.map(Ok).unwrap_or_else(|| directory(root, path)) {
+                    Ok(children) => {
+                        pending.extend(children.iter().rev().cloned());
+                        tree.cache.children.insert(path.clone(), children);
+                    }
+                    Err(error) => {
+                        tree.errors.insert(path.clone(), error.to_string());
+                    }
+                }
+            }
+            tree.rows.push(entry);
+        }
+        tree
+    }
+
+    pub fn nearest(&self, path: &Path) -> usize {
+        path.ancestors()
+            .find_map(|p| self.rows.iter().position(|row| row.path == p))
+            .unwrap_or(0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new() -> Self {
+            let root = std::env::temp_dir().join(format!(
+                "rivet-tree-{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos()
+            ));
+            fs::create_dir(&root).unwrap();
+            Self(root)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn m5_directories_first_and_only_open_subtrees_are_loaded() {
+        let repo = TempDir::new();
+        let root = &repo.0;
+        for path in [".git", "src", "src/tests", "Assets", "empty"] {
+            fs::create_dir(root.join(path)).unwrap();
+        }
+        for path in ["src/主.rs", "src/tests/test.rs", "README", ".gitignore", "a.txt"] {
+            fs::write(root.join(path), "hello").unwrap();
+        }
+        let mut expanded = BTreeSet::from([PathBuf::new()]);
+        let first = ProjectTree::load(root, &expanded, DirectoryCache::default());
+        let paths: Vec<_> = first.rows.iter().map(|entry| entry.path.to_str().unwrap()).collect();
+        assert_eq!(paths, ["", "Assets", "empty", "src", ".gitignore", "a.txt", "README"]);
+        expanded.insert("src".into());
+        let next = ProjectTree::load(root, &expanded, first.cache);
+        assert_eq!(next.rows[4].path, Path::new("src/tests"));
+        assert_eq!(next.rows[5].path, Path::new("src/主.rs"));
+        assert_eq!(next.nearest(Path::new("src/tests/test.rs")), 4);
+        fs::remove_file(root.join("src/主.rs")).unwrap();
+        let refreshed = ProjectTree::load(root, &expanded, DirectoryCache::default());
+        assert_eq!(refreshed.nearest(Path::new("src/主.rs")), 3);
+        expanded.clear();
+        let collapsed = ProjectTree::load(root, &expanded, refreshed.cache);
+        assert_eq!(collapsed.rows.len(), 1);
+        assert!(collapsed.cache.children.is_empty());
+    }
+
+    #[test]
+    fn m5_preview_is_bounded_and_does_not_replace_binary_or_special_paths() {
+        let repo = TempDir::new();
+        let root = &repo.0;
+        let path = Path::new(" file");
+        let mut data = vec![b'a'; PREVIEW_LIMIT - 1];
+        data.extend("中".as_bytes());
+        fs::write(root.join(path), data).unwrap();
+        let Preview::Text { file, truncated } = preview(root, path).unwrap() else {
+            panic!()
+        };
+        assert!(truncated);
+        assert_eq!(file.byte_len(), PREVIEW_LIMIT - 1);
+        fs::write(root.join(path), b"one\0two").unwrap();
+        assert!(matches!(preview(root, path), Ok(Preview::Binary { bytes: 7 })));
+        assert!(preview(root, Path::new("../outside")).is_err());
+        assert!(preview(root, Path::new(".git/config")).is_err());
+        assert!(preview(root, root).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn m5_symlink_directories_are_leaves() {
+        let repo = TempDir::new();
+        let outside = TempDir::new();
+        fs::write(outside.0.join("data"), b"other").unwrap();
+        std::os::unix::fs::symlink(&outside.0, repo.0.join("link")).unwrap();
+        assert!(matches!(preview(&repo.0, Path::new("link")), Ok(Preview::Link)));
+        assert!(preview(&repo.0, Path::new("link/data")).is_err());
+        let tree = ProjectTree::load(&repo.0, &BTreeSet::from([PathBuf::new(), "link".into()]), DirectoryCache::default());
+        assert_eq!(tree.rows.len(), 2);
+        assert_eq!(tree.rows[1].kind, EntryKind::Link);
+    }
+}

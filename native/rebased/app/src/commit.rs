@@ -152,7 +152,7 @@ impl RootView {
     }
 
     pub(super) fn sync_commit_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !matches!(self.surface, Surface::Status | Surface::CommitLog | Surface::CommitDiff) {
+        if !self.surface.workspace() {
             return;
         }
         if self
