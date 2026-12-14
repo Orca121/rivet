@@ -32,13 +32,16 @@ struct Options {
     whitespace: bool,
     tab: usize,
     syntax: bool,
+    wrap: bool,
+    guides: bool,
+    hard_tabs: bool,
 }
 
 impl Options {
     fn tabs(self) -> TabSize {
         TabSize {
             tab_size: self.tab,
-            hard_tabs: false,
+            hard_tabs: self.hard_tabs,
         }
     }
 }
@@ -73,11 +76,16 @@ impl RootView {
             whitespace: prefs.whitespace,
             tab: prefs.tab_size as usize,
             syntax: prefs.highlight_syntax,
+            wrap: prefs.soft_wrap,
+            guides: prefs.indent_guides,
+            hard_tabs: prefs.hard_tabs,
         };
         if let Some(editor) = &mut self.project.editor {
             if editor.options != options {
                 editor.field.update(cx, |state, cx| {
                     state.set_line_number(options.numbers, window, cx);
+                    state.set_indent_guides(options.guides, window, cx);
+                    state.set_soft_wrap(options.wrap, window, cx);
                     state.set_show_whitespaces(options.whitespace, window, cx);
                     state.set_tab_size(options.tabs(), cx);
                     state.set_highlighter_factory(colors::editor_highlighter(options.syntax), cx);
@@ -94,8 +102,8 @@ impl RootView {
                 .line_number(options.numbers)
                 .show_whitespaces(options.whitespace)
                 .tab_size(options.tabs())
-                .indent_guides(true)
-                .soft_wrap(false)
+                .indent_guides(options.guides)
+                .soft_wrap(options.wrap)
                 .searchable(true);
             state.set_highlighter_factory(colors::editor_highlighter(options.syntax), cx);
             state
@@ -354,6 +362,7 @@ impl RootView {
             .aria_label(tr("project.editor"))
             .gutter_style(gutter)
             .font_family(ui::editor_font())
+            .font_features(ui::editor_features())
             .text_size(px(ui::editor_size()))
             .line_height(px(ui::editor_height()))
             .bg(rgb(e.bg))

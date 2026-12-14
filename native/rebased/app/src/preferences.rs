@@ -148,6 +148,7 @@ fn matches_query(key: &'static str, query: &str) -> bool {
     let tokens = match key {
         "appearance" => tr("searchTheme"),
         "general" => tr("searchEditor"),
+        "font" => tr("searchFont"),
         "commit" => tr("searchCommit"),
         "advanced" => tr("searchProject"),
         "log" => tr("searchLog"),
@@ -170,6 +171,8 @@ pub(super) struct Dialog {
     pinned: bool,
     query: String,
     search: Option<Search>,
+    fonts: Vec<String>,
+    fixed_fonts: Option<Vec<String>>,
     tree: ScrollHandle,
     content: ScrollHandle,
     inspection: usize,
@@ -191,6 +194,8 @@ impl Dialog {
             pinned: false,
             query: String::new(),
             search: None,
+            fonts: Vec::new(),
+            fixed_fonts: None,
             tree: ScrollHandle::new(),
             content: ScrollHandle::new(),
             inspection: 0,
@@ -300,7 +305,9 @@ impl RootView {
     fn close_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.preferences = None;
         self.settings_note = None;
-        window.focus(&self.focus_handle, cx);
+        if self.surface != Surface::ProjectFile || !self.focus_project_editor(window, cx) {
+            window.focus(&self.focus_handle, cx);
+        }
         cx.notify();
     }
     fn apply_settings(&mut self, close: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -374,6 +381,29 @@ impl RootView {
     pub(super) fn sync_preferences(&mut self, os_dark: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(d) = self.preferences.as_mut() else { return };
         d.os_dark = os_dark;
+        if d.fonts.is_empty() {
+            d.fonts = cx.text_system().all_font_names();
+            d.fonts.extend([ui::FONT_UI.to_string(), ui::FONT_MONO.to_string()]);
+            d.fonts
+                .retain(|name| !name.starts_with('@') && !name.is_empty() && name.len() <= 128 && !name.chars().any(char::is_control));
+            d.fonts.sort_by_cached_key(|name| name.to_lowercase());
+            d.fonts.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+        }
+        if d.fixed_fonts.is_none() && d.draft.preferences.monospaced && matches!(d.page, "font" | "schemeFont" | "consoleFont") {
+            let system = cx.text_system();
+            d.fixed_fonts = Some(
+                d.fonts
+                    .iter()
+                    .filter(|name| {
+                        let id = system.resolve_font(&gpui::font((*name).clone()));
+                        let width = |ch| system.layout_width(id, px(16.), ch);
+                        let narrow = width('i');
+                        narrow > px(0.) && ['W', '0', ' '].into_iter().all(|ch| (f32::from(width(ch) - narrow)).abs() < 0.05)
+                    })
+                    .cloned()
+                    .collect(),
+            );
+        }
         if d.search.is_none() {
             let state = cx.new(|cx| InputState::new(window, cx));
             let sub = cx.subscribe(&state, |this, input, event: &InputEvent, cx| {
@@ -612,7 +642,9 @@ impl Choice {
             .h(px(28.))
             .child(button)
             .dropdown_menu(move |menu, _, _| {
-                let mut menu = menu.min_w(px(self.width));
+                let mut menu = menu
+                    .min_w(px(self.width))
+                    .when(self.items.len() > 12, |menu| menu.scrollable(true).max_h(px(300.)));
                 for name in &self.items {
                     let owner = root.clone();
                     let label = name.clone();
@@ -834,15 +866,9 @@ impl Dialog {
             .h(px(28.))
             .child(check("custom", o.custom_font, |s, v| s.preferences.custom_font = v, cx))
             .child(
-                Choice::new(
-                    "custom",
-                    ui_font,
-                    266.,
-                    [ui::FONT_UI, "Inter", "Segoe UI", "Arial", "JetBrains Mono"],
-                    |s, v| s.preferences.ui_font = v.into(),
-                )
-                .disabled(!o.custom_font)
-                .render(cx),
+                Choice::new("custom", ui_font, 266., &self.fonts, |s, v| s.preferences.ui_font = v.into())
+                    .disabled(!o.custom_font)
+                    .render(cx),
             )
             .child(label("size").ml(px(9.)).when(!o.custom_font, |el| el.opacity(0.43)))
             .child(
@@ -1001,6 +1027,7 @@ impl Dialog {
             .bg(rgb(e.bg))
             .text_color(rgb(e.fg))
             .font_family(ui::editor_font())
+            .font_features(ui::editor_features())
             .text_size(px(ui::editor_size()))
             .overflow_hidden();
         let sample = vec![
@@ -1033,15 +1060,11 @@ impl Dialog {
     }
     fn font_page(&self, cx: &Context<RootView>) -> Div {
         let o = &self.draft.preferences;
-        let fonts = [
-            "JetBrains Mono",
-            "Consolas",
-            "Cascadia Mono",
-            "Courier New",
-            "Lucida Console",
-            "Inter",
-            ui::FONT_UI,
-        ];
+        let fonts = if o.monospaced {
+            self.fixed_fonts.as_ref().unwrap_or(&self.fonts)
+        } else {
+            &self.fonts
+        };
         let settings = column()
             .w(px(354.))
             .flex_none()
@@ -1064,8 +1087,8 @@ impl Dialog {
                         Choice::new(
                             "editor-size",
                             format!("{}.0", o.editor_size),
-                            62.,
-                            (8..=24).map(|v| format!("{v}.0")),
+                            80.,
+                            (8..=36).map(|v| format!("{v}.0")),
                             |s, v| s.preferences.editor_size = v.trim_end_matches(".0").parse().unwrap_or(13),
                         )
                         .render(cx),
@@ -1075,14 +1098,15 @@ impl Dialog {
                         Choice::new(
                             "spacing",
                             format!("{:.1}", o.line_spacing as f32 / 10.),
-                            62.,
+                            74.,
                             (8..=24).map(|v| format!("{:.1}", v as f32 / 10.)),
                             |s, v| s.preferences.line_spacing = (v.parse::<f32>().unwrap_or(1.2) * 10.).round() as u8,
                         )
                         .render(cx),
                     ),
             )
-            .child(div().mt(px(4.)).child(fixed_check("ligatures", false)))
+            .child(check("monospaced", o.monospaced, |s, v| s.preferences.monospaced = v, cx))
+            .child(check("ligatures", o.ligatures, |s, v| s.preferences.ligatures = v, cx))
             .child(row().gap_1().child(note("readerHint")).child(visit("reader", "reader", cx)))
             .child(heading("typography").mt(px(40.)))
             .child(
@@ -1101,6 +1125,9 @@ impl Dialog {
                         o.editor_size = 13;
                         o.line_spacing = 12;
                         o.tab_size = 4;
+                        o.ligatures = false;
+                        o.monospaced = false;
+                        o.hard_tabs = false;
                     }
                     cx.notify();
                 })),
@@ -1112,6 +1139,7 @@ impl Dialog {
             .bg(rgb(e.bg))
             .text_color(rgb(e.fg))
             .font_family(ui::editor_font())
+            .font_features(ui::editor_features())
             .text_size(px(ui::editor_size()))
             .border_l_1()
             .border_color(rgb(ui::border()))
@@ -1123,7 +1151,7 @@ impl Dialog {
                     .pl(px(12.))
                     .h(px(ui::editor_height()))
                     .when(i == 0, |el| el.bg(rgb(e.current)))
-                    .when(i >= 15, |el| el.font_weight(FontWeight::BOLD))
+                    .when((16..=20).contains(&i), |el| el.font_weight(FontWeight::BOLD))
                     .child(text),
             );
         }
@@ -1350,6 +1378,9 @@ impl Dialog {
             "scheme" => self.scheme(cx),
             "general" | "editing" | "reader" | "style" => body
                 .child(check("lineNumbers", o.line_numbers, |s, v| s.preferences.line_numbers = v, cx))
+                .child(check("softWrap", o.soft_wrap, |s, v| s.preferences.soft_wrap = v, cx))
+                .child(check("indentGuides", o.indent_guides, |s, v| s.preferences.indent_guides = v, cx))
+                .child(check("hardTabs", o.hard_tabs, |s, v| s.preferences.hard_tabs = v, cx))
                 .child(check(
                     "lineHighlight",
                     o.highlight_line,

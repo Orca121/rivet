@@ -74,6 +74,11 @@ pub struct Preferences {
     pub single_click: bool,
     pub show_hidden: bool,
     pub line_numbers: bool,
+    pub ligatures: bool,
+    pub monospaced: bool,
+    pub soft_wrap: bool,
+    pub indent_guides: bool,
+    pub hard_tabs: bool,
     pub highlight_line: bool,
     pub whitespace: bool,
     pub highlight_syntax: bool,
@@ -115,6 +120,11 @@ impl Default for Preferences {
             single_click: false,
             show_hidden: false,
             line_numbers: true,
+            ligatures: false,
+            monospaced: false,
+            soft_wrap: false,
+            indent_guides: true,
+            hard_tabs: false,
             highlight_line: true,
             whitespace: false,
             highlight_syntax: true,
@@ -160,6 +170,11 @@ impl Preferences {
             "single_click" => self.single_click = value.parse().unwrap_or(self.single_click),
             "show_hidden" => self.show_hidden = value.parse().unwrap_or(self.show_hidden),
             "line_numbers" => self.line_numbers = value.parse().unwrap_or(self.line_numbers),
+            "ligatures" => self.ligatures = value.parse().unwrap_or(self.ligatures),
+            "monospaced" => self.monospaced = value.parse().unwrap_or(self.monospaced),
+            "soft_wrap" => self.soft_wrap = value.parse().unwrap_or(self.soft_wrap),
+            "indent_guides" => self.indent_guides = value.parse().unwrap_or(self.indent_guides),
+            "hard_tabs" => self.hard_tabs = value.parse().unwrap_or(self.hard_tabs),
             "highlight_line" => self.highlight_line = value.parse().unwrap_or(self.highlight_line),
             "whitespace" => self.whitespace = value.parse().unwrap_or(self.whitespace),
             "highlight_syntax" => self.highlight_syntax = value.parse().unwrap_or(self.highlight_syntax),
@@ -203,6 +218,11 @@ impl Preferences {
         let _ = writeln!(text, "single_click={}", self.single_click);
         let _ = writeln!(text, "show_hidden={}", self.show_hidden);
         let _ = writeln!(text, "line_numbers={}", self.line_numbers);
+        let _ = writeln!(text, "ligatures={}", self.ligatures);
+        let _ = writeln!(text, "monospaced={}", self.monospaced);
+        let _ = writeln!(text, "soft_wrap={}", self.soft_wrap);
+        let _ = writeln!(text, "indent_guides={}", self.indent_guides);
+        let _ = writeln!(text, "hard_tabs={}", self.hard_tabs);
         let _ = writeln!(text, "highlight_line={}", self.highlight_line);
         let _ = writeln!(text, "whitespace={}", self.whitespace);
         let _ = writeln!(text, "highlight_syntax={}", self.highlight_syntax);
@@ -495,6 +515,19 @@ mod tests {
         let mut bad = prefs;
         bad.preferences.ui_font = "Font\nrecent=/danger".into();
         assert!(bad.save(&std::env::temp_dir().join("rivet-must-not-exist")).is_err());
+    }
+
+    #[test]
+    fn m5_editor_settings_restore_independently_of_theme() {
+        let mut settings = Settings::default();
+        let options = &mut settings.preferences;
+        options.ligatures = true;
+        options.monospaced = true;
+        options.soft_wrap = true;
+        options.indent_guides = false;
+        options.hard_tabs = true;
+        assert_eq!(Settings::parse(&settings.render()), settings);
+        assert_eq!(Settings::parse("soft_wrap=unknown\nindent_guides=3\n"), Settings::default());
     }
 
     #[test]

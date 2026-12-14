@@ -206,6 +206,12 @@ pub fn editor_font() -> SharedString {
         }
     })
 }
+pub fn editor_features() -> gpui::FontFeatures {
+    use std::sync::{Arc, LazyLock};
+    static FEATURES: LazyLock<[gpui::FontFeatures; 2]> =
+        LazyLock::new(|| [0, 1].map(|v| gpui::FontFeatures(Arc::new(vec![("calt".into(), v), ("liga".into(), v)]))));
+    STYLE.with_borrow(|s| FEATURES[usize::from(s.options.ligatures)].clone())
+}
 pub fn editor_size() -> f32 {
     STYLE.with_borrow(|s| s.options.editor_size as f32)
 }

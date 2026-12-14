@@ -14,7 +14,7 @@ from probe_workspace import click, key, drag
 from probe_project import setup
 
 
-def exercise(exe, out, root):
+def exercise(exe, out, root, editor=False):
     config = root / "settings.txt"
     config.write_text("theme=dark\nenable_indexing=false\nlog_in_editor=true\n")
     env = dict(os.environ, REBASED_CONFIG=str(config), REBASED_START="settings",
@@ -71,6 +71,44 @@ def exercise(exe, out, root):
                 for char in text:
                     user.PostMessageW(hwnd, 0x102, ord(char), 1)
                 time.sleep(0.55)
+
+            if editor:
+                previous = settings()
+                frame(f"appearance-{iteration}")
+                pick(78, 64)
+                type_text("ligatures")
+                frame(f"font-{iteration}")
+                if not iteration:
+                    pick(262, 179)
+                    pick(262, 214)
+                    frame("font-checked")
+                    pick(511, 100)
+                    frame("fonts")
+                    key(hwnd, 0x1B)
+                    pick(834, 669)
+                    frame("font-applied")
+                    selected = settings()
+                    if selected.get("monospaced") != "true" or selected.get("ligatures") != "true":
+                        raise RuntimeError("Font preferences did not apply")
+                    pick(219, 64)
+                    pick(78, 64)
+                    type_text("soft wrap")
+                    frame("general")
+                    pick(268,122)
+                    pick(268,152)
+                    pick(268,182)
+                    frame("general-checked")
+                    pick(670, 669)
+                    if settings().get("soft_wrap") != "true" or not settings().get("monospaced") == "true":
+                        raise RuntimeError("Editor settings did not apply in General")
+                else:
+                    for name in ("ligatures", "monospaced", "hard_tabs", "soft_wrap"):
+                        if previous.get(name) != "true":
+                            raise RuntimeError(f"Lost setting after restart: {name}")
+                    if previous.get("indent_guides") != "false":
+                        raise RuntimeError("Indent guides setting was lost")
+                    report.update(font=True, formatting=True, restart=True)
+                continue
 
             if iteration:
                 if frame("restart") != (247, 248, 249):
@@ -140,6 +178,6 @@ if __name__ == "__main__":
     dest = Path(sys.argv[2]).resolve()
     dest.mkdir(parents=True, exist_ok=False)
     with tempfile.TemporaryDirectory() as folder:
-        result = exercise(Path(sys.argv[1]).resolve(), dest, Path(folder))
+        result = exercise(Path(sys.argv[1]).resolve(), dest, Path(folder), "--editor" in sys.argv[3:])
     (dest/"result.json").write_text(json.dumps(result, indent=2)+"\n", newline="\n")
     print(result)

@@ -110,6 +110,7 @@ pub(super) fn render_row(row: &SideRow, unified: bool) -> impl IntoElement {
         .items_center()
         .overflow_hidden()
         .font_family(ui::editor_font())
+        .font_features(ui::editor_features())
         .text_size(px(ui::editor_size()))
         .text_color(rgb(ui::editor().fg))
         .bg(rgb(ui::editor().bg));

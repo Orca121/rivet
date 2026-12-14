@@ -240,6 +240,7 @@ impl RootView {
                     .aria_label(label("message"))
                     .h(px(self.message_height))
                     .font_family(ui::editor_font())
+                    .font_features(ui::editor_features())
                     .text_size(px(ui::editor_size()))
                     .bg(rgb(ui::panel())),
             );

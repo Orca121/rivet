@@ -873,6 +873,7 @@ impl RootView {
                                     .h(px(ui::editor_height()))
                                     .whitespace_nowrap()
                                     .font_family(ui::editor_font())
+                                    .font_features(ui::editor_features())
                                     .text_size(px(ui::editor_size()))
                                     .text_color(rgb(e.fg))
                                     .when(i == this.project.line && ui::highlight_line(), |el| el.bg(rgb(e.current)))

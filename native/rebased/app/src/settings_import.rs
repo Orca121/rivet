@@ -27,6 +27,60 @@ fn recent_path(raw: &str) -> Option<PathBuf> {
     (path.is_absolute() && rebased_core::settings::is_repository(&path)).then_some(path)
 }
 
+fn editor_options(node: roxmltree::Node<'_, '_>, next: &mut Settings) -> Result<usize, &'static str> {
+    let option = |name| {
+        node.children()
+            .find(|n| n.has_tag_name("option") && n.attribute("name") == Some(name))
+            .and_then(|n| n.attribute("value"))
+    };
+    let prefs = &mut next.preferences;
+    let mut changed = 0;
+    if node.attribute("name") == Some("DefaultFont") {
+        let number = |raw: &str| {
+            raw.parse::<f32>()
+                .ok()
+                .filter(|v| v.is_finite() && *v > 0.)
+                .ok_or_else(|| text("invalid"))
+        };
+        if let Some(name) = option("FONT_FAMILY") {
+            if name.trim().is_empty() || name.len() > 128 || name.chars().any(char::is_control) {
+                return Err(text("invalid"));
+            }
+            prefs.editor_font = name.trim().into();
+            changed += 1;
+        }
+        if let Some(raw) = option("FONT_SIZE_2D").or_else(|| option("FONT_SIZE")) {
+            let scale = option("FONT_SCALE").map(number).transpose()?.unwrap_or(1.);
+            prefs.editor_size = (number(raw)? / scale).round().clamp(8., 36.) as u8;
+            changed += 1;
+        }
+        if let Some(raw) = option("LINE_SPACING") {
+            prefs.line_spacing = (number(raw)? * 10.).round().clamp(8., 24.) as u8;
+            changed += 1;
+        }
+        if let Some(raw) = option("USE_LIGATURES") {
+            prefs.ligatures = raw.parse().map_err(|_| text("invalid"))?;
+            changed += 1;
+        }
+    } else {
+        if let Some(wrap) = option("USE_SOFT_WRAPS") {
+            prefs.soft_wrap = wrap.split(':').any(|s| s == "MAIN_EDITOR");
+            changed += 1;
+        }
+        for (name, target) in [
+            ("ARE_LINE_NUMBERS_SHOWN", &mut prefs.line_numbers),
+            ("IS_WHITESPACES_SHOWN", &mut prefs.whitespace),
+            ("IS_INDENT_GUIDES_SHOWN", &mut prefs.indent_guides),
+        ] {
+            if let Some(raw) = option(name) {
+                *target = raw.parse().map_err(|_| text("invalid"))?;
+                changed += 1;
+            }
+        }
+    }
+    Ok(changed)
+}
+
 fn read_options(dir: &Path, current: &Settings) -> Result<(Settings, usize), &'static str> {
     let mut next = current.clone();
     let mut changed = 0;
@@ -34,6 +88,8 @@ fn read_options(dir: &Path, current: &Settings) -> Result<(Settings, usize), &'s
         ("vcs.xml", "Vcs.Log.App.Settings"),
         ("laf.xml", "LafManager"),
         ("colors.scheme.xml", "EditorColorsManager"),
+        ("editor-font.xml", "DefaultFont"),
+        ("editor.xml", "EditorSettings"),
         ("recentProjects.xml", "RecentProjectsManager"),
     ] {
         let xml = match fs::read_to_string(dir.join(file)) {
@@ -80,6 +136,7 @@ fn read_options(dir: &Path, current: &Settings) -> Result<(Settings, usize), &'s
                 }
                 changed += 1;
             }
+            "editor-font.xml" | "editor.xml" => changed += editor_options(node, &mut next)?,
             "colors.scheme.xml" => {
                 if let Some(name) = node
                     .children()
@@ -216,6 +273,44 @@ mod tests {
         ));
         fs::create_dir(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn m5_import_font_and_editor_options_and_undo() {
+        let dir = fixture();
+        let font = r#"<application><component name="DefaultFont">
+            <option name="FONT_FAMILY" value="Consolas"/><option name="FONT_SIZE" value="10"/>
+            <option name="FONT_SIZE_2D" value="21.0"/><option name="FONT_SCALE" value="1.5"/>
+            <option name="LINE_SPACING" value="1.6"/><option name="USE_LIGATURES" value="true"/>
+            </component></application>"#;
+        fs::write(dir.join("editor-font.xml"), font).unwrap();
+        fs::write(
+            dir.join("editor.xml"),
+            r#"<application><component name="EditorSettings">
+            <option name="USE_SOFT_WRAPS" value="MAIN_EDITOR:CONSOLE"/>
+            <option name="IS_INDENT_GUIDES_SHOWN" value="false"/>
+            <option name="ARE_LINE_NUMBERS_SHOWN" value="false"/>
+            <option name="IS_WHITESPACES_SHOWN" value="true"/>
+            </component></application>"#,
+        )
+        .unwrap();
+        let path = dir.join("settings.txt");
+        let current = Settings::default();
+        let (s, _) = migrate(&dir, &path, &current, false).unwrap();
+        let o = &s.preferences;
+        assert_eq!(o.editor_font, "Consolas");
+        assert_eq!((o.editor_size, o.line_spacing), (14, 16));
+        assert!(o.ligatures && o.soft_wrap && o.whitespace);
+        assert!(!o.line_numbers && !o.indent_guides);
+        assert_eq!(Settings::load(&path), s);
+        let (undo, _) = migrate(&dir, &path, &s, true).unwrap();
+        assert_eq!(undo, current);
+        assert_eq!(fs::read_to_string(dir.join("editor-font.xml")).unwrap(), font);
+        fs::write(dir.join("editor-font.xml"), font.replace("21.0", "NaN")).unwrap();
+        assert!(migrate(&dir, &path, &current, false).is_err());
+        assert_eq!(Settings::load(&path), current);
+        assert!(!backup(&path).exists());
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]
