@@ -176,6 +176,24 @@ mod tests {
     }
 
     #[test]
+    fn m1_editor_log_stays_blank_until_selection_then_tracks_the_commit() {
+        let (repo, mut panel) = fixture();
+        panel.clear_commit_selection();
+        fixture_commit(&repo.0, "New head").unwrap();
+        panel.refresh();
+        assert_eq!(panel.log_total, 4);
+        assert!(panel.selected.is_none() && panel.log_anchor.is_none());
+        assert!(panel.selected_commits.is_empty());
+        assert!(panel.detail.is_none() && panel.multi_detail.is_empty());
+        assert!(panel.diff.is_empty() && panel.diff_page.is_none());
+        panel.load_commit(1);
+        let oid = panel.detail.as_ref().unwrap().summary.oid.clone();
+        panel.refresh();
+        assert_eq!(panel.selected, Some(1));
+        assert_eq!(panel.detail.unwrap().summary.oid, oid);
+    }
+
+    #[test]
     fn refresh_preserves_selection_and_reverse_range_anchor_after_insert() {
         let (repo, mut panel) = fixture();
         panel.load_commit_set(&[0, 1].into_iter().collect());

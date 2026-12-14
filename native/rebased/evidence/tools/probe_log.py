@@ -5,7 +5,7 @@ import time
 from ctypes import wintypes
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, ImageChops
 
 from probe_dock import capture, window_for
 from probe_workspace import click, compare, key
@@ -84,9 +84,16 @@ def run_log(hwnd, pid, out, head):
     key(hwnd, 0x0D)
     time.sleep(1.2)
     record("hash")
+    # Compare the popup interior with the same rows before the right click.
+    # The dark surface and graph background have similar luminance.
+    box = tuple(round(v * scale) for v in (276, selected + 5, 462, selected + 116))
+    with Image.open(out / "context.png") as menu, Image.open(out / "selected.png") as rows:
+        channels = ImageChops.difference(menu.crop(box).convert("RGB"), rows.crop(box).convert("RGB")).split()
+        delta = ImageChops.lighter(ImageChops.lighter(channels[0], channels[1]), channels[2])
+        changed = sum(delta.histogram()[6:]) / (delta.width * delta.height)
     tests = {
         "branch_tree": compare("tree", "rail", out) > 10000 * scale,
-        "context_menu": compare("context", "selected", out) > 9000 * scale,
+        "context_menu": changed > 0.85,
         "diff_tab": compare("file-diff", "back", out) > 18000 * scale,
         "unified": compare("file-diff", "unified", out) > 18000 * scale,
         "split_again": compare("split", "unified", out) > 18000 * scale,

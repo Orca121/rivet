@@ -487,7 +487,7 @@ impl RootView {
             .flex_none()
             .h(px(38.))
             .items_center()
-            .px(px(9.))
+            .px(px(8.))
             .overflow_hidden()
             .child(
                 ui::action("changes-refresh", "icons/refresh.svg", tr("refresh"), false).on_click(cx.listener(|this, _, _, cx| {
@@ -614,7 +614,7 @@ impl RootView {
                     .min_h_0()
                     .overflow_hidden()
                     .pt(px(2.))
-                    .px(px(12.))
+                    .px(px(13.))
                     .child(rows)
                     .child(Scrollbar::vertical(&self.status_scroll).viewport_from_layout()),
             )
@@ -624,8 +624,9 @@ impl RootView {
                     .flex()
                     .items_center()
                     .h(px(35.))
+                    .pb(px(6.))
                     .flex_none()
-                    .px(px(12.))
+                    .px(px(13.))
                     .gap(px(4.))
                     .child(
                         div()
@@ -665,7 +666,7 @@ impl RootView {
                         .flex_none()
                         .h(px(35.))
                         .items_start()
-                        .px(px(12.))
+                        .px(px(13.))
                         .gap(px(6.))
                         .child(
                             ui::button(

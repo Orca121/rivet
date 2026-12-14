@@ -109,7 +109,9 @@ impl RootView {
         let root = cx.weak_entity();
         let editor = self.log_layout == LogLayout::EditorArea;
         trigger("main-menu", tr("menu"))
-            .child(ui::icon("icons/menu.svg"))
+            .w(px(38.))
+            .px_0()
+            .child(ui::tinted_icon("icons/menu.svg", 21., ui::palette().icon))
             .dropdown_menu(move |menu, window, cx| {
                 let git = root.clone();
                 let tools = root.clone();
@@ -195,7 +197,7 @@ impl RootView {
         let current = self.git.branches.iter().find(|b| b.current).map(|b| b.name.clone());
         let root = cx.weak_entity();
         trigger("branch-selector", tr("branches"))
-            .child(ui::icon("icons/branch.svg"))
+            .child(ui::icon("icons/vcs.svg"))
             .child(
                 div()
                     .max_w(px(212.0))
@@ -273,16 +275,17 @@ impl RootView {
             ))
             .child(div().w(px(m::STRIPE)).flex().justify_center().child(ui::logo(16.0)))
             .child(self.main_menu(cx))
-            .child(div().w(px(19.0)))
+            .child(div().w(px(9.0)))
             .child(self.project_selector(cx))
+            .child(div().w(px(6.0)))
             .child(
                 ui::action("update-project", "icons/update.svg", tr("pull"), false)
-                    .size(px(m::CONTROL))
+                    .size(px(40.))
                     .on_click(cx.listener(|this, _, _, cx| this.review_update(cx))),
             )
             .child(
                 ui::action("push-commits", "icons/push.svg", tr("push"), false)
-                    .size(px(m::CONTROL))
+                    .size(px(40.))
                     .on_click(cx.listener(|this, _, _, cx| this.review_push(cx))),
             )
             .child(div().w(px(8.0)))
@@ -297,15 +300,15 @@ impl RootView {
                     tr("search"),
                     self.surface == Surface::Search,
                 )
-                .size(px(m::CONTROL))
+                .size(px(40.))
                 .on_click(cx.listener(|this, _, _, cx| this.set_surface(Surface::Search, cx))),
             )
             .child(
                 ui::action("open-settings", "icons/settings.svg", tr("settings"), self.preferences.is_some())
-                    .size(px(m::CONTROL))
+                    .size(px(40.))
                     .on_click(cx.listener(|this, _, _, cx| this.set_surface(Surface::Settings, cx))),
             )
-            .child(div().w(px(8.0)));
+            .child(div().w(px(3.0)));
         #[cfg(target_os = "windows")]
         let header = header.child(caption_controls(window.is_maximized()));
         #[cfg(not(target_os = "windows"))]
@@ -429,6 +432,8 @@ impl RootView {
                 .map(|path| path.to_string_lossy().into_owned())
                 .filter(|name| !name.is_empty())
                 .unwrap_or_else(|| tr("project").into())
+        } else if self.surface == Surface::Status {
+            self.git.selected_status_path_name().unwrap_or_else(|| tr("commit").into())
         } else if self.surface.workspace() {
             self.detail_selected.clone().unwrap_or_else(|| tr("log").to_string())
         } else {
@@ -454,7 +459,13 @@ impl RootView {
                     .h(px(ui::tree_row()))
                     .px(px(4.0))
                     .gap_1()
-                    .child(ui::icon("icons/branch.svg"))
+                    .child(
+                        if matches!(self.surface, Surface::Project | Surface::ProjectFile | Surface::Status) {
+                            ui::file_type(&path)
+                        } else {
+                            ui::icon("icons/vcs.svg").into_any_element()
+                        },
+                    )
                     .child(div().max_w(px(320.0)).truncate().child(path))
                     .on_click(cx.listener(|this, _, _, cx| this.set_surface(Surface::CommitLog, cx))),
             )

@@ -222,7 +222,7 @@ impl RootView {
     pub(super) fn commit_message_field(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let mut field = div()
             .id("workspace-commit-message")
-            .mx(px(12.))
+            .mx(px(13.))
             .mb(px(10.))
             .flex_none()
             .min_w_0()

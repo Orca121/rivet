@@ -98,7 +98,66 @@ impl RootView {
         }
     }
 
+    fn detail_menu(&self, ui: &LogUi, cx: &Context<Self>) -> AnyElement {
+        use gpui::component::menu::DropdownMenu;
+        let tree = ui.tree;
+        let owner = cx.weak_entity();
+        shell::trigger("log-file-view", tr("view.options"))
+            .size(px(26.))
+            .px_0()
+            .child(ui::icon("icons/show.svg"))
+            .dropdown_menu(move |menu, _, _| {
+                let view = owner.clone();
+                let settings = owner.clone();
+                menu.item(Item::new(tr("tree")).checked(tree).on_click(move |_, _, cx| {
+                    let _ = view.update(cx, |this, cx| {
+                        if let Some(ui) = &mut this.log_ui {
+                            ui.tree = !tree;
+                        }
+                        cx.notify();
+                    });
+                }))
+                .item(Item::new(tr("settings")).on_click(move |_, _, cx| {
+                    let _ = settings.update(cx, |this, cx| this.open_settings("log", cx));
+                }))
+            })
+            .into_any_element()
+    }
+
     fn log_files(&self, ui: &LogUi, cx: &mut Context<Self>) -> AnyElement {
+        if self.git.selected_commits.is_empty() {
+            let muted = ui::secondary();
+            return div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .h(px(m::ACTION_BAR))
+                        .px(px(8.))
+                        .gap(px(10.))
+                        .child(ui::tinted_icon("icons/diff.svg", 16., muted))
+                        .child(ui::tinted_icon("icons/undo.svg", 16., muted))
+                        .child(self.detail_menu(ui, cx))
+                        .child(div().flex_1())
+                        .child(ui::tinted_icon("icons/expandAll.svg", 16., muted))
+                        .child(ui::tinted_icon("icons/collapseAll.svg", 16., muted)),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .flex_1()
+                        .text_color(rgb(muted))
+                        .text_size(px(ui::body()))
+                        .child(tr("log.select")),
+                )
+                .into_any_element();
+        }
         let mut paths = if self.git.selected_commits.len() > 1 {
             self.git
                 .multi_detail
@@ -212,6 +271,17 @@ impl RootView {
     }
 
     fn summary_text(&self, ui: &LogUi, cx: &mut Context<Self>) -> AnyElement {
+        if self.git.selected_commits.is_empty() {
+            return div()
+                .flex()
+                .size_full()
+                .items_center()
+                .justify_center()
+                .text_color(rgb(ui::secondary()))
+                .text_size(px(ui::body()))
+                .child(tr("log.details"))
+                .into_any_element();
+        }
         let mut body = div()
             .id("log-message")
             .flex()
@@ -335,7 +405,7 @@ impl RootView {
             .w(px(self.log_detail_width))
             .max_w(gpui::relative(
                 if self.panel_visible(WorkspacePanelKind::Commit, cx) || self.panel_visible(WorkspacePanelKind::Project, cx) {
-                    0.29
+                    0.286
                 } else {
                     0.39
                 },

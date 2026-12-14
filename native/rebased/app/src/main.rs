@@ -1910,6 +1910,7 @@ impl GitPanel {
         let Some(session) = &self.session else {
             return;
         };
+        let blank = preserve && self.selected.is_none() && self.log_total > 0;
         let query = self.log_query();
         let count = if query.is_empty() {
             session.commit_count_fast()
@@ -1930,7 +1931,11 @@ impl GitPanel {
         };
         if self.load_log_page(start, total) {
             self.preserve_log_view = preserve;
-            selection.restore(self);
+            if blank {
+                self.clear_commit_selection();
+            } else {
+                selection.restore(self);
+            }
         }
     }
 
@@ -1985,17 +1990,22 @@ impl GitPanel {
         true
     }
 
+    fn clear_commit_selection(&mut self) {
+        self.selected = None;
+        self.log_anchor = None;
+        self.selected_commits.clear();
+        self.multi_detail.clear();
+        self.detail = None;
+        self.diff = Default::default();
+        self.diff_page = None;
+    }
+
     fn load_commit_set(&mut self, indices: &Rows) {
         if indices.len() <= 1 {
             if let Some(index) = indices.first() {
                 self.load_commit(index);
             } else {
-                self.selected = None;
-                self.selected_commits.clear();
-                self.multi_detail.clear();
-                self.detail = None;
-                self.diff = Default::default();
-                self.diff_page = None;
+                self.clear_commit_selection();
             }
             return;
         }
@@ -2621,6 +2631,9 @@ impl RootView {
         } else {
             surface
         };
+        if matches!(surface, Surface::Status | Surface::Project) && log_layout == LogLayout::EditorArea {
+            git.clear_commit_selection();
+        }
         let log_show_refs = settings.preferences.log_refs;
         git.changes.directories = settings.preferences.group_changes;
         git.changes.show_unversioned = settings.preferences.show_unversioned;
@@ -2866,6 +2879,9 @@ impl RootView {
         };
         self.surface = surface;
         if surface == Surface::CommitDiff {
+            if self.git.selected.is_none() && self.git.log_total > 0 {
+                self.git.load_commit(self.git.log_start);
+            }
             self.diff_open = true;
             self.diff_scroll.scroll_to_item_strict(0, ScrollStrategy::Top);
             if let Some(page) = self.git.diff_page.as_mut() {
@@ -3618,6 +3634,9 @@ impl RootView {
         self.cancel_indexing();
         self.project = project::ProjectView::default();
         self.git = GitPanel::open(&path, "recent");
+        if self.log_layout == LogLayout::EditorArea {
+            self.git.clear_commit_selection();
+        }
         self.git.changes.directories = self.settings.preferences.group_changes;
         self.git.changes.show_unversioned = self.settings.preferences.show_unversioned;
         self.git.rebuild_change_tree();
