@@ -5,6 +5,7 @@
 //! not break an older build.
 
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 /// Current settings schema version.
@@ -51,6 +52,188 @@ impl ThemeMode {
     }
 }
 
+/// Display and workspace preferences. Empty names select the current theme defaults.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Preferences {
+    pub theme_id: String,
+    pub color_scheme: String,
+    pub ui_font: String,
+    pub editor_font: String,
+    pub ui_size: u8,
+    pub editor_size: u8,
+    pub line_spacing: u8,
+    pub tab_size: u8,
+    pub subject_limit: u8,
+    pub body_limit: u8,
+    pub custom_font: bool,
+    pub compact: bool,
+    pub separate_background: bool,
+    pub full_path: bool,
+    pub project_colors: bool,
+    pub tree_guides: bool,
+    pub single_click: bool,
+    pub show_hidden: bool,
+    pub line_numbers: bool,
+    pub highlight_line: bool,
+    pub whitespace: bool,
+    pub highlight_syntax: bool,
+    pub show_unversioned: bool,
+    pub group_changes: bool,
+    pub check_blank: bool,
+    pub check_subject: bool,
+    pub check_body: bool,
+    pub clear_initial: bool,
+    pub log_refs: bool,
+    pub log_details: bool,
+    pub log_author: bool,
+    pub log_date: bool,
+    pub log_hash: bool,
+    pub log_branches: bool,
+    pub show_status_bar: bool,
+    pub show_toolbars: bool,
+    pub show_file_colors: bool,
+}
+impl Default for Preferences {
+    fn default() -> Self {
+        Self {
+            theme_id: "".into(),
+            color_scheme: "".into(),
+            ui_font: "".into(),
+            editor_font: "JetBrains Mono".into(),
+            ui_size: 12,
+            editor_size: 13,
+            line_spacing: 12,
+            tab_size: 4,
+            subject_limit: 72,
+            body_limit: 72,
+            custom_font: false,
+            compact: false,
+            separate_background: false,
+            full_path: false,
+            project_colors: true,
+            tree_guides: false,
+            single_click: false,
+            show_hidden: false,
+            line_numbers: true,
+            highlight_line: true,
+            whitespace: false,
+            highlight_syntax: true,
+            show_unversioned: true,
+            group_changes: false,
+            check_blank: true,
+            check_subject: true,
+            check_body: true,
+            clear_initial: false,
+            log_refs: true,
+            log_details: true,
+            log_author: true,
+            log_date: true,
+            log_hash: false,
+            log_branches: false,
+            show_status_bar: true,
+            show_toolbars: true,
+            show_file_colors: true,
+        }
+    }
+}
+
+impl Preferences {
+    fn parse_field(&mut self, key: &str, value: &str) {
+        let value = value.trim();
+        match key {
+            "theme_id" if valid_name(value) => self.theme_id = value.to_owned(),
+            "color_scheme" if valid_name(value) => self.color_scheme = value.to_owned(),
+            "ui_font" if valid_name(value) => self.ui_font = value.to_owned(),
+            "editor_font" if valid_name(value) => self.editor_font = value.to_owned(),
+            "ui_size" => self.ui_size = value.parse::<u8>().unwrap_or(self.ui_size).clamp(10, 24),
+            "editor_size" => self.editor_size = value.parse::<u8>().unwrap_or(self.editor_size).clamp(8, 36),
+            "line_spacing" => self.line_spacing = value.parse::<u8>().unwrap_or(self.line_spacing).clamp(8, 24),
+            "tab_size" => self.tab_size = value.parse::<u8>().unwrap_or(self.tab_size).clamp(1, 8),
+            "subject_limit" => self.subject_limit = value.parse::<u8>().unwrap_or(self.subject_limit).clamp(20, 160),
+            "body_limit" => self.body_limit = value.parse::<u8>().unwrap_or(self.body_limit).clamp(20, 160),
+            "custom_font" => self.custom_font = value.parse().unwrap_or(self.custom_font),
+            "compact" => self.compact = value.parse().unwrap_or(self.compact),
+            "separate_background" => self.separate_background = value.parse().unwrap_or(self.separate_background),
+            "full_path" => self.full_path = value.parse().unwrap_or(self.full_path),
+            "project_colors" => self.project_colors = value.parse().unwrap_or(self.project_colors),
+            "tree_guides" => self.tree_guides = value.parse().unwrap_or(self.tree_guides),
+            "single_click" => self.single_click = value.parse().unwrap_or(self.single_click),
+            "show_hidden" => self.show_hidden = value.parse().unwrap_or(self.show_hidden),
+            "line_numbers" => self.line_numbers = value.parse().unwrap_or(self.line_numbers),
+            "highlight_line" => self.highlight_line = value.parse().unwrap_or(self.highlight_line),
+            "whitespace" => self.whitespace = value.parse().unwrap_or(self.whitespace),
+            "highlight_syntax" => self.highlight_syntax = value.parse().unwrap_or(self.highlight_syntax),
+            "show_unversioned" => self.show_unversioned = value.parse().unwrap_or(self.show_unversioned),
+            "group_changes" => self.group_changes = value.parse().unwrap_or(self.group_changes),
+            "check_blank" => self.check_blank = value.parse().unwrap_or(self.check_blank),
+            "check_subject" => self.check_subject = value.parse().unwrap_or(self.check_subject),
+            "check_body" => self.check_body = value.parse().unwrap_or(self.check_body),
+            "clear_initial" => self.clear_initial = value.parse().unwrap_or(self.clear_initial),
+            "log_refs" => self.log_refs = value.parse().unwrap_or(self.log_refs),
+            "log_details" => self.log_details = value.parse().unwrap_or(self.log_details),
+            "log_author" => self.log_author = value.parse().unwrap_or(self.log_author),
+            "log_date" => self.log_date = value.parse().unwrap_or(self.log_date),
+            "log_hash" => self.log_hash = value.parse().unwrap_or(self.log_hash),
+            "log_branches" => self.log_branches = value.parse().unwrap_or(self.log_branches),
+            "show_status_bar" => self.show_status_bar = value.parse().unwrap_or(self.show_status_bar),
+            "show_toolbars" => self.show_toolbars = value.parse().unwrap_or(self.show_toolbars),
+            "show_file_colors" => self.show_file_colors = value.parse().unwrap_or(self.show_file_colors),
+            _ => {}
+        }
+    }
+
+    fn render(&self, text: &mut String) {
+        use std::fmt::Write;
+        let _ = writeln!(text, "theme_id={}", self.theme_id);
+        let _ = writeln!(text, "color_scheme={}", self.color_scheme);
+        let _ = writeln!(text, "ui_font={}", self.ui_font);
+        let _ = writeln!(text, "editor_font={}", self.editor_font);
+        let _ = writeln!(text, "ui_size={}", self.ui_size);
+        let _ = writeln!(text, "editor_size={}", self.editor_size);
+        let _ = writeln!(text, "line_spacing={}", self.line_spacing);
+        let _ = writeln!(text, "tab_size={}", self.tab_size);
+        let _ = writeln!(text, "subject_limit={}", self.subject_limit);
+        let _ = writeln!(text, "body_limit={}", self.body_limit);
+        let _ = writeln!(text, "custom_font={}", self.custom_font);
+        let _ = writeln!(text, "compact={}", self.compact);
+        let _ = writeln!(text, "separate_background={}", self.separate_background);
+        let _ = writeln!(text, "full_path={}", self.full_path);
+        let _ = writeln!(text, "project_colors={}", self.project_colors);
+        let _ = writeln!(text, "tree_guides={}", self.tree_guides);
+        let _ = writeln!(text, "single_click={}", self.single_click);
+        let _ = writeln!(text, "show_hidden={}", self.show_hidden);
+        let _ = writeln!(text, "line_numbers={}", self.line_numbers);
+        let _ = writeln!(text, "highlight_line={}", self.highlight_line);
+        let _ = writeln!(text, "whitespace={}", self.whitespace);
+        let _ = writeln!(text, "highlight_syntax={}", self.highlight_syntax);
+        let _ = writeln!(text, "show_unversioned={}", self.show_unversioned);
+        let _ = writeln!(text, "group_changes={}", self.group_changes);
+        let _ = writeln!(text, "check_blank={}", self.check_blank);
+        let _ = writeln!(text, "check_subject={}", self.check_subject);
+        let _ = writeln!(text, "check_body={}", self.check_body);
+        let _ = writeln!(text, "clear_initial={}", self.clear_initial);
+        let _ = writeln!(text, "log_refs={}", self.log_refs);
+        let _ = writeln!(text, "log_details={}", self.log_details);
+        let _ = writeln!(text, "log_author={}", self.log_author);
+        let _ = writeln!(text, "log_date={}", self.log_date);
+        let _ = writeln!(text, "log_hash={}", self.log_hash);
+        let _ = writeln!(text, "log_branches={}", self.log_branches);
+        let _ = writeln!(text, "show_status_bar={}", self.show_status_bar);
+        let _ = writeln!(text, "show_toolbars={}", self.show_toolbars);
+        let _ = writeln!(text, "show_file_colors={}", self.show_file_colors);
+    }
+
+    fn valid(&self) -> bool {
+        [&self.theme_id, &self.color_scheme, &self.ui_font, &self.editor_font]
+            .iter()
+            .all(|s| valid_name(s))
+    }
+}
+
+fn valid_name(value: &str) -> bool {
+    value.len() <= 128 && !value.chars().any(char::is_control)
+}
+
 /// Settings that the MVP exposes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Settings {
@@ -64,6 +247,7 @@ pub struct Settings {
     pub enable_indexing: bool,
     /// The colour mode.
     pub theme: ThemeMode,
+    pub preferences: Preferences,
     /// Recently opened repositories, most recent first.
     pub recent: Vec<PathBuf>,
 }
@@ -76,6 +260,7 @@ impl Default for Settings {
             store_project_settings: true,
             enable_indexing: true,
             theme: ThemeMode::System,
+            preferences: Preferences::default(),
             recent: Vec::new(),
         }
     }
@@ -111,11 +296,11 @@ impl Settings {
             Ok(text) => text,
             Err(_) => return Self::default(),
         };
-        let unversioned = !text.lines().any(|line| line.trim_start().starts_with("schema_version="));
-        let mut settings = Self::parse(&text);
-        if unversioned {
-            let _ = fs::copy(path, path.with_extension("bak"));
-            settings.schema_version = SCHEMA_VERSION;
+        let settings = Self::parse(&text);
+        if !text
+            .lines()
+            .any(|line| line.split_once('=').is_some_and(|(key, _)| key.trim() == "schema_version"))
+        {
             let _ = settings.save(path);
         }
         settings
@@ -152,7 +337,7 @@ impl Settings {
                         recent.push(path);
                     }
                 }
-                _ => {}
+                other => settings.preferences.parse_field(other, value),
             }
         }
         settings.recent = recent.into_iter().take(10).collect();
@@ -167,18 +352,64 @@ impl Settings {
         text.push_str(&format!("store_project_settings={}\n", self.store_project_settings));
         text.push_str(&format!("enable_indexing={}\n", self.enable_indexing));
         text.push_str(&format!("theme={}\n", self.theme.as_str()));
+        self.preferences.render(&mut text);
         for path in &self.recent {
             text.push_str(&format!("recent={}\n", path.display()));
         }
         text
     }
 
-    /// Write the file and create its directory.
+    /// Write a new backup without replacing a previous one.
+    pub fn backup_new(&self, path: &Path) -> Result<(), String> {
+        write_new(path, &self.render()).map_err(|e| e.to_string())
+    }
+
+    /// Replace the file only after the full text is on disk.
     pub fn save(&self, path: &Path) -> Result<(), String> {
+        if self.schema_version != SCHEMA_VERSION
+            || !self.preferences.valid()
+            || self
+                .recent
+                .iter()
+                .any(|p| p.to_str().is_none_or(|s| s.contains(['\n', '\r', '\0'])))
+        {
+            return Err("Unsupported settings version or repository path".into());
+        }
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).map_err(|error| format!("create {}: {error}", parent.display()))?;
         }
-        fs::write(path, self.render()).map_err(|error| format!("write {}: {error}", path.display()))
+        match fs::read_to_string(path) {
+            Ok(previous) => {
+                let mut versioned = false;
+                for (key, value) in previous.lines().filter_map(|line| line.split_once('=')) {
+                    if key.trim() == "schema_version" {
+                        if value.trim().parse::<u32>() != Ok(SCHEMA_VERSION) {
+                            return Err("Cannot replace an unsupported settings file".into());
+                        }
+                        versioned = true;
+                    }
+                }
+                if !versioned {
+                    let backup = path.with_extension("bak");
+                    match write_new(&backup, &previous) {
+                        Err(e)
+                            if e.kind() == std::io::ErrorKind::AlreadyExists
+                                && fs::read_to_string(&backup).ok().as_ref() == Some(&previous) => {}
+                        Err(e) => return Err(format!("backup {}: {e}", path.display())),
+                        Ok(()) => {}
+                    }
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(format!("read {}: {e}", path.display())),
+        }
+        let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
+        write_new(&tmp, &self.render()).map_err(|e| format!("write {}: {e}", tmp.display()))?;
+        if let Err(error) = fs::rename(&tmp, path) {
+            let _ = fs::remove_file(tmp);
+            return Err(format!("replace {}: {error}", path.display()));
+        }
+        Ok(())
     }
 
     /// Add a path to the recent list. Keep the newest ten entries.
@@ -187,6 +418,16 @@ impl Settings {
         self.recent.insert(0, path);
         self.recent.truncate(10);
     }
+}
+
+fn write_new(path: &Path, value: &str) -> std::io::Result<()> {
+    let mut file = fs::OpenOptions::new().create_new(true).write(true).open(path)?;
+    if let Err(error) = file.write_all(value.as_bytes()).and_then(|_| file.sync_all()) {
+        drop(file);
+        let _ = fs::remove_file(path);
+        return Err(error);
+    }
+    Ok(())
 }
 
 fn parse_bool(value: &str) -> bool {
@@ -240,6 +481,23 @@ mod tests {
     }
 
     #[test]
+    fn m5_display_options_round_trip_and_bound_untrusted_values() {
+        let prefs = Settings::parse(
+            "theme_id=Islands Darcula\ncolor_scheme=Dark\neditor_size=0\nui_size=240\ncompact=true\nlog_refs=false\nline_spacing=15\n",
+        );
+        assert_eq!(prefs.preferences.editor_size, 8);
+        assert_eq!(prefs.preferences.ui_size, 24);
+        assert!(prefs.preferences.compact);
+        assert!(!prefs.preferences.log_refs);
+        assert_eq!(prefs.preferences.line_spacing, 15);
+        assert_eq!(prefs.preferences.theme_id, "Islands Darcula");
+        assert_eq!(prefs, Settings::parse(&prefs.render()));
+        let mut bad = prefs;
+        bad.preferences.ui_font = "Font\nrecent=/danger".into();
+        assert!(bad.save(&std::env::temp_dir().join("rivet-must-not-exist")).is_err());
+    }
+
+    #[test]
     fn render_and_parse_round_trip() {
         let mut settings = Settings::default();
         settings.log_in_editor = false;
@@ -265,6 +523,26 @@ mod tests {
         let saved = fs::read_to_string(&path).unwrap();
         assert!(saved.contains(&format!("schema_version={SCHEMA_VERSION}")));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn m4_keep_legacy_backups_and_refuse_future_or_unreadable_settings() {
+        let dir = temp_dir("preserve");
+        let path = dir.join("settings.txt");
+        let bak = dir.join("settings.bak");
+        fs::write(&bak, "older").unwrap();
+        for value in ["theme=light", "schema_version=99\nunknown=active", "schema_version=bad"] {
+            fs::write(&path, value).unwrap();
+            let loaded = Settings::load(&path);
+            assert!(loaded.save(&path).is_err());
+            assert!(Settings::default().save(&path).is_err());
+            assert_eq!(fs::read_to_string(&path).unwrap(), value);
+            assert_eq!(fs::read_to_string(&bak).unwrap(), "older");
+        }
+        fs::write(&path, [0xff]).unwrap();
+        assert!(Settings::default().save(&path).is_err());
+        assert_eq!(fs::read(&path).unwrap(), [0xff]);
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
