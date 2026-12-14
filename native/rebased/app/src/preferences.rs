@@ -355,17 +355,6 @@ impl RootView {
                 LogLayout::ToolWindow
             };
         }
-        if self.settings.preferences.log_refs != settings.preferences.log_refs {
-            self.log_show_refs = settings.preferences.log_refs;
-        }
-        if let Some(log) = &mut self.log_ui {
-            if self.settings.preferences.log_details != settings.preferences.log_details {
-                log.show_details = settings.preferences.log_details;
-            }
-            if self.settings.preferences.log_branches != settings.preferences.log_branches {
-                log.show_branches = settings.preferences.log_branches;
-            }
-        }
         if self.settings.preferences.group_changes != settings.preferences.group_changes
             || self.settings.preferences.show_unversioned != settings.preferences.show_unversioned
         {
@@ -381,8 +370,12 @@ impl RootView {
         cx.notify();
     }
     pub(super) fn toggle_log_placement(&mut self, cx: &mut Context<Self>) {
+        self.change_log_options(|s| s.log_in_editor = !s.log_in_editor, cx);
+    }
+
+    pub(super) fn change_log_options(&mut self, change: impl FnOnce(&mut Settings), cx: &mut Context<Self>) {
         let mut next = self.settings.clone();
-        next.log_in_editor = !next.log_in_editor;
+        change(&mut next);
         match next.save(&self.settings_path) {
             Ok(()) => self.accept_settings(next, cx),
             Err(reason) => {
@@ -1369,36 +1362,67 @@ impl Dialog {
         column()
             .px(px(16.))
             .pt(px(9.))
-            .gap(px(9.))
+            .pb(px(16.))
+            .gap(px(6.))
             .child(heading("location"))
+            .child(
+                row()
+                    .ml(px(24.))
+                    .gap(px(16.))
+                    .child(check("showLog", s.log_in_editor, |s, v| s.log_in_editor = v, cx))
+                    .child(
+                        label("rivetSetting")
+                            .px(px(6.))
+                            .rounded_full()
+                            .text_size(px(10.))
+                            .line_height(px(16.))
+                            .bg(rgb(ui::palette().outline)),
+                    ),
+            )
+            .child(heading("options").mt(px(21.)))
+            .child(
+                column()
+                    .ml(px(24.))
+                    .gap(px(6.))
+                    .child(check("firstRef", o.log_first_ref, |s, v| s.preferences.log_first_ref = v, cx))
+                    .child(check("tagNames", o.log_tag_names, |s, v| s.preferences.log_tag_names = v, cx))
+                    .child(check(
+                        "commitTime",
+                        o.log_committer_time,
+                        |s, v| s.preferences.log_committer_time = v,
+                        cx,
+                    ))
+                    .child(check("refsLeft", o.log_refs_left, |s, v| s.preferences.log_refs_left = v, cx))
+                    .child(heading("columns").mt(px(20.)))
+                    .child(
+                        column()
+                            .ml(px(24.))
+                            .gap(px(6.))
+                            .child(check("author", o.log_author, |s, v| s.preferences.log_author = v, cx))
+                            .child(check("hash", o.log_hash, |s, v| s.preferences.log_hash = v, cx))
+                            .child(check("date", o.log_date, |s, v| s.preferences.log_date = v, cx)),
+                    ),
+            )
+            .child(heading("index").mt(px(21.)))
             .child(
                 div()
                     .ml(px(24.))
-                    .child(check("showLog", s.log_in_editor, |s, v| s.log_in_editor = v, cx)),
+                    .child(check("indexing", s.enable_indexing, |s, v| s.enable_indexing = v, cx)),
             )
-            .child(heading("options").mt(px(12.)))
+            .child(heading("logPanes").mt(px(21.)))
             .child(
                 column()
                     .ml(px(24.))
                     .gap(px(6.))
                     .child(check("branches", o.log_branches, |s, v| s.preferences.log_branches = v, cx))
+                    .child(check(
+                        "toolBranches",
+                        o.log_tool_branches,
+                        |s, v| s.preferences.log_tool_branches = v,
+                        cx,
+                    ))
                     .child(check("refs", o.log_refs, |s, v| s.preferences.log_refs = v, cx))
                     .child(check("details", o.log_details, |s, v| s.preferences.log_details = v, cx)),
-            )
-            .child(heading("columns").mt(px(12.)))
-            .child(
-                column()
-                    .ml(px(24.))
-                    .gap(px(6.))
-                    .child(check("author", o.log_author, |s, v| s.preferences.log_author = v, cx))
-                    .child(check("date", o.log_date, |s, v| s.preferences.log_date = v, cx))
-                    .child(check("hash", o.log_hash, |s, v| s.preferences.log_hash = v, cx)),
-            )
-            .child(heading("index").mt(px(12.)))
-            .child(
-                div()
-                    .ml(px(24.))
-                    .child(check("indexing", s.enable_indexing, |s, v| s.enable_indexing = v, cx)),
             )
     }
     fn page(&self, root: &RootView, cx: &Context<RootView>) -> Div {

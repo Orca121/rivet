@@ -115,6 +115,27 @@ fn ui_options(node: roxmltree::Node<'_, '_>, next: &mut Settings) -> Result<usiz
     Ok(changed)
 }
 
+fn log_options(node: roxmltree::Node<'_, '_>, next: &mut Settings) -> Result<usize, &'static str> {
+    let o = &mut next.preferences;
+    let mut changed = 0;
+    for entry in node.children().filter(|n| n.has_tag_name("option")) {
+        let (Some(key), Some(value)) = (entry.attribute("name"), entry.attribute("value")) else {
+            continue;
+        };
+        let boolean = || value.parse::<bool>().map_err(|_| text("invalid"));
+        match key {
+            "SHOW_IN_EDITOR" => next.log_in_editor = boolean()?,
+            "COMPACT_REFERENCES_VIEW" => o.log_first_ref = boolean()?,
+            "SHOW_TAG_NAMES" => o.log_tag_names = boolean()?,
+            "LABELS_LEFT_ALIGNED" => o.log_refs_left = boolean()?,
+            "PREFER_COMMIT_DATE" => o.log_committer_time = boolean()?,
+            _ => continue,
+        }
+        changed += 1;
+    }
+    Ok(changed)
+}
+
 fn read_options(dir: &Path, current: &Settings) -> Result<(Settings, usize), &'static str> {
     let mut next = current.clone();
     let mut changed = 0;
@@ -141,16 +162,7 @@ fn read_options(dir: &Path, current: &Settings) -> Result<(Settings, usize), &'s
             continue;
         };
         match file {
-            "vcs.xml" => {
-                if let Some(value) = node
-                    .children()
-                    .find(|n| n.has_tag_name("option") && n.attribute("name") == Some("SHOW_IN_EDITOR"))
-                    .and_then(|n| n.attribute("value"))
-                {
-                    next.log_in_editor = value.parse().map_err(|_| text("invalid"))?;
-                    changed += 1;
-                }
-            }
+            "vcs.xml" => changed += log_options(node, &mut next)?,
             "laf.xml" => {
                 let laf = node.children().find(|n| n.has_tag_name("laf"));
                 let theme = laf
@@ -309,6 +321,29 @@ mod tests {
         ));
         fs::create_dir(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn m5_import_log_display_options_preserves_unrelated_preferences() {
+        let dir = fixture();
+        let xml = r#"<application><component name="Vcs.Log.App.Settings">
+            <option name="COMPACT_REFERENCES_VIEW" value="false"/>
+            <option name="SHOW_TAG_NAMES" value="true"/>
+            <option name="LABELS_LEFT_ALIGNED" value="true"/>
+            <option name="PREFER_COMMIT_DATE" value="true"/>
+        </component></application>"#;
+        fs::write(dir.join("vcs.xml"), xml).unwrap();
+        let mut current = Settings::default();
+        current.preferences.log_refs = false;
+        let (next, n) = read_options(&dir, &current).unwrap();
+        assert_eq!(n, 4);
+        let o = &next.preferences;
+        assert!(!o.log_refs && !o.log_first_ref);
+        assert!(o.log_tag_names && o.log_refs_left && o.log_committer_time);
+        let path = dir.join("rivet.ini");
+        next.save(&path).unwrap();
+        assert_eq!(Settings::parse(&fs::read_to_string(path).unwrap()), next);
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

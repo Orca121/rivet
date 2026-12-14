@@ -11,6 +11,26 @@ use gpui::{
 use rebased_core::{LogReference, ReferenceKind};
 use ui::message as tr;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct LogDisplay {
+    show_refs: bool,
+    first_ref: bool,
+    tags: bool,
+    left: bool,
+    commit_time: bool,
+    columns: [bool; 3],
+}
+
+impl LogDisplay {
+    fn reference_text<'a>(&self, refs: impl Iterator<Item = (&'a str, ReferenceKind)>) -> String {
+        refs.filter(|(_, kind)| self.tags || *kind != ReferenceKind::Tag)
+            .map(|(name, _)| name)
+            .take(if self.first_ref { 1 } else { usize::MAX })
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+}
+
 pub(super) struct LogTable {
     pub(super) total: usize,
     pub(super) session: Option<RepositorySession>,
@@ -30,8 +50,7 @@ pub(super) struct LogTable {
     labels: BTreeMap<String, Vec<usize>>,
     focused: bool,
     pub(super) author_width: f32,
-    show_refs: bool,
-    columns: [bool; 3],
+    display: LogDisplay,
 }
 
 fn graph_width(row: &GraphRow) -> f32 {
@@ -110,6 +129,43 @@ pub(super) fn ref_mark(kind: ReferenceKind) -> impl IntoElement {
 }
 
 impl LogTable {
+    fn references(&self, oid: &str, global: usize) -> Option<AnyElement> {
+        if !self.display.show_refs {
+            return None;
+        }
+        let indices = self.labels.get(oid)?;
+        let mut marks = div().flex().items_center().flex_none().mr(px(7.0));
+        for (i, &pos) in indices.iter().take(3).enumerate() {
+            marks = marks.child(div().when(i > 0, |el| el.ml(px(-7.0))).child(ref_mark(self.refs[pos].kind)));
+        }
+        let names = self
+            .display
+            .reference_text(indices.iter().map(|&pos| (self.refs[pos].name.as_str(), self.refs[pos].kind)));
+        let tip = indices
+            .iter()
+            .map(|&pos| self.refs[pos].name.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        let label_width = if self.display.first_ref { 110.0 } else { 230.0 };
+        Some(
+            marks
+                .id(("refs", global))
+                .when(!names.is_empty(), |el| {
+                    el.child(
+                        div()
+                            .ml(px(3.))
+                            .max_w(px(label_width))
+                            .truncate()
+                            .text_size(px(ui::small()))
+                            .text_color(rgb(ui::muted()))
+                            .child(names),
+                    )
+                })
+                .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                .into_any_element(),
+        )
+    }
+
     fn row(&self, global: usize) -> AnyElement {
         let Some(index) = global.checked_sub(self.log_start) else {
             return placeholder();
@@ -139,6 +195,9 @@ impl LogTable {
             row = row.child(graph_canvas(graph.clone(), head, global > 0 && index == 0));
         }
         let text = commit.subject.clone();
+        if self.display.left {
+            row = row.children(self.references(&commit.oid, global));
+        }
         row = row.child(
             div()
                 .id(("subject", global))
@@ -148,29 +207,8 @@ impl LogTable {
                 .child(text.clone())
                 .tooltip(move |window, cx| Tooltip::new(text.clone()).build(window, cx)),
         );
-        if self.show_refs {
-            if let Some(refs) = self.labels.get(&commit.oid) {
-                let mut marks = div().flex().items_center().flex_none().mr(px(7.0));
-                for (i, &pos) in refs.iter().take(3).enumerate() {
-                    marks = marks.child(div().when(i > 0, |el| el.ml(px(-7.0))).child(ref_mark(self.refs[pos].kind)));
-                }
-                let reference = &self.refs[refs[0]];
-                let tip = refs.iter().map(|&pos| self.refs[pos].name.as_str()).collect::<Vec<_>>().join(", ");
-                row = row.child(
-                    marks
-                        .id(("refs", global))
-                        .child(
-                            div()
-                                .ml(px(3.0))
-                                .max_w(px(110.0))
-                                .truncate()
-                                .text_size(px(ui::small()))
-                                .text_color(rgb(p.muted))
-                                .child(reference.name.clone()),
-                        )
-                        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx)),
-                );
-            }
+        if !self.display.left {
+            row = row.children(self.references(&commit.oid, global));
         }
         let root = self.root.clone();
         let choose = move |event: &MouseDownEvent, window: &mut Window, cx: &mut App| {
@@ -200,7 +238,7 @@ impl LogTable {
         let hash = commit.oid.clone();
         let subject = commit.subject.clone();
         let author = commit.author_name.clone();
-        row.when(self.columns[0], |row| {
+        row.when(self.display.columns[0], |row| {
             row.child(
                 div()
                     .id(("author", global))
@@ -212,10 +250,14 @@ impl LogTable {
                     .tooltip(move |window, cx| Tooltip::new(author.clone()).build(window, cx)),
             )
         })
-        .when(self.columns[1], |row| {
-            row.child(div().w(px(116.0)).flex_none().truncate().child(commit.local_time.clone()))
+        .when(self.display.columns[1], |row| {
+            row.child(div().w(px(116.0)).flex_none().truncate().child(if self.display.commit_time {
+                commit.commit_local_time.clone()
+            } else {
+                commit.local_time.clone()
+            }))
         })
-        .when(self.columns[2], |row| {
+        .when(self.display.columns[2], |row| {
             row.child(
                 div()
                     .w(px(78.))
@@ -316,22 +358,23 @@ impl RootView {
             .find(|b| b.current)
             .map(|b| b.oid.as_str())
             .unwrap_or_default();
-        let show_refs = self.log_show_refs;
         let o = &self.settings.preferences;
-        let columns = [o.log_author, o.log_date, o.log_hash];
+        let display = LogDisplay {
+            show_refs: o.log_refs,
+            first_ref: o.log_first_ref,
+            tags: o.log_tag_names,
+            left: o.log_refs_left,
+            commit_time: o.log_committer_time,
+            columns: [o.log_author, o.log_date, o.log_hash],
+        };
         if let Some(table) = &self.log_table {
             let page = table.read(cx);
             if page.revision == self.git.log_revision && page.head_oid == head && std::sync::Arc::ptr_eq(&self.git.log_refs, &page.refs) {
-                if page.selected != self.git.selected_commits
-                    || page.focused != focused
-                    || page.show_refs != show_refs
-                    || page.columns != columns
-                {
+                if page.selected != self.git.selected_commits || page.focused != focused || page.display != display {
                     table.update(cx, |page, cx| {
                         page.selected.clone_from(&self.git.selected_commits);
                         page.focused = focused;
-                        page.show_refs = show_refs;
-                        page.columns = columns;
+                        page.display = display;
                         cx.notify();
                     });
                 }
@@ -363,12 +406,11 @@ impl RootView {
             vertical_scroll_handle: UniformListScrollHandle::new(),
             wheel: wheel::Wheel::default(),
             author_width: author_width(&self.git.commits),
-            columns,
+            display,
             head_oid: head.to_string(),
             refs: self.git.log_refs.clone(),
             labels,
             focused,
-            show_refs,
         };
         let selected = self.git.selected.unwrap_or(0);
         if let Some(table) = &self.log_table {
@@ -397,6 +439,28 @@ impl RootView {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn m5_log_reference_names_keep_tags_and_compact_mode_independent() {
+        use ReferenceKind::{Local, Remote, Tag};
+        let mut display = LogDisplay {
+            show_refs: true,
+            first_ref: true,
+            tags: false,
+            left: false,
+            commit_time: false,
+            columns: [true; 3],
+        };
+        let refs = [("main", Local), ("origin/main", Remote), ("rc1", Tag)];
+        assert_eq!(display.reference_text(refs.into_iter()), "main");
+        assert_eq!(display.reference_text([("v1", Tag)].into_iter()), "");
+        display.first_ref = false;
+        assert_eq!(display.reference_text(refs.into_iter()), "main, origin/main");
+        display.tags = true;
+        assert_eq!(display.reference_text(refs.into_iter()), "main, origin/main, rc1");
+        display.first_ref = true;
+        assert_eq!(display.reference_text([("v1", Tag)].into_iter()), "v1");
+    }
+
     #[test]
     fn m1_graph_and_date_columns_leave_space_for_the_subject() {
         let root = layout_graph_lanes(&[("root", &[])]).remove(0);

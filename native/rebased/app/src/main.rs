@@ -644,7 +644,6 @@ struct RootView {
     log_focused: bool,
     style: Option<colors::Style>,
     log_table: Option<gpui::Entity<LogTable>>,
-    log_show_refs: bool,
     workspace_dock: Option<gpui::Entity<DockArea>>,
     workspace: Option<workspace::Workspace>,
     workspace_target: Option<WorkspacePanelKind>,
@@ -2649,7 +2648,6 @@ impl RootView {
         if matches!(surface, Surface::Status | Surface::Project) && log_layout == LogLayout::EditorArea {
             git.clear_commit_selection();
         }
-        let log_show_refs = settings.preferences.log_refs;
         git.changes.directories = settings.preferences.group_changes;
         git.changes.show_unversioned = settings.preferences.show_unversioned;
         git.rebuild_change_tree();
@@ -2683,7 +2681,6 @@ impl RootView {
             log_focused: surface == Surface::CommitLog,
             style: None,
             log_table: None,
-            log_show_refs,
             workspace_dock: None,
             workspace: None,
             diff_open: false,

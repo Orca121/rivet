@@ -21,9 +21,7 @@ pub(super) struct LogUi {
     jump_task: Option<gpui::Task<()>>,
     _subscriptions: Vec<Subscription>,
     branch_search: String,
-    pub(super) show_branches: bool,
     closed_groups: HashSet<String>,
-    pub(super) show_details: bool,
     pub(super) tree: bool,
     pub(super) files_open: bool,
     pub(super) summary_height: f32,
@@ -171,9 +169,7 @@ impl RootView {
                 jump_task: None,
                 _subscriptions: vec![changed, searched, submitted],
                 branch_search: String::new(),
-                show_branches: self.log_layout == LogLayout::ToolWindow || self.settings.preferences.log_branches,
                 closed_groups: HashSet::new(),
-                show_details: self.settings.preferences.log_details,
                 tree: true,
                 files_open: true,
                 summary_height: 220.0,
@@ -444,9 +440,9 @@ impl RootView {
                     })),
             );
         let owner = cx.weak_entity();
-        let refs = self.log_show_refs;
-        let branches = ui.show_branches;
-        let details = ui.show_details;
+        let refs = self.settings.preferences.log_refs;
+        let branches = self.log_branches_visible();
+        let details = self.settings.preferences.log_details;
         let clear = !self.git.log_branch_filters.is_empty()
             || !self.git.log_author_filters.is_empty()
             || !self.git.log_paths_filter.is_empty()
@@ -461,8 +457,7 @@ impl RootView {
                 let show = owner.clone();
                 menu.item(Item::new(tr("show.refs")).checked(refs).on_click(move |_, _, cx| {
                     let _ = labels.update(cx, |this, cx| {
-                        this.log_show_refs = !this.log_show_refs;
-                        cx.notify();
+                        this.change_log_options(|s| s.preferences.log_refs = !s.preferences.log_refs, cx);
                     });
                 }))
                 .item(Item::new(tr("show.branches")).checked(branches).on_click(move |_, _, cx| {
@@ -470,10 +465,7 @@ impl RootView {
                 }))
                 .item(Item::new(tr("show.details")).checked(details).on_click(move |_, _, cx| {
                     let _ = show.update(cx, |this, cx| {
-                        if let Some(ui) = &mut this.log_ui {
-                            ui.show_details = !ui.show_details;
-                        }
-                        cx.notify();
+                        this.change_log_options(|s| s.preferences.log_details = !s.preferences.log_details, cx);
                     });
                 }))
             });
@@ -542,11 +534,26 @@ impl RootView {
         .into_any_element()
     }
 
-    fn switch_branches(&mut self, cx: &mut Context<Self>) {
-        if let Some(ui) = &mut self.log_ui {
-            ui.show_branches = !ui.show_branches;
+    fn log_branches_visible(&self) -> bool {
+        if self.log_layout == LogLayout::ToolWindow {
+            self.settings.preferences.log_tool_branches
+        } else {
+            self.settings.preferences.log_branches
         }
-        cx.notify();
+    }
+
+    fn switch_branches(&mut self, cx: &mut Context<Self>) {
+        self.change_log_options(
+            |s| {
+                let visible = if s.log_in_editor {
+                    &mut s.preferences.log_branches
+                } else {
+                    &mut s.preferences.log_tool_branches
+                };
+                *visible = !*visible;
+            },
+            cx,
+        );
     }
 
     fn branch_rail(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -580,7 +587,7 @@ impl RootView {
     }
 
     fn branch_column(&self, ui: &LogUi, cx: &mut Context<Self>) -> AnyElement {
-        if !ui.show_branches {
+        if !self.log_branches_visible() {
             return self.branch_rail(cx);
         }
         let mut body = div().id("log-branches-tree").flex_1().min_h_0().overflow_y_scroll().px_1();
@@ -797,11 +804,11 @@ impl RootView {
             .overflow_hidden()
             .bg(rgb(ui::panel()))
             .child(self.branch_column(ui, cx))
-            .when(ui.show_branches, |panel| {
+            .when(self.log_branches_visible(), |panel| {
                 panel.child(self.pane_split("split-branches", ui::SplitHandle::Branches, cx))
             })
             .child(rows)
-            .when(ui.show_details, |pane| {
+            .when(self.settings.preferences.log_details, |pane| {
                 pane.child(self.pane_split("split-log-detail", ui::SplitHandle::Details, cx))
                     .child(self.log_details(ui, cx))
             })

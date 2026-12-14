@@ -120,11 +120,16 @@ pub struct Preferences {
     pub check_body: bool,
     pub clear_initial: bool,
     pub log_refs: bool,
+    pub log_first_ref: bool,
+    pub log_tag_names: bool,
+    pub log_committer_time: bool,
+    pub log_refs_left: bool,
     pub log_details: bool,
     pub log_author: bool,
     pub log_date: bool,
     pub log_hash: bool,
     pub log_branches: bool,
+    pub log_tool_branches: bool,
     pub show_status_bar: bool,
     pub show_toolbars: bool,
     pub show_file_colors: bool,
@@ -173,11 +178,16 @@ impl Default for Preferences {
             check_body: false,
             clear_initial: true,
             log_refs: true,
+            log_first_ref: true,
+            log_tag_names: false,
+            log_committer_time: false,
+            log_refs_left: false,
             log_details: true,
             log_author: true,
             log_date: true,
             log_hash: false,
             log_branches: false,
+            log_tool_branches: true,
             show_status_bar: true,
             show_toolbars: true,
             show_file_colors: true,
@@ -230,11 +240,16 @@ impl Preferences {
             "check_body" => self.check_body = value.parse().unwrap_or(self.check_body),
             "clear_initial" => self.clear_initial = value.parse().unwrap_or(self.clear_initial),
             "log_refs" => self.log_refs = value.parse().unwrap_or(self.log_refs),
+            "log_first_ref" => self.log_first_ref = value.parse().unwrap_or(self.log_first_ref),
+            "log_tag_names" => self.log_tag_names = value.parse().unwrap_or(self.log_tag_names),
+            "log_committer_time" => self.log_committer_time = value.parse().unwrap_or(self.log_committer_time),
+            "log_refs_left" => self.log_refs_left = value.parse().unwrap_or(self.log_refs_left),
             "log_details" => self.log_details = value.parse().unwrap_or(self.log_details),
             "log_author" => self.log_author = value.parse().unwrap_or(self.log_author),
             "log_date" => self.log_date = value.parse().unwrap_or(self.log_date),
             "log_hash" => self.log_hash = value.parse().unwrap_or(self.log_hash),
             "log_branches" => self.log_branches = value.parse().unwrap_or(self.log_branches),
+            "log_tool_branches" => self.log_tool_branches = value.parse().unwrap_or(self.log_tool_branches),
             "show_status_bar" => self.show_status_bar = value.parse().unwrap_or(self.show_status_bar),
             "show_toolbars" => self.show_toolbars = value.parse().unwrap_or(self.show_toolbars),
             "show_file_colors" => self.show_file_colors = value.parse().unwrap_or(self.show_file_colors),
@@ -285,11 +300,16 @@ impl Preferences {
         let _ = writeln!(text, "check_body={}", self.check_body);
         let _ = writeln!(text, "clear_initial={}", self.clear_initial);
         let _ = writeln!(text, "log_refs={}", self.log_refs);
+        let _ = writeln!(text, "log_first_ref={}", self.log_first_ref);
+        let _ = writeln!(text, "log_tag_names={}", self.log_tag_names);
+        let _ = writeln!(text, "log_committer_time={}", self.log_committer_time);
+        let _ = writeln!(text, "log_refs_left={}", self.log_refs_left);
         let _ = writeln!(text, "log_details={}", self.log_details);
         let _ = writeln!(text, "log_author={}", self.log_author);
         let _ = writeln!(text, "log_date={}", self.log_date);
         let _ = writeln!(text, "log_hash={}", self.log_hash);
         let _ = writeln!(text, "log_branches={}", self.log_branches);
+        let _ = writeln!(text, "log_tool_branches={}", self.log_tool_branches);
         let _ = writeln!(text, "show_status_bar={}", self.show_status_bar);
         let _ = writeln!(text, "show_toolbars={}", self.show_toolbars);
         let _ = writeln!(text, "show_file_colors={}", self.show_file_colors);

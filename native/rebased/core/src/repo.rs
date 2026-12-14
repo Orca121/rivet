@@ -97,6 +97,8 @@ pub struct CommitSummary {
     pub author_time: String,
     /// Author date in the host time zone, with minute precision.
     pub local_time: String,
+    /// Committer date in the host time zone, with minute precision.
+    pub commit_local_time: String,
     /// Parent object IDs, first parent first.
     pub parents: Vec<String>,
 }
@@ -1205,7 +1207,7 @@ pub struct LogReference {
 }
 
 const LOG_DATE: &str = "--date=format-local:%Y/%m/%d %H:%M";
-const LOG_FORMAT: &str = "--format=%H%x00%h%x00%s%x00%an%x00%ae%x00%aI%x00%ad%x00%P";
+const LOG_FORMAT: &str = "--format=%H%x00%h%x00%s%x00%an%x00%ae%x00%aI%x00%ad%x00%cd%x00%P";
 
 fn log_args(start: &str, skip: usize, limit: usize) -> Vec<String> {
     vec![
@@ -1283,6 +1285,7 @@ fn parse_log(text: &str) -> Result<Vec<CommitSummary>, RepoError> {
             author_email: field()?.to_string(),
             author_time: field()?.to_string(),
             local_time: field()?.to_string(),
+            commit_local_time: field()?.to_string(),
             parents: field()?.split_whitespace().map(str::to_string).collect(),
         });
     }
@@ -1546,13 +1549,27 @@ mod tests {
     #[test]
     fn gc_201_log_keeps_local_and_original_time_and_control_characters() {
         let (dir, session) = init_with_commits("log-control");
-        raw_git(dir.path(), &["commit", "--allow-empty", "-m", "subject\u{1f}part\u{1e}two"]);
+        raw_git(
+            dir.path(),
+            &[
+                "commit",
+                "--allow-empty",
+                "--date=2001-01-01T00:00:00Z",
+                "-m",
+                "subject\u{1f}part\u{1e}two",
+            ],
+        );
         let row = session.log(0, 1).unwrap().remove(0);
         assert_eq!(row.subject, "subject\u{1f}part\u{1e}two");
         assert_eq!(
             row.local_time,
             raw_git(dir.path(), &["log", "-1", "--date=format-local:%Y/%m/%d %H:%M", "--format=%ad"])
         );
+        assert_eq!(
+            row.commit_local_time,
+            raw_git(dir.path(), &["log", "-1", "--date=format-local:%Y/%m/%d %H:%M", "--format=%cd"])
+        );
+        assert_ne!(row.local_time, row.commit_local_time);
         assert_eq!(row.author_time, raw_git(dir.path(), &["log", "-1", "--format=%aI"]));
         assert_eq!(row.author_email, raw_git(dir.path(), &["log", "-1", "--format=%ae"]));
         assert_eq!(session.commit_detail(&row.oid).unwrap().summary, row);
