@@ -81,6 +81,39 @@ fn editor_options(node: roxmltree::Node<'_, '_>, next: &mut Settings) -> Result<
     Ok(changed)
 }
 
+fn ui_options(node: roxmltree::Node<'_, '_>, next: &mut Settings) -> Result<usize, &'static str> {
+    let mut changed = 0;
+    let o = &mut next.preferences;
+    for entry in node.children().filter(|n| n.has_tag_name("option")) {
+        let (Some(key), Some(value)) = (entry.attribute("name"), entry.attribute("value")) else {
+            continue;
+        };
+        let boolean = || value.parse::<bool>().map_err(|_| text("invalid"));
+        match key {
+            "SHOW_MAIN_MENU_MODE" => {
+                let Some(mode) = rebased_core::settings::MainMenu::parse(value) else {
+                    continue;
+                };
+                o.main_menu = mode;
+            }
+            "DIFFERENT_TOOLWINDOW_BACKGROUND" => o.separate_background = boolean()?,
+            "DIFFERENTIATE_PROJECTS" => o.project_colors = boolean()?,
+            "FULL_PATHS_IN_TITLE_BAR" => o.full_path = boolean()?,
+            "SHOW_ICONS_IN_MENUS" => o.menu_icons = boolean()?,
+            "KEEP_POPUPS_FOR_TOGGLES" => o.keep_popups = boolean()?,
+            "DISABLE_MNEMONICS" => o.menu_mnemonics = !boolean()?,
+            "DISABLE_MNEMONICS_IN_CONTROLS" => o.control_mnemonics = !boolean()?,
+            "DND_WITH_PRESSED_ALT_ONLY" => o.alt_drag = boolean()?,
+            "SHOW_STATUS_BAR" => o.show_status_bar = boolean()?,
+            "showTreeIndentGuides" => o.tree_guides = boolean()?,
+            "showNewMainToolbar" => o.show_toolbars = boolean()?,
+            _ => continue,
+        }
+        changed += 1;
+    }
+    Ok(changed)
+}
+
 fn read_options(dir: &Path, current: &Settings) -> Result<(Settings, usize), &'static str> {
     let mut next = current.clone();
     let mut changed = 0;
@@ -90,6 +123,7 @@ fn read_options(dir: &Path, current: &Settings) -> Result<(Settings, usize), &'s
         ("colors.scheme.xml", "EditorColorsManager"),
         ("editor-font.xml", "DefaultFont"),
         ("editor.xml", "EditorSettings"),
+        ("ui.lnf.xml", "UISettings"),
         ("recentProjects.xml", "RecentProjectsManager"),
     ] {
         let xml = match fs::read_to_string(dir.join(file)) {
@@ -136,6 +170,7 @@ fn read_options(dir: &Path, current: &Settings) -> Result<(Settings, usize), &'s
                 }
                 changed += 1;
             }
+            "ui.lnf.xml" => changed += ui_options(node, &mut next)?,
             "editor-font.xml" | "editor.xml" => changed += editor_options(node, &mut next)?,
             "colors.scheme.xml" => {
                 if let Some(name) = node
@@ -273,6 +308,28 @@ mod tests {
         ));
         fs::create_dir(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn m5_import_main_menu_and_inverted_mnemonic_flags() {
+        let dir = fixture();
+        let xml = r#"<application><component name="UISettings">
+            <option name="SHOW_MAIN_MENU_MODE" value="SEPARATE_TOOLBAR"/>
+            <option name="KEEP_POPUPS_FOR_TOGGLES" value="false"/>
+            <option name="DISABLE_MNEMONICS" value="true"/>
+            <option name="DISABLE_MNEMONICS_IN_CONTROLS" value="false"/>
+            <option name="DND_WITH_PRESSED_ALT_ONLY" value="true"/>
+            <option name="SHOW_ICONS_IN_MENUS" value="false"/>
+            <option name="UNKNOWN" value="ignore"/>
+        </component></application>"#;
+        fs::write(dir.join("ui.lnf.xml"), xml).unwrap();
+        let (settings, n) = read_options(&dir, &Settings::default()).unwrap();
+        assert_eq!(n, 6);
+        let o = settings.preferences;
+        assert_eq!(o.main_menu, rebased_core::settings::MainMenu::Separate);
+        assert!(o.alt_drag && o.control_mnemonics);
+        assert!(!o.menu_mnemonics && !o.menu_icons && !o.keep_popups);
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]

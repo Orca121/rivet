@@ -52,11 +52,36 @@ impl ThemeMode {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MainMenu {
+    #[default]
+    Hamburger,
+    Merged,
+    Separate,
+}
+
+impl MainMenu {
+    pub const ALL: [Self; 3] = [Self::Hamburger, Self::Merged, Self::Separate];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Hamburger => "UNDER_HAMBURGER_BUTTON",
+            Self::Merged => "MERGED_WITH_MAIN_TOOLBAR",
+            Self::Separate => "SEPARATE_TOOLBAR",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|mode| mode.name().eq_ignore_ascii_case(value))
+    }
+}
+
 /// Display and workspace preferences. Empty names select the current theme defaults.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Preferences {
     pub theme_id: String,
     pub color_scheme: String,
+    pub main_menu: MainMenu,
     pub ui_font: String,
     pub editor_font: String,
     pub ui_size: u8,
@@ -70,6 +95,11 @@ pub struct Preferences {
     pub separate_background: bool,
     pub full_path: bool,
     pub project_colors: bool,
+    pub keep_popups: bool,
+    pub alt_drag: bool,
+    pub control_mnemonics: bool,
+    pub menu_mnemonics: bool,
+    pub menu_icons: bool,
     pub tree_guides: bool,
     pub single_click: bool,
     pub show_hidden: bool,
@@ -103,6 +133,7 @@ impl Default for Preferences {
         Self {
             theme_id: "".into(),
             color_scheme: "".into(),
+            main_menu: MainMenu::default(),
             ui_font: "".into(),
             editor_font: "JetBrains Mono".into(),
             ui_size: 12,
@@ -116,6 +147,11 @@ impl Default for Preferences {
             separate_background: false,
             full_path: false,
             project_colors: true,
+            keep_popups: true,
+            alt_drag: false,
+            control_mnemonics: true,
+            menu_mnemonics: true,
+            menu_icons: true,
             tree_guides: false,
             single_click: false,
             show_hidden: false,
@@ -153,6 +189,7 @@ impl Preferences {
         match key {
             "theme_id" if valid_name(value) => self.theme_id = value.to_owned(),
             "color_scheme" if valid_name(value) => self.color_scheme = value.to_owned(),
+            "main_menu" => self.main_menu = MainMenu::parse(value).unwrap_or_default(),
             "ui_font" if valid_name(value) => self.ui_font = value.to_owned(),
             "editor_font" if valid_name(value) => self.editor_font = value.to_owned(),
             "ui_size" => self.ui_size = value.parse::<u8>().unwrap_or(self.ui_size).clamp(10, 24),
@@ -166,6 +203,11 @@ impl Preferences {
             "separate_background" => self.separate_background = value.parse().unwrap_or(self.separate_background),
             "full_path" => self.full_path = value.parse().unwrap_or(self.full_path),
             "project_colors" => self.project_colors = value.parse().unwrap_or(self.project_colors),
+            "keep_popups" => self.keep_popups = value.parse().unwrap_or(self.keep_popups),
+            "alt_drag" => self.alt_drag = value.parse().unwrap_or(self.alt_drag),
+            "control_mnemonics" => self.control_mnemonics = value.parse().unwrap_or(self.control_mnemonics),
+            "menu_mnemonics" => self.menu_mnemonics = value.parse().unwrap_or(self.menu_mnemonics),
+            "menu_icons" => self.menu_icons = value.parse().unwrap_or(self.menu_icons),
             "tree_guides" => self.tree_guides = value.parse().unwrap_or(self.tree_guides),
             "single_click" => self.single_click = value.parse().unwrap_or(self.single_click),
             "show_hidden" => self.show_hidden = value.parse().unwrap_or(self.show_hidden),
@@ -201,6 +243,7 @@ impl Preferences {
         use std::fmt::Write;
         let _ = writeln!(text, "theme_id={}", self.theme_id);
         let _ = writeln!(text, "color_scheme={}", self.color_scheme);
+        let _ = writeln!(text, "main_menu={}", self.main_menu.name());
         let _ = writeln!(text, "ui_font={}", self.ui_font);
         let _ = writeln!(text, "editor_font={}", self.editor_font);
         let _ = writeln!(text, "ui_size={}", self.ui_size);
@@ -214,6 +257,11 @@ impl Preferences {
         let _ = writeln!(text, "separate_background={}", self.separate_background);
         let _ = writeln!(text, "full_path={}", self.full_path);
         let _ = writeln!(text, "project_colors={}", self.project_colors);
+        let _ = writeln!(text, "keep_popups={}", self.keep_popups);
+        let _ = writeln!(text, "alt_drag={}", self.alt_drag);
+        let _ = writeln!(text, "control_mnemonics={}", self.control_mnemonics);
+        let _ = writeln!(text, "menu_mnemonics={}", self.menu_mnemonics);
+        let _ = writeln!(text, "menu_icons={}", self.menu_icons);
         let _ = writeln!(text, "tree_guides={}", self.tree_guides);
         let _ = writeln!(text, "single_click={}", self.single_click);
         let _ = writeln!(text, "show_hidden={}", self.show_hidden);
@@ -515,6 +563,21 @@ mod tests {
         let mut bad = prefs;
         bad.preferences.ui_font = "Font\nrecent=/danger".into();
         assert!(bad.save(&std::env::temp_dir().join("rivet-must-not-exist")).is_err());
+    }
+
+    #[test]
+    fn m5_ui_options_preserve_rebased_menu_modes() {
+        let mut settings = Settings::default();
+        settings.preferences.alt_drag = true;
+        settings.preferences.control_mnemonics = false;
+        settings.preferences.menu_mnemonics = false;
+        settings.preferences.menu_icons = false;
+        settings.preferences.keep_popups = false;
+        for mode in MainMenu::ALL {
+            settings.preferences.main_menu = mode;
+            assert_eq!(Settings::parse(&settings.render()), settings);
+        }
+        assert_eq!(Settings::parse("main_menu=nonsense").preferences.main_menu, MainMenu::Hamburger);
     }
 
     #[test]

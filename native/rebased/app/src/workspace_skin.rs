@@ -133,7 +133,7 @@ impl TabGroupRenderer for Tabs {
         self.base.render_drop_indicator(indicator, window, cx)
     }
 
-    fn render_tab_bar(&self, group: &TabGroupContext, _: &mut Window, cx: &mut App) -> AnyElement {
+    fn render_tab_bar(&self, group: &TabGroupContext, window: &mut Window, cx: &mut App) -> AnyElement {
         if group.is_collapsed() {
             return div().into_any_element();
         }
@@ -152,6 +152,8 @@ impl TabGroupRenderer for Tabs {
         let mut active_id = None;
         let mut active_placement = None;
         let root = self.root.upgrade();
+        let alt_drag = root.as_ref().is_some_and(|r| r.read(cx).settings.preferences.alt_drag);
+        let can_drag = group.is_draggable() && (!alt_drag || window.modifiers().alt);
         for (ix, panel) in group.panels().iter().enumerate() {
             let kind = WorkspacePanelKind::from_name(panel.panel_name(cx));
             let id = panel.panel_id(cx);
@@ -274,7 +276,7 @@ impl TabGroupRenderer for Tabs {
                     cx.stop_propagation();
                     drop_here.drop_panel(drag.clone(), Some(ix), true, window, cx);
                 });
-            let tab = if let Some(drag) = group.drag_panel(ix, cx).filter(|_| group.is_draggable()) {
+            let tab = if let Some(drag) = group.drag_panel(ix, cx).filter(|_| can_drag) {
                 tab.on_drag(drag, move |drag, offset, _, cx| {
                     cx.stop_propagation();
                     drag.set_drag_offset(offset);

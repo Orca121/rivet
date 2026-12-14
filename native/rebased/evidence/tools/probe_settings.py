@@ -8,13 +8,13 @@ import sys
 import tempfile
 import time
 
-from PIL import Image
+from PIL import Image, ImageChops
 from probe_dock import window_for, capture
 from probe_workspace import click, key, drag
 from probe_project import setup
 
 
-def exercise(exe, out, root, editor=False):
+def exercise(exe, out, root, mode):
     config = root / "settings.txt"
     config.write_text("theme=dark\nenable_indexing=false\nlog_in_editor=true\n")
     env = dict(os.environ, REBASED_CONFIG=str(config), REBASED_START="settings",
@@ -72,7 +72,85 @@ def exercise(exe, out, root, editor=False):
                     user.PostMessageW(hwnd, 0x102, ord(char), 1)
                 time.sleep(0.55)
 
-            if editor:
+            if mode == "--menus":
+                if iteration:
+                    frame("restart")
+                    pick(669, 669)
+                    frame("separate")
+                    click(hwnd, 86, 21)
+                    frame("view-separate")
+                    key(hwnd, 0x23)
+                    key(hwnd, 0x26)
+                    key(hwnd, 0x0D)
+                    frame("dismissed")
+                    if settings().get("show_status_bar") != "false":
+                        raise RuntimeError("Separate menu did not toggle the status bar")
+                    box = tuple(round(v * scale) for v in (81, 53, 303, 200))
+                    with (Image.open(out / "separate.png") as base,
+                          Image.open(out / "view-separate.png") as opened,
+                          Image.open(out / "dismissed.png") as closed):
+                        def diff(img):
+                            change = ImageChops.difference(base.crop(box), img.crop(box)).convert("L")
+                            return sum(change.histogram()[10:])
+                        if diff(opened) < 900 * scale or diff(closed) > diff(opened) / 4:
+                            raise RuntimeError("Single-click menu stayed open after a toggle")
+                    layout = config.with_suffix(".editor.dock.json")
+                    drag(hwnd, (403, 281), (463, 281))
+                    frame("resized")
+                    before_drag = json.loads(layout.read_bytes())
+                    if before_drag["left_dock"]["size"] < 395:
+                        raise RuntimeError("Alt-only dragging disabled resizing")
+                    drag(hwnd, (81, 102), (680, 344))
+                    frame("drag-blocked")
+                    after_drag = json.loads(layout.read_bytes())
+                    if before_drag != after_drag:
+                        raise RuntimeError("Drag without Alt changed the dock")
+                    report.update(menus=True, restart=True, drag_blocked=True, resized=True)
+                    continue
+                pick(754, 669)
+                click(hwnd, 59, 21)
+                frame("hamburger")
+                key(hwnd, 0x1B)
+                click(hwnd, 1275, 22)
+                pick(465, 519)
+                frame("placements")
+                pick(423, 568)
+                frame("merged-preview")
+                pick(669, 669)
+                frame("merged")
+                if settings().get("main_menu") != "MERGED_WITH_MAIN_TOOLBAR":
+                    raise RuntimeError("Wrong merged menu mode")
+                click(hwnd, 131, 22)
+                frame("view")
+                key(hwnd, 0x23)
+                key(hwnd, 0x26)
+                frame("selected")
+                key(hwnd, 0x0D)
+                frame("hidden")
+                if settings().get("show_status_bar") != "false":
+                    raise RuntimeError("Keyboard did not toggle the status bar")
+                key(hwnd, 0x0D)
+                frame("restored")
+                if settings().get("show_status_bar") != "true":
+                    raise RuntimeError("Menu did not stay open for the second toggle")
+                key(hwnd, 0x1B)
+                click(hwnd, 1275, 22)
+                pick(293, 476)
+                for y in (328, 386, 415, 444):
+                    pick(607, y)
+                frame("menu-options")
+                pick(465, 519)
+                pick(423, 588)
+                pick(669, 669)
+                frame("separate-preview")
+                saved = settings()
+                if saved.get("main_menu") != "SEPARATE_TOOLBAR" or saved.get("alt_drag") != "true":
+                    raise RuntimeError("Separate menu mode or drag limit was lost")
+                for k in ("menu_mnemonics", "control_mnemonics", "menu_icons", "keep_popups"):
+                    if saved.get(k) != "false":
+                        raise RuntimeError(f"Did not save {k}")
+                continue
+            if mode == "--editor":
                 previous = settings()
                 frame(f"appearance-{iteration}")
                 pick(78, 64)
@@ -99,7 +177,7 @@ def exercise(exe, out, root, editor=False):
                     pick(268,182)
                     frame("general-checked")
                     pick(670, 669)
-                    if settings().get("soft_wrap") != "true" or not settings().get("monospaced") == "true":
+                    if settings().get("soft_wrap") != "true" or settings().get("monospaced") != "true":
                         raise RuntimeError("Editor settings did not apply in General")
                 else:
                     for name in ("ligatures", "monospaced", "hard_tabs", "soft_wrap"):
@@ -178,6 +256,6 @@ if __name__ == "__main__":
     dest = Path(sys.argv[2]).resolve()
     dest.mkdir(parents=True, exist_ok=False)
     with tempfile.TemporaryDirectory() as folder:
-        result = exercise(Path(sys.argv[1]).resolve(), dest, Path(folder), "--editor" in sys.argv[3:])
+        result = exercise(Path(sys.argv[1]).resolve(), dest, Path(folder), sys.argv[3] if len(sys.argv) > 3 else "")
     (dest/"result.json").write_text(json.dumps(result, indent=2)+"\n", newline="\n")
     print(result)

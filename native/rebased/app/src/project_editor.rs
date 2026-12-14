@@ -194,7 +194,7 @@ impl RootView {
         true
     }
 
-    fn reload_project_editor(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn reload_project_editor(&mut self, cx: &mut Context<Self>) {
         if !self.protect_editor(Leave::Reload, cx) {
             if let Some(path) = self.project.file.clone() {
                 self.read_project_file(path, cx);

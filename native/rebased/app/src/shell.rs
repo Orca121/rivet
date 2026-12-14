@@ -45,7 +45,7 @@ fn pages(mut menu: PopupMenu, root: &WeakEntity<RootView>, entries: &[(&'static 
     menu
 }
 
-const GIT_PAGES: &[(&str, Surface)] = &[
+pub(super) const GIT_PAGES: &[(&str, Surface)] = &[
     ("commit", Surface::Status),
     ("log", Surface::CommitLog),
     ("branches", Surface::Branches),
@@ -57,7 +57,7 @@ const GIT_PAGES: &[(&str, Surface)] = &[
     ("credentials", Surface::Credentials),
 ];
 
-const TOOLS: &[(&str, Surface)] = &[
+pub(super) const TOOLS: &[(&str, Surface)] = &[
     ("project", Surface::Project),
     ("bookmarks", Surface::Bookmarks),
     ("search", Surface::Search),
@@ -105,49 +105,6 @@ fn caption_controls(zoomed: bool) -> impl IntoElement {
 }
 
 impl RootView {
-    fn main_menu(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
-        let root = cx.weak_entity();
-        let editor = self.log_layout == LogLayout::EditorArea;
-        trigger("main-menu", tr("menu"))
-            .w(px(38.))
-            .px_0()
-            .child(ui::tinted_icon("icons/menu.svg", 21., ui::palette().icon))
-            .dropdown_menu(move |menu, window, cx| {
-                let git = root.clone();
-                let tools = root.clone();
-                let toggle = root.clone();
-                let exit = root.clone();
-                let save = root.clone();
-                let dirty = root.upgrade().is_some_and(|r| r.read(cx).editor_dirty());
-                menu.min_w(px(220.0))
-                    .item(target(&root, "open", Surface::Welcome))
-                    .item(Item::new(tr("project.save")).disabled(!dirty).on_click(move |_, window, cx| {
-                        let _ = save.update(cx, |this, cx| this.save_project_editor(window, cx));
-                    }))
-                    .separator()
-                    .submenu(tr("git"), window, cx, move |menu, _, _| pages(menu, &git, GIT_PAGES))
-                    .submenu(tr("tools.title"), window, cx, move |menu, _, _| pages(menu, &tools, TOOLS))
-                    .item(target(&root, "search", Surface::Search))
-                    .separator()
-                    .item(Item::new(tr("log.editor")).checked(editor).on_click(move |_, window, cx| {
-                        let _ = toggle.update(cx, |this, cx| {
-                            this.toggle_log_placement(cx);
-                            this.set_surface(Surface::CommitLog, cx);
-                            window.focus(&this.focus_handle, cx);
-                        });
-                    }))
-                    .item(target(&root, "settings", Surface::Settings))
-                    .separator()
-                    .item(Item::new(tr("exit")).on_click(move |_, window, cx| {
-                        let _ = exit.update(cx, |this, cx| {
-                            if !this.protect_editor(project_editor::Leave::Exit, cx) {
-                                window.remove_window();
-                            }
-                        });
-                    }))
-            })
-    }
-
     fn project_selector(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         let project = self
             .git
@@ -274,6 +231,8 @@ impl RootView {
         } else {
             0xcce8de
         };
+        use rebased_core::settings::MainMenu;
+        let mode = self.menu_mode(window);
         let header = div()
             .flex()
             .items_center()
@@ -286,22 +245,24 @@ impl RootView {
                 linear_color_stop(rgb(p.chrome), 0.5),
             ))
             .child(div().w(px(m::STRIPE)).flex().justify_center().child(ui::logo(16.0)))
-            .child(self.main_menu(cx))
+            .when(mode != MainMenu::Separate, |row| row.child(self.menu_bar(mode, window, cx)))
             .child(div().w(px(9.0)))
             .child(self.project_selector(cx))
-            .child(div().w(px(6.0)))
-            .child(
-                ui::action("update-project", "icons/update.svg", tr("pull"), false)
-                    .size(px(40.))
-                    .on_click(cx.listener(|this, _, _, cx| this.review_update(cx))),
-            )
-            .child(
-                ui::action("push-commits", "icons/push.svg", tr("push"), false)
-                    .size(px(40.))
-                    .on_click(cx.listener(|this, _, _, cx| this.review_push(cx))),
-            )
-            .child(div().w(px(8.0)))
-            .child(self.branch_selector(cx))
+            .when(self.settings.preferences.show_toolbars, |row| {
+                row.child(div().w(px(6.0)))
+                    .child(
+                        ui::action("update-project", "icons/update.svg", tr("pull"), false)
+                            .size(px(40.))
+                            .on_click(cx.listener(|this, _, _, cx| this.review_update(cx))),
+                    )
+                    .child(
+                        ui::action("push-commits", "icons/push.svg", tr("push"), false)
+                            .size(px(40.))
+                            .on_click(cx.listener(|this, _, _, cx| this.review_push(cx))),
+                    )
+                    .child(div().w(px(8.0)))
+                    .child(self.branch_selector(cx))
+            })
             .child(div().flex_1().h_full().when(cfg!(target_os = "windows"), |el| {
                 el.window_control_area(gpui::WindowControlArea::Drag)
             }))
@@ -325,7 +286,26 @@ impl RootView {
         let header = header.child(caption_controls(window.is_maximized()));
         #[cfg(not(target_os = "windows"))]
         let _ = window;
-        header
+        div()
+            .w_full()
+            .flex_none()
+            .flex()
+            .flex_col()
+            .when(mode == MainMenu::Separate, |bar| {
+                bar.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .px_2()
+                        .h(px(m::HEADER))
+                        .bg(rgb(p.chrome))
+                        .child(self.menu_bar(mode, window, cx))
+                        .child(div().flex_1().h_full().when(cfg!(target_os = "windows"), |el| {
+                            el.window_control_area(gpui::WindowControlArea::Drag)
+                        })),
+                )
+            })
+            .child(header)
     }
 
     pub(super) fn shell_stripe(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {

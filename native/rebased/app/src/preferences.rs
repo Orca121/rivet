@@ -1,5 +1,14 @@
 //! Settings dialog with a draft, searchable tree, navigation history and live appearance.
 use super::*;
+use rebased_core::settings::MainMenu;
+
+fn menu_name(mode: MainMenu) -> &'static str {
+    tr(match mode {
+        MainMenu::Hamburger => "hamburger",
+        MainMenu::Merged => "mergedMenu",
+        MainMenu::Separate => "separateMenu",
+    })
+}
 use gpui::{
     component::{
         input::{Input, InputEvent, InputState},
@@ -424,7 +433,11 @@ impl RootView {
         let m = event.keystroke.modifiers;
         let state = d.search.as_ref().map(|s| s.state.clone());
         let in_search = state.as_ref().is_some_and(|s| s.read(cx).focus_handle(cx).is_focused(window));
+        let mnemonic = m.alt && !m.secondary(cx) && !m.shift && d.draft.preferences.control_mnemonics;
         match key {
+            "a" if mnemonic => self.apply_settings(false, window, cx),
+            "o" if mnemonic => self.apply_settings(true, window, cx),
+            "c" if mnemonic => self.close_settings(window, cx),
             "escape" if !d.query.is_empty() => {
                 if let Some(state) = state {
                     state.update(cx, |input, cx| input.set_value("", window, cx));
@@ -434,7 +447,7 @@ impl RootView {
             "escape" => self.close_settings(window, cx),
             "enter" => self.apply_settings(true, window, cx),
             "left" | "right" if m.alt => d.history(key == "left"),
-            "f" if m.secondary(cx) => {
+            "f" if m.secondary(cx) || mnemonic => {
                 if let Some(state) = state {
                     state.update(cx, |v, cx| v.focus(window, cx));
                 }
@@ -894,14 +907,24 @@ impl Dialog {
                     .w(px(225.))
                     .mb(px(10.)),
             )
-            .child(fixed_check("keep", true));
+            .child(check("keep", o.keep_popups, |s, v| s.preferences.keep_popups = v, cx));
         let right = column()
             .gap(px(6.))
-            .child(fixed_check("alt", false))
+            .child(check("alt", o.alt_drag, |s, v| s.preferences.alt_drag = v, cx))
             .child(fixed_check("smooth", true))
-            .child(fixed_check("mnemonics", true))
-            .child(fixed_check("menuMnemonics", true))
-            .child(fixed_check("menuIcons", true));
+            .child(check(
+                "mnemonics",
+                o.control_mnemonics,
+                |s, v| s.preferences.control_mnemonics = v,
+                cx,
+            ))
+            .child(check(
+                "menuMnemonics",
+                o.menu_mnemonics,
+                |s, v| s.preferences.menu_mnemonics = v,
+                cx,
+            ))
+            .child(check("menuIcons", o.menu_icons, |s, v| s.preferences.menu_icons = v, cx));
         let tree = row()
             .items_start()
             .ml(px(24.))
@@ -995,9 +1018,18 @@ impl Dialog {
             .child(row().items_start().ml(px(24.)).mt(px(10.)).child(left).child(right))
             .child(
                 row().mt(px(18.)).ml(px(24.)).gap(px(6.)).child(label("mainMenu")).child(
-                    Choice::new("mainMenu", tr("hamburger"), 218., [tr("hamburger")], |_, _| {})
-                        .disabled(true)
-                        .render(cx),
+                    Choice::new(
+                        "mainMenu",
+                        menu_name(o.main_menu),
+                        218.,
+                        MainMenu::ALL.map(menu_name),
+                        |s, value| {
+                            if let Some(mode) = MainMenu::ALL.into_iter().find(|&m| menu_name(m) == value) {
+                                s.preferences.main_menu = mode;
+                            }
+                        },
+                    )
+                    .render(cx),
                 ),
             )
             .child(

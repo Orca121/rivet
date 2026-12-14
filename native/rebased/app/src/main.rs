@@ -53,6 +53,7 @@ mod project_editor;
 mod project_new;
 mod settings_import;
 mod shell;
+mod shell_menu;
 mod skin;
 mod terminal;
 mod ui;
@@ -629,6 +630,7 @@ struct RootView {
     settings: Settings,
     settings_path: PathBuf,
     preferences: Option<preferences::Dialog>,
+    menu: Option<shell_menu::OpenMenu>,
     settings_note: Option<String>,
     import_backup: bool,
     log_detail_width: f32,
@@ -2668,6 +2670,7 @@ impl RootView {
             settings_note,
             settings_path,
             preferences,
+            menu: None,
             log_detail_width: 394.0,
             branch_width: 210.,
             message_height: 212.,
@@ -5996,6 +5999,15 @@ impl Render for RootView {
             .font_family(ui::font())
             .text_size(px(ui::body()))
             .track_focus(&self.focus_handle)
+            .on_modifiers_changed(cx.listener(|this, _, _, cx| {
+                if this.settings.preferences.alt_drag {
+                    if let Some(dock) = &this.workspace_dock {
+                        dock.update(cx, |_, cx| cx.notify());
+                    }
+                }
+                cx.notify();
+            }))
+            .capture_key_down(cx.listener(|this, event, window, cx| this.menu_key(event, window, cx)))
             .on_key_down(cx.listener(|this, event, window, cx| this.handle_key(event, window, cx)))
             .child(self.shell_top_bar(window, cx))
             .child(
