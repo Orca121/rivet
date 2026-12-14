@@ -86,6 +86,40 @@ fn checked(root: &Path, path: &Path) -> io::Result<(PathBuf, fs::Metadata)> {
     Ok((full, fs::metadata(root)?))
 }
 
+/// Create one new entry in an existing work tree directory. Never replace a file.
+pub fn create_entry(root: &Path, parent: &Path, name: &str, folder: bool) -> io::Result<PathBuf> {
+    let name = name.trim();
+    if name.is_empty()
+        || name.contains(['/', '\\', ':', '\0', '\n', '\r'])
+        || name.ends_with('.')
+        || name.eq_ignore_ascii_case(".git")
+        || !matches!(Path::new(name).components().next(), Some(Component::Normal(_)))
+    {
+        return Err(invalid_path());
+    }
+    #[cfg(windows)]
+    {
+        let stem = name.split('.').next().unwrap_or_default().trim_end().to_ascii_uppercase();
+        if matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$")
+            || (stem.starts_with("COM") || stem.starts_with("LPT")) && stem[3..].len() == 1 && stem.as_bytes()[3].is_ascii_digit()
+            || name.contains(['*', '?', '"', '<', '>', '|'])
+        {
+            return Err(invalid_path());
+        }
+    }
+    let (dir, metadata) = checked(root, parent)?;
+    if kind(&metadata) != EntryKind::Directory {
+        return Err(invalid_path());
+    }
+    let file = dir.join(name);
+    if folder {
+        fs::create_dir(&file)?;
+    } else {
+        fs::File::create_new(&file)?;
+    }
+    Ok(parent.join(name))
+}
+
 pub fn preview(root: &Path, path: &Path) -> io::Result<Preview> {
     let (full, meta) = checked(root, path)?;
     match kind(&meta) {
@@ -158,7 +192,11 @@ pub struct ProjectTree {
 
 impl ProjectTree {
     /// Keep a cache only for directories that are still visible and expanded.
-    pub fn load(root: &Path, expanded: &BTreeSet<PathBuf>, mut cache: DirectoryCache) -> Self {
+    pub fn load(root: &Path, expanded: &BTreeSet<PathBuf>, cache: DirectoryCache) -> Self {
+        Self::read(root, expanded, cache, false, false)
+    }
+
+    pub fn read(root: &Path, expanded: &BTreeSet<PathBuf>, mut cache: DirectoryCache, show_hidden: bool, expand_all: bool) -> Self {
         let mut tree = Self::default();
         tree.cache.root = root.to_path_buf();
         let mut pending = vec![Arc::new(ProjectEntry {
@@ -167,7 +205,14 @@ impl ProjectTree {
         })];
         while let Some(entry) = pending.pop() {
             let path = &entry.path;
-            if entry.directory() && expanded.contains(path) {
+            if !show_hidden
+                && path
+                    .file_name()
+                    .is_some_and(|n| n.eq_ignore_ascii_case(std::ffi::OsStr::new(".idea")))
+            {
+                continue;
+            }
+            if entry.directory() && (expanded.contains(path) || expand_all && tree.cache.children.len() < 4096 && tree.rows.len() < 50000) {
                 let cached = if cache.root == root { cache.children.remove(path) } else { None };
                 match cached.map(Ok).unwrap_or_else(|| directory(root, path)) {
                     Ok(children) => {
@@ -182,6 +227,10 @@ impl ProjectTree {
             tree.rows.push(entry);
         }
         tree
+    }
+
+    pub fn loaded_directories(&self) -> BTreeSet<PathBuf> {
+        self.cache.children.keys().cloned().collect()
     }
 
     pub fn nearest(&self, path: &Path) -> usize {
@@ -215,6 +264,39 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn m5_new_project_entries_cannot_replace_files_or_escape_the_selected_directory() {
+        let root = TempDir::new();
+        let base = Path::new("");
+        let dir = create_entry(&root.0, base, "sample", true).unwrap();
+        let child = create_entry(&root.0, &dir, "sample.rs", false).unwrap();
+        fs::write(root.0.join(&child), "text").unwrap();
+        assert!(create_entry(&root.0, &dir, "sample.rs", false).is_err());
+        assert_eq!(fs::read_to_string(root.0.join(&child)).unwrap(), "text");
+        for name in ["../outside", ".git", "..", ".", "a/b", r"a\b", "C:example", "bad\nentry"] {
+            assert!(create_entry(&root.0, base, name, false).is_err());
+        }
+        assert!(create_entry(&root.0, Path::new("../"), "escape", true).is_err());
+        #[cfg(windows)]
+        for name in ["COM1.txt", "con", "NUL.", "lpt1"] {
+            assert!(create_entry(&root.0, base, name, false).is_err());
+        }
+    }
+
+    #[test]
+    fn m5_expand_all_omits_metadata_unless_requested() {
+        let root = TempDir::new();
+        for name in [".git", ".idea", "src", "src/core"] {
+            fs::create_dir(root.0.join(name)).unwrap();
+        }
+        let expanded = BTreeSet::default();
+        let tree = ProjectTree::read(&root.0, &expanded, DirectoryCache::default(), false, true);
+        assert_eq!(tree.rows.len(), 3);
+        assert_eq!(tree.loaded_directories().len(), 3);
+        let tree = ProjectTree::read(&root.0, &expanded, tree.cache, true, true);
+        assert_eq!(tree.rows.len(), 4);
     }
 
     #[test]

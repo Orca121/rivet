@@ -16,6 +16,9 @@ use ui::{message as tr, metrics as m};
 pub(super) struct ProjectView {
     tree: ProjectTree,
     expanded: BTreeSet<PathBuf>,
+    expand_all: bool,
+    scratch_root: PathBuf,
+    widest: usize,
     selected: usize,
     reveal: Option<PathBuf>,
     query: String,
@@ -31,6 +34,9 @@ pub(super) struct ProjectView {
 }
 
 pub(super) fn git_path(path: &Path) -> Option<String> {
+    if path.is_absolute() {
+        return None;
+    }
     path.components()
         .map(|component| component.as_os_str().to_str())
         .collect::<Option<Vec<_>>>()
@@ -65,6 +71,33 @@ impl RootView {
         }
     }
 
+    pub(super) fn project_selection(&self) -> Option<PathBuf> {
+        let entry = self.project.tree.rows.get(self.project.selected)?;
+        if entry.directory() {
+            Some(entry.path.clone())
+        } else {
+            entry.path.parent().map(Path::to_path_buf)
+        }
+    }
+    pub(super) fn expand_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.project.expand_all = true;
+        self.select_project(0, window, cx);
+        self.scan_project(false, cx);
+    }
+    pub(super) fn project_created(&mut self, path: PathBuf, folder: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if path.is_absolute() {
+            self.project.expanded.insert(self.project.scratch_root.clone());
+        } else {
+            self.project.expanded.extend(path.ancestors().skip(1).map(Path::to_owned));
+        }
+        self.project.query.clear();
+        self.project.reveal = Some(path.clone());
+        self.scan_project(true, cx);
+        if !folder {
+            self.open_project_file(path, window, cx);
+        }
+    }
+
     pub(super) fn ensure_project(&mut self, cx: &mut Context<Self>) {
         if self.project.tree.rows.is_empty() && self.project.scan.is_none() && self.git.session.is_some() {
             self.project.expanded.insert(PathBuf::new());
@@ -78,6 +111,10 @@ impl RootView {
         }
         let repo = self.git.repo_path.clone();
         let expanded = self.project.expanded.clone();
+        let all = std::mem::take(&mut self.project.expand_all);
+        let show_hidden = self.settings.preferences.show_hidden;
+        let scratch = project_new::scratch_root(&self.settings_path);
+        self.project.scratch_root = scratch.clone();
         let cache = if fresh {
             DirectoryCache::default()
         } else {
@@ -86,7 +123,12 @@ impl RootView {
         self.project.scan = Some(cx.spawn(async move |owner, cx| {
             let tree = cx
                 .background_executor()
-                .spawn(async move { ProjectTree::load(&repo, &expanded, cache) })
+                .spawn(async move {
+                    let mut tree = ProjectTree::read(&repo, &expanded, cache, show_hidden, all);
+                    let open = all || expanded.contains(&scratch);
+                    project_new::append_scratches(&mut tree, scratch, open);
+                    tree
+                })
                 .await;
             let _ = owner.update(cx, |this, cx| {
                 let view = &mut this.project;
@@ -102,6 +144,26 @@ impl RootView {
                     .filter_map(|e| git_path(&e.path))
                     .take(300)
                     .collect();
+                if all {
+                    view.expanded = tree.loaded_directories();
+                    view.expanded.insert(view.scratch_root.clone());
+                }
+                view.widest = tree
+                    .rows
+                    .iter()
+                    .enumerate()
+                    .max_by_key(|(_, entry)| {
+                        if entry.path.as_os_str().is_empty() {
+                            return this.git.repo_path.as_os_str().len() + this.git.repo_path.file_name().unwrap_or_default().len();
+                        }
+                        let depth = if entry.path.is_absolute() {
+                            1
+                        } else {
+                            entry.path.components().count()
+                        };
+                        depth * 3 + entry.path.file_name().unwrap_or_default().len()
+                    })
+                    .map_or(0, |(i, _)| i);
                 view.tree = tree;
                 view.scan = None;
                 if reveal.is_some() {
@@ -130,7 +192,11 @@ impl RootView {
 
     pub(super) fn locate_project_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(path) = self.project.file.clone() {
-            self.project.expanded.extend(path.ancestors().skip(1).map(Path::to_owned));
+            if path.is_absolute() {
+                self.project.expanded.insert(self.project.scratch_root.clone());
+            } else {
+                self.project.expanded.extend(path.ancestors().skip(1).map(Path::to_owned));
+            }
             self.project.reveal = Some(path);
             self.project.query.clear();
             self.workspace_selected(WorkspacePanelKind::Project, window, cx);
@@ -187,6 +253,14 @@ impl RootView {
         self.project.diff = None;
         self.project.file = Some(path.clone());
         self.project.content = None;
+        let (repo, path) = if path.is_absolute() && path.parent() == Some(self.project.scratch_root.as_path()) {
+            (
+                self.project.scratch_root.clone(),
+                PathBuf::from(path.file_name().unwrap_or_default()),
+            )
+        } else {
+            (repo, path)
+        };
         self.project.read = Some(cx.spawn(async move |owner, cx| {
             let data = cx
                 .background_executor()
@@ -236,6 +310,10 @@ impl RootView {
         }
         let key = event.keystroke.key.as_str();
         let mods = event.keystroke.modifiers;
+        if self.surface == Surface::Project && key == "insert" && mods.alt {
+            self.new_project_entry(project_new::Kind::File, window, cx);
+            return true;
+        }
         if key == "tab" || mods.alt {
             return false;
         }
@@ -353,7 +431,10 @@ impl RootView {
         };
         let path = &entry.path;
         let root = path.as_os_str().is_empty();
-        let name = if root {
+        let scratch = path == &self.project.scratch_root;
+        let name = if scratch {
+            std::ffi::OsStr::new(tr("project.scratches"))
+        } else if root {
             self.git.repo_path.file_name().unwrap_or(self.git.repo_path.as_os_str())
         } else {
             path.file_name().unwrap_or_default()
@@ -362,7 +443,13 @@ impl RootView {
         .into_owned();
         let full = self.git.repo_path.join(path).to_string_lossy().into_owned();
         let relative = git_path(path);
-        let depth = path.components().count();
+        let depth = if scratch {
+            0
+        } else if path.is_absolute() {
+            1
+        } else {
+            path.components().count()
+        };
         let folder = entry.directory();
         let expanded = folder && self.project.expanded.contains(path);
         let p = ui::palette();
@@ -383,7 +470,7 @@ impl RootView {
         let copy = relative.clone().unwrap_or_else(|| path.to_string_lossy().into_owned());
         let log = cx.weak_entity();
         let mut toggle = div().id(("project-toggle", index)).size(px(16.)).flex_none();
-        if folder {
+        if folder && (!scratch || expanded || self.project.tree.errors.contains_key(path)) {
             toggle = toggle
                 .cursor_pointer()
                 .child(ui::icon(if expanded {
@@ -405,7 +492,21 @@ impl RootView {
             .h(px(ui::tree_row()))
             .w_full()
             .rounded(px(4.))
-            .pl(px(depth as f32 * 19.))
+            .pl(px(if self.settings.preferences.tree_guides {
+                0.
+            } else {
+                depth as f32 * 19.
+            }))
+            .when(self.settings.preferences.tree_guides, |el| {
+                el.children((0..depth).map(|_| {
+                    div()
+                        .flex_none()
+                        .w(px(19.))
+                        .h_full()
+                        .pl(px(8.))
+                        .child(div().h_full().w(px(1.)).bg(rgb(p.outline)))
+                }))
+            })
             .pr_1()
             .gap_0()
             .overflow_hidden()
@@ -420,28 +521,26 @@ impl RootView {
             })
             .when(!selected, |el| el.hover(move |s| s.bg(rgb(p.hover))))
             .child(div().w(px(21.)).flex_none().child(toggle))
+            .child(div().w(px(19.)).flex_none().child(if scratch {
+                ui::file_type("scratches")
+            } else if folder {
+                ui::folder()
+            } else {
+                ui::file_type(&name)
+            }))
             .child(
                 div()
-                    .w(px(19.))
                     .flex_none()
-                    .child(if folder { ui::folder() } else { ui::file_type(&name) }),
-            )
-            .child(
-                div()
-                    .truncate()
-                    .when(root, |el| {
-                        el.flex_none().max_w(gpui::relative(0.65)).font_weight(gpui::FontWeight::BOLD)
-                    })
+                    .whitespace_nowrap()
+                    .when(root, |el| el.font_weight(gpui::FontWeight::BOLD))
                     .child(name),
             )
             .when(root, |el| {
                 el.child(
                     div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_size(px(ui::small()))
-                        .text_color(rgb(p.muted))
+                        .flex_none()
+                        .whitespace_nowrap()
+                        .text_size(px(ui::body()))
                         .ml(px(6.))
                         .text_color(rgb(ui::secondary()))
                         .child(self.git.repo_path.to_string_lossy().into_owned()),
@@ -457,7 +556,10 @@ impl RootView {
                 cx.listener(move |this, _, window, cx| this.select_project(index, window, cx)),
             )
             .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
-                if event.click_count() == 2 || matches!(event, gpui::ClickEvent::Keyboard(_)) {
+                if event.click_count() == 2
+                    || !folder && this.settings.preferences.single_click
+                    || matches!(event, gpui::ClickEvent::Keyboard(_))
+                {
                     this.activate_project(index, window, cx);
                 } else {
                     this.select_project(index, window, cx);
@@ -487,6 +589,23 @@ impl RootView {
                         }
                     });
                 }));
+                if folder {
+                    for kind in [project_new::Kind::File, project_new::Kind::Directory, project_new::Kind::Scratch] {
+                        if scratch && kind != project_new::Kind::Scratch {
+                            continue;
+                        }
+                        let root = action.clone();
+                        let selected = target.clone();
+                        menu = menu.item(Item::new(kind.title()).on_click(move |_, window, cx| {
+                            let _ = root.update(cx, |this, cx| {
+                                if let Some(i) = this.project.tree.rows.iter().position(|e| e.path == selected) {
+                                    this.select_project(i, window, cx);
+                                    this.new_project_entry(kind, window, cx);
+                                }
+                            });
+                        }));
+                    }
+                }
                 if let Some(file) = relative.filter(|s| !s.is_empty()) {
                     if !folder {
                         menu = menu.item(Item::new(tr("file.history")).on_click(move |_, window, cx| {
@@ -524,6 +643,8 @@ impl RootView {
             cx.processor(|this, range: std::ops::Range<usize>, _, cx| range.map(|i| this.project_row(i, cx)).collect::<Vec<_>>()),
         )
         .track_scroll(&view.scroll)
+        .with_width_from_item(Some(view.widest))
+        .with_horizontal_sizing_behavior(gpui::ListHorizontalSizingBehavior::Unconstrained)
         .h_full();
         let panel = div()
             .size_full()
@@ -568,7 +689,8 @@ impl RootView {
                     .flex_1()
                     .min_h_0()
                     .child(rows)
-                    .child(Scrollbar::vertical(&view.scroll).viewport_from_layout()),
+                    .child(Scrollbar::vertical(&view.scroll).viewport_from_layout())
+                    .child(Scrollbar::horizontal(&view.scroll).viewport_from_layout()),
             )
             .into_any_element()
     }

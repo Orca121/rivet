@@ -286,23 +286,39 @@ impl TabGroupRenderer for Tabs {
             end.drop_panel(drag.clone(), None, true, window, cx);
         }));
         if matches!(active_kind, Some(WorkspacePanelKind::Project)) {
-            let refresh = self.root.clone();
+            let create = self.root.clone();
             let collapse = self.root.clone();
+            let expand = self.root.clone();
             let locate = self.root.clone();
-            if root.as_ref().is_some_and(|r| r.read(cx).project.file.is_some()) {
-                bar = bar.child(ui::action("locate-file", "icons/locate.svg", tr("project.locate"), false).on_click(
-                    move |_, window, cx| {
-                        let _ = locate.update(cx, |this, cx| this.locate_project_file(window, cx));
-                    },
-                ));
-            }
+            let linked = root.as_ref().is_some_and(|r| r.read(cx).project.file.is_some());
+            let new = shell::trigger("new-project-file", tr("project.new"))
+                .px_0()
+                .w(px(33.))
+                .h(px(26.))
+                .child(ui::icon("icons/add.svg"))
+                .child(ui::tinted_icon("icons/chevronDown.svg", 10., ui::palette().icon))
+                .dropdown_menu(move |mut menu, _, _| {
+                    for kind in [project_new::Kind::File, project_new::Kind::Directory, project_new::Kind::Scratch] {
+                        let owner = create.clone();
+                        menu = menu.item(Item::new(kind.title()).on_click(move |_, window, cx| {
+                            let _ = owner.update(cx, |this, cx| this.new_project_entry(kind, window, cx));
+                        }));
+                    }
+                    menu
+                });
             bar = bar
+                .child(new)
+                .child(div().h(px(18.)).w(px(1.)).bg(rgb(ui::border())))
                 .child(
-                    ui::action("refresh-project", "icons/refresh.svg", tr("refresh"), false).on_click(move |_, window, cx| {
-                        let _ = refresh.update(cx, |this, cx| {
-                            window.focus(&this.focus_handle, cx);
-                            this.refresh_project(cx)
-                        });
+                    ui::action("locate-file", "icons/locate.svg", tr("project.locate"), false)
+                        .when(!linked, |el| el.opacity(0.4))
+                        .on_click(move |_, window, cx| {
+                            let _ = locate.update(cx, |this, cx| this.locate_project_file(window, cx));
+                        }),
+                )
+                .child(
+                    ui::action("expand-project", "icons/expandAll.svg", tr("expand"), false).on_click(move |_, window, cx| {
+                        let _ = expand.update(cx, |this, cx| this.expand_project(window, cx));
                     }),
                 )
                 .child(
@@ -315,6 +331,8 @@ impl TabGroupRenderer for Tabs {
         let zoom_label = if group.is_zoomed() { tr("restore") } else { tr("maximize") };
         let owner = self.root.clone();
         let show_layout = matches!(active_kind, Some(WorkspacePanelKind::Log));
+        let project = matches!(active_kind, Some(WorkspacePanelKind::Project));
+        let commit = matches!(active_kind, Some(WorkspacePanelKind::Commit));
         let more = super::shell::trigger("tab-menu", tr("more"))
             .w(px(ui::log_row()))
             .px_0()
@@ -324,7 +342,25 @@ impl TabGroupRenderer for Tabs {
             let full = zoom.clone();
             let owner = owner.clone();
             let menu = menu.item(Item::new(zoom_label).on_click(move |_, window, cx| full.toggle_zoom(window, cx)));
-            if show_layout {
+            if project || commit {
+                let refresh = owner.clone();
+                menu.separator()
+                    .item(Item::new(tr("refresh")).on_click(move |_, window, cx| {
+                        let _ = refresh.update(cx, |this, cx| {
+                            window.focus(&this.focus_handle, cx);
+                            this.git.refresh();
+                            this.refresh_project(cx);
+                            cx.notify();
+                        });
+                    }))
+                    .item(
+                        Item::new(tr(if project { "project.options" } else { "settings" })).on_click(move |_, _, cx| {
+                            let _ = owner.update(cx, |this, cx| {
+                                this.open_settings(if project { "advanced" } else { "changelists" }, cx)
+                            });
+                        }),
+                    )
+            } else if show_layout {
                 menu.item(
                     Item::new(tr("log.editor"))
                         .checked(active_placement == Some(DockPlacement::Center))

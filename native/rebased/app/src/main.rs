@@ -49,6 +49,7 @@ use log_rows::LogTable;
 mod preferences;
 mod preview;
 mod project;
+mod project_new;
 mod settings_import;
 mod shell;
 mod skin;
@@ -607,6 +608,7 @@ impl Render for WorkspacePanel {
 struct RootView {
     surface: Surface,
     project: project::ProjectView,
+    new_entry: Option<project_new::Prompt>,
     session_marker: PathBuf,
     startup_note: Option<String>,
     log_layout: LogLayout,
@@ -2626,6 +2628,7 @@ impl RootView {
         let mut view = RootView {
             surface,
             project: project::ProjectView::default(),
+            new_entry: None,
             session_marker,
             startup_note,
             log_layout,
@@ -2926,6 +2929,13 @@ impl RootView {
     /// starts a new branch name. Settings use a separate modal key handler.
     /// Escape returns to the parent surface.
     fn handle_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.new_entry.is_some() {
+            if event.keystroke.key == "escape" {
+                self.cancel_project_entry(window, cx);
+                cx.stop_propagation();
+            }
+            return;
+        }
         if self.preferences.is_some() {
             self.settings_key(event, window, cx);
             return;
@@ -3608,6 +3618,9 @@ impl RootView {
         self.cancel_indexing();
         self.project = project::ProjectView::default();
         self.git = GitPanel::open(&path, "recent");
+        self.git.changes.directories = self.settings.preferences.group_changes;
+        self.git.changes.show_unversioned = self.settings.preferences.show_unversioned;
+        self.git.rebuild_change_tree();
         self.conflict_editor = None;
         self.commit_editor = None;
         self.git.set_indexing(self.settings.enable_indexing);
@@ -5926,6 +5939,7 @@ impl Render for RootView {
         self.sync_commit_editor(window, cx);
         self.sync_conflict_editor(window, cx);
         self.sync_preferences(os_dark, window, cx);
+        self.sync_new_entry(window, cx);
         if self.frame_log.is_some() && !self.frame_started {
             self.frame_started = true;
             self.schedule_frame(window, cx);
@@ -5960,7 +5974,8 @@ impl Render for RootView {
             .when(self.settings.preferences.show_status_bar, |root| {
                 root.child(self.shell_status_bar(cx))
             })
-            .when_some(self.preferences.as_ref(), |root, p| root.child(self.settings_overlay(p, cx)));
+            .when_some(self.preferences.as_ref(), |root, p| root.child(self.settings_overlay(p, cx)))
+            .when_some(self.new_entry.as_ref(), |root, p| root.child(self.project_entry_dialog(p, cx)));
         root
     }
 }
