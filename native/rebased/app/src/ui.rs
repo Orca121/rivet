@@ -159,6 +159,75 @@ impl Palette {
     };
 }
 
+thread_local! {
+    static STYLE: std::cell::RefCell<crate::colors::Style> =
+        std::cell::RefCell::new(crate::colors::Style::resolve(&rebased_core::Settings::default(),true));
+}
+pub fn set_style(style: crate::colors::Style) {
+    STYLE.with_borrow_mut(|s| *s = style);
+}
+pub fn font() -> SharedString {
+    STYLE.with_borrow(|s| {
+        if s.options.custom_font && !s.options.ui_font.is_empty() {
+            s.options.ui_font.clone().into()
+        } else {
+            FONT_UI.into()
+        }
+    })
+}
+pub fn body() -> f32 {
+    STYLE.with_borrow(|s| {
+        if s.options.custom_font {
+            s.options.ui_size as f32
+        } else {
+            metrics::BODY
+        }
+    })
+}
+pub fn small() -> f32 {
+    body() - metrics::BODY + metrics::SMALL
+}
+pub fn tree_row() -> f32 {
+    STYLE
+        .with_borrow(|s| if s.options.compact { 20. } else { metrics::TREE_ROW })
+        .max(body() + 6.)
+}
+pub fn log_row() -> f32 {
+    STYLE
+        .with_borrow(|s| if s.options.compact { 22. } else { metrics::LOG_ROW })
+        .max(body() + 6.)
+}
+pub fn editor_font() -> SharedString {
+    STYLE.with_borrow(|s| {
+        if s.options.editor_font.is_empty() {
+            FONT_MONO.into()
+        } else {
+            s.options.editor_font.clone().into()
+        }
+    })
+}
+pub fn editor_size() -> f32 {
+    STYLE.with_borrow(|s| s.options.editor_size as f32)
+}
+pub fn editor_height() -> f32 {
+    STYLE.with_borrow(|s| (s.options.editor_size as f32 * 1.35 * s.options.line_spacing as f32 / 10.).round())
+}
+pub fn editor() -> crate::colors::Editor {
+    STYLE.with_borrow(|s| s.editor)
+}
+pub fn source(text: String) -> gpui::StyledText {
+    STYLE.with_borrow(|s| crate::colors::source(text, s.editor, &s.options))
+}
+pub fn show_numbers() -> bool {
+    STYLE.with_borrow(|s| s.options.line_numbers)
+}
+pub fn highlight_line() -> bool {
+    STYLE.with_borrow(|s| s.options.highlight_line)
+}
+pub fn use_status_colors() -> bool {
+    STYLE.with_borrow(|s| s.options.show_file_colors)
+}
+
 static PALETTE: RwLock<Palette> = RwLock::new(Palette::DARK);
 
 /// Switch the process palette. The next render uses it.
@@ -238,16 +307,6 @@ pub fn success() -> u32 {
     palette().success
 }
 
-/// The current added line background.
-pub fn add_bg() -> u32 {
-    palette().add_bg
-}
-
-/// The current deleted line background.
-pub fn remove_bg() -> u32 {
-    palette().remove_bg
-}
-
 /// Embedded assets for `gpui::svg` and `gpui::img`.
 pub struct Assets;
 
@@ -311,7 +370,7 @@ pub fn interactive(id: impl Into<gpui::ElementId>) -> gpui::Stateful<Div> {
         .flex_none()
         .rounded(px(metrics::RADIUS))
         .cursor_pointer()
-        .text_size(px(metrics::BODY))
+        .text_size(px(body()))
         .border_1()
         .border_color(gpui::transparent_black())
         .hover(move |s| s.bg(rgb(p.hover)))
@@ -420,13 +479,16 @@ pub fn link() -> u32 {
     }
 }
 pub fn secondary() -> u32 {
-    if palette() == Palette::DARK {
+    if palette().bg == Palette::DARK.bg {
         0x6f737a
     } else {
         muted()
     }
 }
 pub fn status_color(entry: &rebased_core::StatusEntry) -> u32 {
+    if !use_status_colors() {
+        return fg();
+    }
     if entry.is_unmerged() {
         return error();
     }

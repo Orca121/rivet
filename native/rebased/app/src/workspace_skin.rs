@@ -77,8 +77,8 @@ impl Render for MovingTab {
             .rounded(px(m::RADIUS))
             .bg(rgb(ui::selection_dim()))
             .text_color(rgb(ui::fg()))
-            .font_family(ui::FONT_UI)
-            .text_size(px(m::BODY))
+            .font_family(ui::font())
+            .text_size(px(ui::body()))
             .child(self.0)
     }
 }
@@ -115,8 +115,8 @@ impl TabGroupRenderer for Tabs {
             .rounded(px(m::ISLAND))
             .overflow_hidden()
             .bg(rgb(ui::panel()))
-            .font_family(ui::FONT_UI)
-            .text_size(px(m::BODY))
+            .font_family(ui::font())
+            .text_size(px(ui::body()))
             .text_color(rgb(ui::fg()))
     }
 
@@ -316,7 +316,7 @@ impl TabGroupRenderer for Tabs {
         let owner = self.root.clone();
         let show_layout = matches!(active_kind, Some(WorkspacePanelKind::Log));
         let more = super::shell::trigger("tab-menu", tr("more"))
-            .w(px(m::LOG_ROW))
+            .w(px(ui::log_row()))
             .px_0()
             .child(ui::icon("icons/moreVertical.svg"));
         use gpui::component::menu::{DropdownMenu, PopupMenuItem as Item};

@@ -33,6 +33,7 @@ fn read_options(dir: &Path, current: &Settings) -> Result<(Settings, usize), &'s
     for (file, component) in [
         ("vcs.xml", "Vcs.Log.App.Settings"),
         ("laf.xml", "LafManager"),
+        ("colors.scheme.xml", "EditorColorsManager"),
         ("recentProjects.xml", "RecentProjectsManager"),
     ] {
         let xml = match fs::read_to_string(dir.join(file)) {
@@ -64,13 +65,33 @@ fn read_options(dir: &Path, current: &Settings) -> Result<(Settings, usize), &'s
                 let theme = laf
                     .and_then(|n| n.attribute("themeId").or_else(|| n.attribute("class-name")))
                     .unwrap_or_default();
-                next.theme = match (node.attribute("autodetect"), theme) {
-                    (Some("true"), _) => ThemeMode::System,
-                    (_, "Dark" | "Darcula" | "com.intellij.ide.ui.laf.darcula.DarculaLaf") => ThemeMode::Dark,
-                    (_, "Light" | "IntelliJ Light" | "com.intellij.ide.ui.laf.IntelliJLaf") => ThemeMode::Light,
-                    _ => continue,
+                let theme = match theme {
+                    "com.intellij.ide.ui.laf.darcula.DarculaLaf" => "Darcula",
+                    "IntelliJ Light" | "com.intellij.ide.ui.laf.IntelliJLaf" => "Light",
+                    other => other,
                 };
+                if colors::lookup(theme).is_some() {
+                    colors::select(&mut next, theme);
+                } else if node.attribute("autodetect") != Some("true") {
+                    continue;
+                }
+                if node.attribute("autodetect") == Some("true") {
+                    next.theme = ThemeMode::System;
+                }
                 changed += 1;
+            }
+            "colors.scheme.xml" => {
+                if let Some(name) = node
+                    .children()
+                    .find(|n| n.has_tag_name("global_color_scheme"))
+                    .and_then(|n| n.attribute("name"))
+                {
+                    let name = name.strip_prefix("_@user_").unwrap_or(name);
+                    if colors::schemes().any(|known| known == name) {
+                        next.preferences.color_scheme = name.into();
+                        changed += 1;
+                    }
+                }
             }
             _ => {
                 let Some(info) = node
@@ -118,16 +139,35 @@ fn migrate(dir: &Path, path: &Path, current: &Settings, undo: bool) -> Result<(S
     let previous = backup(path);
     let (next, note) = if undo {
         let data = fs::read_to_string(&previous).map_err(|_| text("failed"))?;
-        (Settings::parse(&data), text("restored").to_owned())
+        let restored = Settings::parse(&data);
+        if restored.schema_version != rebased_core::settings::SCHEMA_VERSION
+            || ![
+                "schema_version",
+                "theme",
+                "log_in_editor",
+                "enable_indexing",
+                "store_project_settings",
+            ]
+            .iter()
+            .all(|key| data.lines().any(|l| l.split_once('=').is_some_and(|(k, _)| k == *key)))
+        {
+            return Err(text("invalid"));
+        }
+        (restored, text("restored").to_owned())
     } else {
         let (next, count) = read_options(dir, current)?;
         if previous.exists() {
             return Err(text("failed"));
         }
-        current.save(&previous).map_err(|_| text("failed"))?;
+        current.backup_new(&previous).map_err(|_| text("failed"))?;
         (next, format!("{} ({count})", text("imported")))
     };
-    next.save(path).map_err(|_| text("failed"))?;
+    if next.save(path).is_err() {
+        if !undo {
+            let _ = fs::remove_file(&previous);
+        }
+        return Err(text("failed"));
+    }
     if undo {
         fs::remove_file(&previous).map_err(|_| text("failed"))?;
     }
@@ -182,6 +222,26 @@ mod tests {
         ));
         fs::create_dir(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn m5_import_theme_id_and_explicit_editor_scheme() {
+        let dir = fixture();
+        fs::write(
+            dir.join("laf.xml"),
+            r#"<application><component name="LafManager"><laf themeId="Islands Darcula"/></component></application>"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.join("colors.scheme.xml"),
+            r#"<application><component name="EditorColorsManager"><global_color_scheme name="_@user_Light"/></component></application>"#,
+        )
+        .unwrap();
+        let (s, n) = read_options(&dir, &Settings::default()).unwrap();
+        assert_eq!(n, 2);
+        assert_eq!(s.preferences.theme_id, "Islands Darcula");
+        assert_eq!(s.preferences.color_scheme, "Light");
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

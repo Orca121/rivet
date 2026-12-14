@@ -141,7 +141,7 @@ impl RootView {
                                 .aria_label(tr(title))
                                 .readonly(readonly)
                                 .font_family(ui::FONT_MONO)
-                                .text_size(px(ui::metrics::BODY))
+                                .text_size(px(ui::body()))
                                 .h(gpui::relative(1.)),
                         ),
                     ),

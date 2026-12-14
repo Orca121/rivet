@@ -11,8 +11,11 @@ use crate::ui;
 
 /// Install the IntelliJ palette for the given colour mode.
 pub fn install(cx: &mut App, dark: bool) {
+    apply(cx, dark, if dark { ui::Palette::DARK } else { ui::Palette::LIGHT });
+}
+
+pub fn apply(cx: &mut App, dark: bool, palette: ui::Palette) {
     Theme::change(if dark { ThemeMode::Dark } else { ThemeMode::Light }, None, cx);
-    let palette = if dark { ui::Palette::DARK } else { ui::Palette::LIGHT };
     ui::set_palette(palette);
     Theme::update(cx, |theme| {
         theme.colors.background = rgb(palette.bg).into();
@@ -62,10 +65,10 @@ pub fn install(cx: &mut App, dark: bool) {
         theme.colors.sidebar_border = rgb(palette.border).into();
         theme.colors.danger = rgb(palette.error).into();
         theme.colors.success = rgb(palette.success).into();
-        theme.font_family = ui::FONT_UI.into();
-        theme.font_size = px(ui::metrics::BODY);
-        theme.mono_font_family = ui::FONT_MONO.into();
-        theme.mono_font_size = px(ui::metrics::BODY);
+        theme.font_family = ui::font();
+        theme.font_size = px(ui::body());
+        theme.mono_font_family = ui::editor_font();
+        theme.mono_font_size = px(ui::editor_size());
         theme.radius = px(ui::metrics::RADIUS);
         theme.radius_lg = px(ui::metrics::ISLAND);
     });

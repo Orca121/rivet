@@ -30,6 +30,7 @@ use std::rc::Rc;
 use std::time::Instant;
 
 mod changes;
+mod colors;
 mod commit;
 mod commit_diff;
 mod conflict_editor;
@@ -628,7 +629,7 @@ struct RootView {
     detail_selected: Option<String>,
     log_speed_search: String,
     log_focused: bool,
-    kit_dark: Option<bool>,
+    style: Option<colors::Style>,
     log_table: Option<gpui::Entity<LogTable>>,
     log_show_refs: bool,
     workspace_dock: Option<gpui::Entity<DockArea>>,
@@ -2632,7 +2633,7 @@ impl RootView {
             detail_selected: None,
             log_speed_search: String::new(),
             log_focused: surface == Surface::CommitLog,
-            kit_dark: None,
+            style: None,
             log_table: None,
             log_show_refs: true,
             workspace_dock: None,
@@ -5993,14 +5994,11 @@ impl Focusable for RootView {
 
 impl Render for RootView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let dark = match self.settings.theme {
-            ThemeMode::System => matches!(window.appearance(), WindowAppearance::Dark | WindowAppearance::VibrantDark),
-            ThemeMode::Light => false,
-            ThemeMode::Dark => true,
-        };
-        if self.kit_dark != Some(dark) {
-            self.kit_dark = Some(dark);
-            skin::install(cx, dark);
+        let os_dark = matches!(window.appearance(), WindowAppearance::Dark | WindowAppearance::VibrantDark);
+        let style = colors::Style::resolve(&self.settings, os_dark);
+        if self.style.as_ref() != Some(&style) {
+            style.install(cx);
+            self.style = Some(style);
         }
         self.sync_log_controls(window, cx);
         self.sync_log_table(cx);
@@ -6021,8 +6019,8 @@ impl Render for RootView {
             .overflow_hidden()
             .bg(rgb(ui::chrome()))
             .text_color(rgb(ui::fg()))
-            .font_family(ui::FONT_UI)
-            .text_size(px(ui::metrics::BODY))
+            .font_family(ui::font())
+            .text_size(px(ui::body()))
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(|this, event, window, cx| this.handle_key(event, window, cx)))
             .child(self.shell_top_bar(window, cx))

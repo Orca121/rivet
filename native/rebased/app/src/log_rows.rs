@@ -9,7 +9,7 @@ use gpui::{
     fill, AnyElement, ClipboardItem,
 };
 use rebased_core::{LogReference, ReferenceKind};
-use ui::{message as tr, metrics as m};
+use ui::message as tr;
 
 pub(super) struct LogTable {
     pub(super) total: usize,
@@ -91,7 +91,7 @@ fn graph_canvas(row: GraphRow, head: bool, continuation: bool) -> impl IntoEleme
         },
     )
     .w(px(width))
-    .h(px(m::LOG_ROW))
+    .h(px(ui::log_row()))
     .flex_none()
 }
 
@@ -120,7 +120,7 @@ impl LogTable {
         let p = ui::palette();
         let mut row = div()
             .id(("git-log", global))
-            .h(px(m::LOG_ROW))
+            .h(px(ui::log_row()))
             .w_full()
             .min_w_0()
             .overflow_hidden()
@@ -128,7 +128,7 @@ impl LogTable {
             .items_center()
             .pl(px(5.0))
             .pr(px(5.0))
-            .text_size(px(m::BODY))
+            .text_size(px(ui::body()))
             .text_color(rgb(p.fg))
             .rounded(px(4.0))
             .when(selected, |el| el.bg(rgb(if self.focused { p.selection } else { p.inactive })))
@@ -162,7 +162,7 @@ impl LogTable {
                                 .ml(px(3.0))
                                 .max_w(px(110.0))
                                 .truncate()
-                                .text_size(px(m::SMALL))
+                                .text_size(px(ui::small()))
                                 .text_color(rgb(p.muted))
                                 .child(reference.name.clone()),
                         )
@@ -245,7 +245,7 @@ impl LogTable {
 }
 
 fn placeholder() -> AnyElement {
-    div().h(px(m::LOG_ROW)).w_full().into_any_element()
+    div().h(px(ui::log_row())).w_full().into_any_element()
 }
 
 pub(super) fn author_width(commits: &[CommitSummary]) -> f32 {

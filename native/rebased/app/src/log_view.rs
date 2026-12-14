@@ -357,13 +357,13 @@ impl RootView {
         let text = title.unwrap_or_else(|| filter.title().into());
         shell::trigger(filter.title(), filter.title())
             .px(px(3.0))
-            .h(px(m::LOG_ROW))
+            .h(px(ui::log_row()))
             .child(
                 div()
                     .flex()
                     .items_center()
                     .gap_1()
-                    .text_size(px(m::BODY))
+                    .text_size(px(ui::body()))
                     .text_color(rgb(if active { ui::fg() } else { ui::muted() }))
                     .child(div().max_w(px(100.0)).truncate().child(text))
                     .child(ui::tinted_icon("icons/chevronDown.svg", 12.0, ui::palette().icon)),
@@ -483,7 +483,7 @@ impl RootView {
                 .suffix(suffix)
                 .cleanable(true)
                 .h(px(m::CONTROL))
-                .text_size(px(m::BODY))
+                .text_size(px(ui::body()))
                 .bg(rgb(ui::panel())),
         );
         let mut bar = div()
@@ -593,7 +593,7 @@ impl RootView {
                 ui::interactive("log-head")
                     .w_full()
                     .justify_start()
-                    .h(px(m::TREE_ROW))
+                    .h(px(ui::tree_row()))
                     .px_1()
                     .gap_1()
                     .child(ui::icon("icons/branch.svg"))
@@ -623,7 +623,7 @@ impl RootView {
                 ui::interactive(key)
                     .w_full()
                     .justify_start()
-                    .h(px(m::TREE_ROW))
+                    .h(px(ui::tree_row()))
                     .gap_1()
                     .child(ui::icon(if closed {
                         "icons/chevronRight.svg"
@@ -653,7 +653,7 @@ impl RootView {
                 let change = owner.clone();
                 let toggle = choice.clone();
                 let row = ui::interactive(reference.refname.clone())
-                    .h(px(m::TREE_ROW))
+                    .h(px(ui::tree_row()))
                     .w_full()
                     .justify_start()
                     .gap_1()

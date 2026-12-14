@@ -75,19 +75,21 @@ pub(super) fn side_by_side_rows(page: &RowPage) -> Vec<SideRow> {
 
 fn gutter(number: Option<usize>) -> impl IntoElement {
     div()
-        .w(px(62.))
+        .w(px(if ui::show_numbers() { 62. } else { 0. }))
+        .overflow_hidden()
+        .bg(rgb(ui::editor().gutter))
         .flex_none()
         .pr_2()
         .text_right()
-        .text_color(rgb(ui::muted()))
+        .text_color(rgb(ui::editor().numbers))
         .child(number.map(|n| n.to_string()).unwrap_or_default())
 }
 
 fn code(text: &str, changed: bool, added: bool) -> impl IntoElement {
     let bg = match (changed, added) {
-        (false, _) => ui::bg(),
-        (true, true) => ui::add_bg(),
-        (true, false) => ui::remove_bg(),
+        (false, _) => ui::editor().bg,
+        (true, true) => ui::editor().added,
+        (true, false) => ui::editor().removed,
     };
     div()
         .flex_1()
@@ -96,20 +98,21 @@ fn code(text: &str, changed: bool, added: bool) -> impl IntoElement {
         .whitespace_nowrap()
         .px_2()
         .bg(rgb(bg))
-        .child(text.to_owned())
+        .child(ui::source(text.to_owned()))
 }
 
 pub(super) fn render_row(row: &SideRow, unified: bool) -> impl IntoElement {
     let line = div()
         .flex()
         .w_full()
-        .h(px(22.))
-        .line_height(px(22.))
+        .h(px(ui::editor_height()))
+        .line_height(px(ui::editor_height()))
         .items_center()
         .overflow_hidden()
-        .font_family(ui::FONT_MONO)
-        .text_size(px(metrics::BODY))
-        .bg(rgb(ui::panel()));
+        .font_family(ui::editor_font())
+        .text_size(px(ui::editor_size()))
+        .text_color(rgb(ui::editor().fg))
+        .bg(rgb(ui::editor().bg));
     if row.old_no.is_none() && row.new_no.is_none() {
         return line
             .px_3()
@@ -239,7 +242,7 @@ impl RootView {
             .flex_col()
             .size_full()
             .min_w_0()
-            .text_size(px(metrics::BODY))
+            .text_size(px(ui::body()))
             .bg(rgb(ui::bg()))
             .child(toolbar);
         if let Some(detail) = &self.git.detail {

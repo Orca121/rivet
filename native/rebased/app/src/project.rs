@@ -349,7 +349,7 @@ impl RootView {
 
     fn project_row(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
         let Some(entry) = self.project.tree.rows.get(index) else {
-            return div().h(px(m::TREE_ROW)).into_any_element();
+            return div().h(px(ui::tree_row())).into_any_element();
         };
         let path = &entry.path;
         let root = path.as_os_str().is_empty();
@@ -402,14 +402,14 @@ impl RootView {
             .id(("project-row", index))
             .flex()
             .items_center()
-            .h(px(m::TREE_ROW))
+            .h(px(ui::tree_row()))
             .w_full()
             .rounded(px(4.))
             .pl(px(depth as f32 * 19.))
             .pr_1()
             .gap_0()
             .overflow_hidden()
-            .text_size(px(m::BODY))
+            .text_size(px(ui::body()))
             .text_color(rgb(color))
             .when(selected, |el| {
                 el.bg(rgb(if self.surface == Surface::Project {
@@ -440,7 +440,7 @@ impl RootView {
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .text_size(px(m::SMALL))
+                        .text_size(px(ui::small()))
                         .text_color(rgb(p.muted))
                         .ml(px(6.))
                         .text_color(rgb(ui::secondary()))
@@ -533,8 +533,8 @@ impl RootView {
             .pt(px(4.))
             .px(px(12.))
             .bg(rgb(ui::panel()))
-            .font_family(ui::FONT_UI)
-            .text_size(px(m::BODY))
+            .font_family(ui::font())
+            .text_size(px(ui::body()))
             .when(!view.query.is_empty(), |el| {
                 let found = find_name(&view.tree, view.selected, &view.query, true).is_some();
                 el.child(
@@ -673,8 +673,8 @@ impl RootView {
             .min_h_0()
             .min_w_0()
             .bg(rgb(p.bg))
-            .font_family(ui::FONT_UI)
-            .text_size(px(m::BODY))
+            .font_family(ui::font())
+            .text_size(px(ui::body()))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, window, cx| {
@@ -692,7 +692,8 @@ impl RootView {
             Some(Ok(Preview::Other)) => tr("project.not.regular").to_owned(),
             Some(Ok(Preview::Text { file, truncated })) => {
                 let count = file.line_count();
-                let gutter = ((count.to_string().len() + 2) as f32 * 9.).max(48.);
+                let e = ui::editor();
+                let gutter = ((count.to_string().len() + 2) as f32 * ui::editor_size() * 0.66).max(48.);
                 let list = uniform_list(
                     "project-source",
                     count,
@@ -704,27 +705,30 @@ impl RootView {
                             .filter(|&i| i < file.line_count())
                             .map(|i| {
                                 let line = file.line(i);
-                                let text = line.chars().take(4096).collect::<String>().replace('\t', "    ");
+                                let text = ui::source(line.chars().take(4096).collect::<String>());
                                 div()
                                     .id(("project-line", i))
                                     .w_full()
                                     .flex()
                                     .items_center()
-                                    .h(px(21.))
+                                    .h(px(ui::editor_height()))
                                     .whitespace_nowrap()
-                                    .font_family(ui::FONT_MONO)
-                                    .text_size(px(m::BODY))
-                                    .text_color(rgb(p.fg))
-                                    .when(i == this.project.line, |el| el.bg(rgb(p.hover)))
-                                    .child(
-                                        div()
-                                            .w(px(gutter))
-                                            .flex_none()
-                                            .pr(px(12.))
-                                            .text_right()
-                                            .text_color(rgb(p.muted))
-                                            .child((i + 1).to_string()),
-                                    )
+                                    .font_family(ui::editor_font())
+                                    .text_size(px(ui::editor_size()))
+                                    .text_color(rgb(e.fg))
+                                    .when(i == this.project.line && ui::highlight_line(), |el| el.bg(rgb(e.current)))
+                                    .when(ui::show_numbers(), |el| {
+                                        el.child(
+                                            div()
+                                                .w(px(gutter))
+                                                .flex_none()
+                                                .pr(px(12.))
+                                                .text_right()
+                                                .bg(rgb(e.gutter))
+                                                .text_color(rgb(if i == this.project.line { e.active_number } else { e.numbers }))
+                                                .child((i + 1).to_string()),
+                                        )
+                                    })
                                     .child(div().flex_none().child(text))
                                     .when(line.chars().nth(4096).is_some(), |el| el.child("…"))
                                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -750,7 +754,7 @@ impl RootView {
                             .gap_2()
                             .px_3()
                             .text_color(rgb(p.muted))
-                            .text_size(px(m::SMALL))
+                            .text_size(px(ui::small()))
                             .child(div().flex_1().truncate().child(path))
                             .when(*truncated, |el| el.child(tr("project.truncated")))
                             .child(tr("project.read.only")),
@@ -760,6 +764,7 @@ impl RootView {
                             .relative()
                             .flex_1()
                             .min_h_0()
+                            .bg(rgb(e.bg))
                             .child(list)
                             .child(Scrollbar::vertical(&view.lines).viewport_from_layout()),
                     )

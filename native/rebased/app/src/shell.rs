@@ -24,7 +24,7 @@ pub(super) fn trigger(id: impl Into<ElementId>, tip: &'static str) -> Button {
         .h(px(m::CONTROL))
         .px(px(6.0))
         .rounded(px(m::RADIUS))
-        .text_size(px(m::BODY))
+        .text_size(px(ui::body()))
         .tooltip(tip)
 }
 
@@ -148,7 +148,7 @@ impl RootView {
             .flex()
             .items_center()
             .justify_center()
-            .text_size(px(m::SMALL))
+            .text_size(px(ui::small()))
             .text_color(rgb(0xffffff))
             .bg(rgb(0x3a9870))
             .child(project_initials(&project));
@@ -437,11 +437,11 @@ impl RootView {
             .px_2()
             .gap_2()
             .bg(rgb(ui::chrome()))
-            .text_size(px(m::SMALL))
+            .text_size(px(ui::small()))
             .text_color(rgb(ui::muted()))
             .child(
                 ui::interactive("status-path")
-                    .h(px(m::TREE_ROW))
+                    .h(px(ui::tree_row()))
                     .px(px(4.0))
                     .gap_1()
                     .child(ui::icon("icons/branch.svg"))

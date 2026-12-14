@@ -28,11 +28,11 @@ impl RootView {
         ui::interactive(format!("log-file-{path}"))
             .justify_start()
             .w_full()
-            .h(px(m::TREE_ROW))
+            .h(px(ui::tree_row()))
             .gap(px(5.0))
             .pl(px(4.0 + 16.0 * depth as f32))
             .pr_1()
-            .text_size(px(m::BODY))
+            .text_size(px(ui::body()))
             .when(selected, |el| el.bg(rgb(ui::selection())))
             .when(!folder, |el| {
                 el.text_color(rgb(if ui::palette() == ui::Palette::DARK { 0x69a6fa } else { 0x185dcc }))
@@ -172,7 +172,7 @@ impl RootView {
         let root = ui::interactive("log-file-root")
             .justify_start()
             .w_full()
-            .h(px(m::TREE_ROW))
+            .h(px(ui::tree_row()))
             .gap_2()
             .pl_1()
             .child(ui::icon(if ui.files_open {
@@ -221,7 +221,7 @@ impl RootView {
             .gap(px(9.0))
             .p(px(13.0))
             .overflow_y_scroll()
-            .text_size(px(m::BODY))
+            .text_size(px(ui::body()))
             .text_color(rgb(ui::fg()));
         if self.git.selected_commits.len() > 1 {
             let count = self.git.selected_commits.len();

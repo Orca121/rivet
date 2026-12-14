@@ -209,8 +209,8 @@ impl RootView {
                 Textarea::new(&editor.state)
                     .aria_label(label("message"))
                     .h(px(self.message_height))
-                    .font_family(ui::FONT_MONO)
-                    .text_size(px(13.))
+                    .font_family(ui::editor_font())
+                    .text_size(px(ui::editor_size()))
                     .bg(rgb(ui::panel())),
             );
         }

@@ -8,7 +8,7 @@ use gpui::{
     },
     AnyElement, ClipboardItem,
 };
-use ui::{message as tr, metrics as m};
+use ui::message as tr;
 
 pub(super) struct ChangeList {
     open: [bool; 2],
@@ -275,7 +275,7 @@ impl RootView {
 
     fn change_row(&self, pos: usize, cx: &mut Context<Self>) -> AnyElement {
         let Some(node) = self.git.change_node(pos) else {
-            return div().h(px(m::TREE_ROW)).into_any_element();
+            return div().h(px(ui::tree_row())).into_any_element();
         };
         let p = ui::palette();
         let members = self.git.members(&node);
@@ -319,7 +319,7 @@ impl RootView {
         };
         let row = div()
             .id(("commit-row", pos))
-            .h(px(m::TREE_ROW))
+            .h(px(ui::tree_row()))
             .w_full()
             .flex()
             .items_center()
@@ -327,7 +327,7 @@ impl RootView {
             .overflow_hidden()
             .pl(px(19. * depth as f32))
             .pr(px(4.))
-            .text_size(px(m::BODY))
+            .text_size(px(ui::body()))
             .text_color(rgb(color))
             .when(selected, |el| el.bg(rgb(if active { p.selection } else { p.inactive })))
             .when(!selected, |el| el.hover(move |s| s.bg(rgb(p.hover))))
@@ -600,8 +600,8 @@ impl RootView {
             .min_w_0()
             .overflow_hidden()
             .bg(rgb(ui::panel()))
-            .font_family(ui::FONT_UI)
-            .text_size(px(m::BODY))
+            .font_family(ui::font())
+            .text_size(px(ui::body()))
             .text_color(rgb(ui::fg()))
             .child(self.changes_toolbar(cx))
             .child(
