@@ -139,7 +139,31 @@ pub(super) struct MessageEditor {
     _changes: Subscription,
 }
 
+pub(super) fn inspection(message: &str, o: &rebased_core::settings::Preferences) -> Option<&'static str> {
+    let mut lines = message.lines();
+    if o.check_subject && lines.next().unwrap_or_default().chars().count() > o.subject_limit as usize {
+        return Some(preferences::tr("inspectionSubject"));
+    }
+    let mut body = message.lines().skip(1).peekable();
+    if o.check_blank && body.peek().is_some_and(|line| !line.trim().is_empty()) {
+        return Some(preferences::tr("inspectionBlank"));
+    }
+    if o.check_body && body.any(|line| line.chars().count() > o.body_limit as usize) {
+        return Some(preferences::tr("inspectionBody"));
+    }
+    None
+}
 impl RootView {
+    pub(super) fn submit_commit(&mut self, push: bool) {
+        if self.preferences.is_some() {
+            return;
+        }
+        let keep = (!self.settings.preferences.clear_initial && self.git.amend.is_none()).then(|| self.git.write_message.clone());
+        self.git.submit_index(push);
+        if let Some(text) = keep.filter(|_| self.git.write_message.is_empty()) {
+            self.git.write_message = text;
+        }
+    }
     pub(super) fn open_commit_editor(&mut self, cx: &mut Context<Self>) {
         self.set_surface(Surface::Status, cx);
         self.focus_commit = true;
@@ -168,13 +192,19 @@ impl RootView {
                     .default_value(draft)
             });
             let changes = cx.subscribe(&state, |this, state, event: &InputEvent, cx| match event {
-                InputEvent::Change => this.git.write_message = state.read(cx).value().to_string(),
+                InputEvent::Change => {
+                    this.git.write_message = state.read(cx).value().to_string();
+                    let o = &this.settings.preferences;
+                    if o.check_subject || o.check_body || o.check_blank {
+                        cx.notify();
+                    }
+                }
                 InputEvent::PressEnter {
                     secondary: true,
                     shift: false,
                 } => {
                     this.git.write_message = state.read(cx).value().to_string();
-                    this.git.submit_index(false);
+                    this.submit_commit(false);
                     this.focus_commit = true;
                     cx.notify();
                 }
@@ -351,6 +381,20 @@ mod tests {
         panel
     }
 
+    #[test]
+    fn m5_commit_inspections_respect_individual_flags_and_unicode() {
+        let mut o = rebased_core::settings::Preferences::default();
+        assert_eq!(inspection("hello\nbody", &o), None);
+        o.check_blank = true;
+        assert_eq!(inspection("hello\nbody", &o), Some(preferences::tr("inspectionBlank")));
+        o.check_subject = true;
+        o.subject_limit = 2;
+        assert_eq!(inspection("中文\n\nbody", &o), None);
+        assert_eq!(inspection("中文!\n\nbody", &o), Some(preferences::tr("inspectionSubject")));
+        o.check_body = true;
+        o.body_limit = 3;
+        assert_eq!(inspection("ok\n\nbody", &o), Some(preferences::tr("inspectionBody")));
+    }
     #[test]
     fn m3_cancel_amend_restores_draft_and_failed_commit_never_prepares_push() {
         let mut panel = fixture();

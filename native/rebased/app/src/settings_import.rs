@@ -188,16 +188,10 @@ impl RootView {
         };
         self.settings_note = Some(match result {
             Ok((settings, note)) => {
-                if self.settings.enable_indexing != settings.enable_indexing {
-                    self.cancel_indexing();
-                    self.git.set_indexing(settings.enable_indexing);
+                self.accept_settings(settings, cx);
+                if let Some(dialog) = &mut self.preferences {
+                    dialog.draft = self.settings.clone();
                 }
-                self.settings = settings;
-                self.log_layout = if self.settings.log_in_editor {
-                    LogLayout::EditorArea
-                } else {
-                    LogLayout::ToolWindow
-                };
                 note
             }
             Err(note) => note.to_owned(),

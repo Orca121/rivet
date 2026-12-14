@@ -330,7 +330,7 @@ impl TabGroupRenderer for Tabs {
                         .checked(active_placement == Some(DockPlacement::Center))
                         .on_click(move |_, _, cx| {
                             let _ = owner.update(cx, |this, cx| {
-                                this.toggle_setting(0, cx);
+                                this.toggle_log_placement(cx);
                                 this.set_surface(Surface::CommitLog, cx);
                             });
                         }),

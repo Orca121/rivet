@@ -30,6 +30,7 @@ pub(super) struct LogTable {
     focused: bool,
     pub(super) author_width: f32,
     show_refs: bool,
+    columns: [bool; 3],
 }
 
 fn graph_width(row: &GraphRow) -> f32 {
@@ -198,17 +199,31 @@ impl LogTable {
         let hash = commit.oid.clone();
         let subject = commit.subject.clone();
         let author = commit.author_name.clone();
-        row.child(
-            div()
-                .id(("author", global))
-                .flex_none()
-                .w(px(self.author_width))
-                .pr(px(8.0))
-                .truncate()
-                .child(author.clone())
-                .tooltip(move |window, cx| Tooltip::new(author.clone()).build(window, cx)),
-        )
-        .child(div().w(px(116.0)).flex_none().truncate().child(commit.local_time.clone()))
+        row.when(self.columns[0], |row| {
+            row.child(
+                div()
+                    .id(("author", global))
+                    .flex_none()
+                    .w(px(self.author_width))
+                    .pr(px(8.0))
+                    .truncate()
+                    .child(author.clone())
+                    .tooltip(move |window, cx| Tooltip::new(author.clone()).build(window, cx)),
+            )
+        })
+        .when(self.columns[1], |row| {
+            row.child(div().w(px(116.0)).flex_none().truncate().child(commit.local_time.clone()))
+        })
+        .when(self.columns[2], |row| {
+            row.child(
+                div()
+                    .w(px(78.))
+                    .flex_none()
+                    .truncate()
+                    .font_family(ui::FONT_MONO)
+                    .child(hash.chars().take(8).collect::<String>()),
+            )
+        })
         .on_mouse_down(MouseButton::Left, choose.clone())
         .on_mouse_down(MouseButton::Right, choose)
         .on_click(move |event, window, cx| {
@@ -300,14 +315,21 @@ impl RootView {
             .map(|b| b.oid.as_str())
             .unwrap_or_default();
         let show_refs = self.log_show_refs;
+        let o = &self.settings.preferences;
+        let columns = [o.log_author, o.log_date, o.log_hash];
         if let Some(table) = &self.log_table {
             let page = table.read(cx);
             if page.revision == self.git.log_revision && page.head_oid == head && std::sync::Arc::ptr_eq(&self.git.log_refs, &page.refs) {
-                if page.selected != self.git.selected_commits || page.focused != focused || page.show_refs != show_refs {
+                if page.selected != self.git.selected_commits
+                    || page.focused != focused
+                    || page.show_refs != show_refs
+                    || page.columns != columns
+                {
                     table.update(cx, |page, cx| {
                         page.selected.clone_from(&self.git.selected_commits);
                         page.focused = focused;
                         page.show_refs = show_refs;
+                        page.columns = columns;
                         cx.notify();
                     });
                 }
@@ -338,6 +360,7 @@ impl RootView {
             log_start: self.git.log_start,
             vertical_scroll_handle: UniformListScrollHandle::new(),
             author_width: author_width(&self.git.commits),
+            columns,
             head_oid: head.to_string(),
             refs: self.git.log_refs.clone(),
             labels,

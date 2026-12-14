@@ -194,19 +194,22 @@ impl RootView {
         self.focus_change(index, window, cx);
         let Some(node) = self.git.change_node(index) else { return };
         if let Some(i) = node.file() {
-            let entry = &self.git.status[i];
-            let path = entry.path.clone();
-            if entry.is_unmerged() {
-                self.open_conflict_path(path, cx);
-            } else if entry.index == '?' {
-                self.open_project_file(path.into(), window, cx);
-            } else {
-                self.open_change_diff(path, window, cx);
-            }
+            self.open_change(i, window, cx);
         } else {
             self.git.toggle_node(&node);
         }
         cx.notify();
+    }
+    fn open_change(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(entry) = self.git.status.get(index) else { return };
+        let path = entry.path.clone();
+        if entry.is_unmerged() {
+            self.open_conflict_path(path, cx);
+        } else if entry.index == '?' {
+            self.open_project_file(path.into(), window, cx);
+        } else {
+            self.open_change_diff(path, window, cx);
+        }
     }
     pub(super) fn changes_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.surface != Surface::Status
@@ -218,6 +221,14 @@ impl RootView {
         }
         let key = event.keystroke.key.as_str();
         let mods = event.keystroke.modifiers;
+        if mods.secondary(cx) && key == "d" {
+            if let Some(node) = self.git.change_node(self.git.changes.cursor) {
+                if let Some(index) = self.git.members(&node).first().copied() {
+                    self.open_change(index, window, cx);
+                }
+            }
+            return true;
+        }
         if mods.alt || mods.platform || mods.control {
             return false;
         }
@@ -512,15 +523,7 @@ impl RootView {
                     let row = this.git.changes.cursor;
                     if let Some(node) = this.git.change_node(row) {
                         if let Some(index) = this.git.members(&node).first().copied() {
-                            let entry = &this.git.status[index];
-                            let path = entry.path.clone();
-                            if entry.is_unmerged() {
-                                this.open_conflict_path(path, cx);
-                            } else if entry.index == '?' {
-                                this.open_project_file(path.into(), window, cx);
-                            } else {
-                                this.open_change_diff(path, window, cx);
-                            }
+                            this.open_change(index, window, cx);
                         }
                     }
                 })),
@@ -603,7 +606,7 @@ impl RootView {
             .font_family(ui::font())
             .text_size(px(ui::body()))
             .text_color(rgb(ui::fg()))
-            .child(self.changes_toolbar(cx))
+            .when(self.settings.preferences.show_toolbars, |el| el.child(self.changes_toolbar(cx)))
             .child(
                 div()
                     .relative()
@@ -640,6 +643,20 @@ impl RootView {
                     .child(history),
             )
             .child(self.commit_message_field(cx))
+            .when_some(
+                commit::inspection(&self.git.write_message, &self.settings.preferences),
+                |el, issue| {
+                    el.child(
+                        div()
+                            .mx(px(12.))
+                            .mb(px(6.))
+                            .text_size(px(ui::small()))
+                            .text_color(rgb(if ui::is_dark() { 0xe4b668 } else { 0x996700 }))
+                            .truncate()
+                            .child(issue),
+                    )
+                },
+            )
             .when(remote, |el| el.child(self.remote_controls(cx)))
             .when(!remote, |el| {
                 el.child(
@@ -663,7 +680,7 @@ impl RootView {
                             .rounded(px(4.))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.input = None;
-                                this.git.submit_index(false);
+                                this.submit_commit(false);
                                 cx.notify();
                             })),
                         )
@@ -679,14 +696,14 @@ impl RootView {
                             .rounded(px(4.))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.input = None;
-                                this.git.submit_index(true);
+                                this.submit_commit(true);
                                 cx.notify();
                             })),
                         )
                         .child(div().flex_1())
                         .child(
                             ui::action("commit-settings", "icons/settings.svg", tr("settings"), false)
-                                .on_click(cx.listener(|this, _, _, cx| this.set_surface(Surface::Settings, cx))),
+                                .on_click(cx.listener(|this, _, _, cx| this.open_settings("commit", cx))),
                         ),
                 )
             })

@@ -46,6 +46,7 @@ use log_selection::Rows;
 mod log_view;
 mod log_viewport;
 use log_rows::LogTable;
+mod preferences;
 mod preview;
 mod project;
 mod settings_import;
@@ -618,7 +619,7 @@ struct RootView {
     git: GitPanel,
     settings: Settings,
     settings_path: PathBuf,
-    settings_selected: usize,
+    preferences: Option<preferences::Dialog>,
     settings_note: Option<String>,
     import_backup: bool,
     log_detail_width: f32,
@@ -2571,6 +2572,7 @@ impl RootView {
     fn new(session_marker: PathBuf, startup_note: Option<String>, restore_recent: bool, cx: &mut Context<Self>) -> Self {
         let settings_path = default_path();
         let mut settings = Settings::load(&settings_path);
+        let mut settings_note = None;
         let cli = std::env::args().nth(1);
         let env_repo = std::env::var("REBASED_REPO").ok();
         let cwd = std::env::current_dir().ok();
@@ -2587,7 +2589,7 @@ impl RootView {
         let (mut git, surface) = match resolved {
             Some(path) => {
                 settings.push_recent(path.clone());
-                settings.save(&settings_path).ok();
+                settings_note = settings.save(&settings_path).err();
                 (GitPanel::open(&path, "repository"), Surface::Status)
             }
             None => (GitPanel::empty(), Surface::Welcome),
@@ -2607,6 +2609,20 @@ impl RootView {
             _ => surface,
         };
 
+        let preferences = (surface == Surface::Settings).then(|| preferences::Dialog::new(&settings, "appearance"));
+        let surface = if preferences.is_some() {
+            if git.session.is_some() {
+                Surface::Status
+            } else {
+                Surface::Welcome
+            }
+        } else {
+            surface
+        };
+        let log_show_refs = settings.preferences.log_refs;
+        git.changes.directories = settings.preferences.group_changes;
+        git.changes.show_unversioned = settings.preferences.show_unversioned;
+        git.rebuild_change_tree();
         let mut view = RootView {
             surface,
             project: project::ProjectView::default(),
@@ -2622,9 +2638,9 @@ impl RootView {
             git,
             settings,
             import_backup: settings_path.with_extension("before-import.txt").exists(),
-            settings_note: None,
+            settings_note,
             settings_path,
-            settings_selected: 0,
+            preferences,
             log_detail_width: 394.0,
             branch_width: 210.,
             message_height: 212.,
@@ -2635,7 +2651,7 @@ impl RootView {
             log_focused: surface == Surface::CommitLog,
             style: None,
             log_table: None,
-            log_show_refs: true,
+            log_show_refs,
             workspace_dock: None,
             workspace: None,
             diff_open: false,
@@ -2821,6 +2837,10 @@ impl RootView {
     }
 
     fn set_surface(&mut self, surface: Surface, cx: &mut Context<Self>) {
+        if surface == Surface::Settings {
+            self.open_settings("appearance", cx);
+            return;
+        }
         if surface == Surface::Merge {
             self.merge_return = if self.surface == Surface::WriteMerge {
                 Surface::WriteMerge
@@ -2903,9 +2923,18 @@ impl RootView {
     /// (write), `5` Merge (git), `6` Commit, `7` Branches, `8` Credentials,
     /// `9` Settings. Tab cycles the repository surfaces. Up/Down or `k`/`j`
     /// move the selection. Enter opens the selected item. On Branches, `n`
-    /// starts a new branch name. On Settings, Space toggles the selected row.
+    /// starts a new branch name. Settings use a separate modal key handler.
     /// Escape returns to the parent surface.
     fn handle_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.preferences.is_some() {
+            self.settings_key(event, window, cx);
+            return;
+        }
+        if event.keystroke.modifiers.alt && event.keystroke.modifiers.control && event.keystroke.key == "s" {
+            self.open_settings("appearance", cx);
+            cx.stop_propagation();
+            return;
+        }
         if self.surface == Surface::Merge && self.git.session.is_some() {
             if event.keystroke.key == "escape" {
                 self.cancel_conflict(window, cx);
@@ -3166,7 +3195,7 @@ impl RootView {
                     cx.notify();
                 }
                 Surface::Branches => self.switch_selected_branch(cx),
-                Surface::Settings => self.toggle_setting(self.settings_selected, cx),
+                Surface::Settings => self.open_settings("appearance", cx),
                 Surface::Stash => {
                     self.git.pop_selected_stash();
                     cx.notify();
@@ -3335,7 +3364,6 @@ impl RootView {
                 self.git.delete_selected_tag();
                 cx.notify();
             }
-            "space" if self.surface == Surface::Settings => self.toggle_setting(self.settings_selected, cx),
             "s" if self.surface == Surface::Status => {
                 self.git.stage_selected();
                 cx.notify();
@@ -3345,7 +3373,7 @@ impl RootView {
                 cx.notify();
             }
             "c" if self.surface == Surface::Status => {
-                self.git.submit_index(false);
+                self.submit_commit(false);
                 cx.notify();
             }
             "a" if self.surface == Surface::WriteMerge => {
@@ -3587,7 +3615,7 @@ impl RootView {
         self.diff_open = false;
         self.log_ui = None;
         self.settings.push_recent(path);
-        let _ = self.settings.save(&self.settings_path);
+        self.settings_note = self.settings.save(&self.settings_path).err();
         self.set_surface(Surface::Status, cx);
     }
 
@@ -3742,32 +3770,6 @@ impl RootView {
             )
     }
 
-    /// Toggle one MVP setting and save the file.
-    fn toggle_setting(&mut self, index: usize, cx: &mut Context<Self>) {
-        match index {
-            0 => {
-                self.log_ui = None;
-                self.settings.log_in_editor = !self.settings.log_in_editor;
-                self.log_layout = if self.settings.log_in_editor {
-                    LogLayout::EditorArea
-                } else {
-                    LogLayout::ToolWindow
-                };
-            }
-            1 => self.settings.store_project_settings = !self.settings.store_project_settings,
-            2 => {
-                self.cancel_indexing();
-                self.settings.enable_indexing = !self.settings.enable_indexing;
-                self.git.set_indexing(self.settings.enable_indexing);
-            }
-            3 => self.settings.theme = self.settings.theme.next(),
-            4 => return self.import_settings(cx),
-            _ => {}
-        }
-        let _ = self.settings.save(&self.settings_path);
-        cx.notify();
-    }
-
     fn schedule_frame(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         cx.on_next_frame(window, |this, window, cx| this.record_frame(window, cx));
     }
@@ -3844,11 +3846,6 @@ impl RootView {
                 }
                 let current = self.welcome_selected as isize;
                 self.welcome_selected = (current + delta).clamp(0, self.settings.recent.len() as isize - 1) as usize;
-                cx.notify();
-            }
-            Surface::Settings => {
-                let current = self.settings_selected as isize;
-                self.settings_selected = (current + delta).clamp(0, 4) as usize;
                 cx.notify();
             }
             Surface::Stash => {
@@ -3985,10 +3982,6 @@ impl RootView {
                     return;
                 }
                 self.welcome_selected = if to_end { self.settings.recent.len() - 1 } else { 0 };
-                cx.notify();
-            }
-            Surface::Settings => {
-                self.settings_selected = if to_end { 4 } else { 0 };
                 cx.notify();
             }
             Surface::Stash => {
@@ -4417,9 +4410,7 @@ impl RootView {
             Surface::Credentials => {
                 container = container.child(self.credentials_panel());
             }
-            Surface::Settings => {
-                container = container.child(self.settings_panel(cx));
-            }
+            Surface::Settings => {}
             Surface::Stash => {
                 container = container.child(self.stash_panel(cx));
             }
@@ -4637,80 +4628,6 @@ impl RootView {
             .gap_2()
             .child(div().text_sm().child("Credentials and SSH"))
             .child(body)
-    }
-
-    fn settings_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let rows = [
-            ("Show the log in the editor window", self.settings.log_in_editor),
-            ("Store project settings in the project root", self.settings.store_project_settings),
-            ("Enable indexing files for search", self.settings.enable_indexing),
-        ];
-        let mut list = div().flex().flex_col().gap_1();
-        for (index, (label, value)) in rows.iter().enumerate() {
-            let selected = index == self.settings_selected;
-            list = list.child(
-                div()
-                    .id(index)
-                    .px_2()
-                    .py_1()
-                    .rounded_sm()
-                    .cursor_pointer()
-                    .bg(if selected { rgb(ui::selection()) } else { rgb(ui::panel()) })
-                    .text_sm()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(ui::checkbox(*value))
-                    .child(*label)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.settings_selected = index;
-                        this.toggle_setting(index, cx);
-                    })),
-            );
-        }
-        let theme_selected = self.settings_selected == 3;
-        let theme_label = match self.settings.theme {
-            ThemeMode::System => "Theme: System",
-            ThemeMode::Light => "Theme: Light",
-            ThemeMode::Dark => "Theme: Dark",
-        };
-        list = list.child(
-            div()
-                .id(3usize)
-                .px_2()
-                .py_1()
-                .rounded_sm()
-                .cursor_pointer()
-                .bg(if theme_selected { rgb(ui::selection()) } else { rgb(ui::panel()) })
-                .text_sm()
-                .child(theme_label)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.settings_selected = 3;
-                    this.toggle_setting(3, cx);
-                })),
-        );
-        div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(div().text_sm().child("Settings"))
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(rgb(ui::muted()))
-                    .child("Up/Down selects · Space toggles · Esc returns"),
-            )
-            .child(list)
-            .child(
-                ui::button("import-settings", self.settings_import_label(), self.settings_selected == 4).on_click(cx.listener(
-                    |this, _, _, cx| {
-                        this.settings_selected = 4;
-                        this.import_settings(cx);
-                    },
-                )),
-            )
-            .children(self.settings_note.clone().map(|note| div().text_xs().child(note)))
-            .child(div().text_xs().child(format!("file: {}", self.settings_path.display())))
     }
 
     fn stash_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -5995,7 +5912,7 @@ impl Focusable for RootView {
 impl Render for RootView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let os_dark = matches!(window.appearance(), WindowAppearance::Dark | WindowAppearance::VibrantDark);
-        let style = colors::Style::resolve(&self.settings, os_dark);
+        let style = colors::Style::resolve(self.preferences.as_ref().map_or(&self.settings, |p| &p.draft), os_dark);
         if self.style.as_ref() != Some(&style) {
             style.install(cx);
             self.style = Some(style);
@@ -6008,11 +5925,13 @@ impl Render for RootView {
         }
         self.sync_commit_editor(window, cx);
         self.sync_conflict_editor(window, cx);
+        self.sync_preferences(os_dark, window, cx);
         if self.frame_log.is_some() && !self.frame_started {
             self.frame_started = true;
             self.schedule_frame(window, cx);
         }
         let root = div()
+            .relative()
             .flex()
             .flex_col()
             .size_full()
@@ -6038,7 +5957,10 @@ impl Render for RootView {
                     .child(self.content(cx))
                     .child(self.shell_right_stripe(cx)),
             )
-            .child(self.shell_status_bar(cx));
+            .when(self.settings.preferences.show_status_bar, |root| {
+                root.child(self.shell_status_bar(cx))
+            })
+            .when_some(self.preferences.as_ref(), |root, p| root.child(self.settings_overlay(p, cx)));
         root
     }
 }

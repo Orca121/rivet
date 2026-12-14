@@ -123,7 +123,7 @@ impl RootView {
                     .separator()
                     .item(Item::new(tr("log.editor")).checked(editor).on_click(move |_, window, cx| {
                         let _ = toggle.update(cx, |this, cx| {
-                            this.toggle_setting(0, cx);
+                            this.toggle_log_placement(cx);
                             this.set_surface(Surface::CommitLog, cx);
                             window.focus(&this.focus_handle, cx);
                         });
@@ -157,7 +157,16 @@ impl RootView {
         let selected = self.git.repo_path.clone();
         trigger("project-selector", tr("project"))
             .child(badge)
-            .child(div().max_w(px(180.0)).truncate().child(project))
+            .child(
+                div()
+                    .max_w(px(if self.settings.preferences.full_path { 360. } else { 180. }))
+                    .truncate()
+                    .child(if self.settings.preferences.full_path {
+                        self.git.repo_path.display().to_string()
+                    } else {
+                        project
+                    }),
+            )
             .child(ui::icon("icons/chevronDown.svg"))
             .dropdown_menu(move |menu, _, _| {
                 let mut menu = menu.min_w(px(245.0)).item(target(&root, "open", Surface::Welcome));
@@ -244,7 +253,13 @@ impl RootView {
 
     pub(super) fn shell_top_bar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let p = ui::palette();
-        let tint = if p == ui::Palette::DARK { 0x344a3b } else { 0xcce8de };
+        let tint = if !self.settings.preferences.project_colors || p.bg == 0 {
+            p.chrome
+        } else if p.chrome >> 16 < 128 {
+            0x344a3b
+        } else {
+            0xcce8de
+        };
         let header = div()
             .flex()
             .items_center()
@@ -286,14 +301,9 @@ impl RootView {
                 .on_click(cx.listener(|this, _, _, cx| this.set_surface(Surface::Search, cx))),
             )
             .child(
-                ui::action(
-                    "open-settings",
-                    "icons/settings.svg",
-                    tr("settings"),
-                    self.surface == Surface::Settings,
-                )
-                .size(px(m::CONTROL))
-                .on_click(cx.listener(|this, _, _, cx| this.set_surface(Surface::Settings, cx))),
+                ui::action("open-settings", "icons/settings.svg", tr("settings"), self.preferences.is_some())
+                    .size(px(m::CONTROL))
+                    .on_click(cx.listener(|this, _, _, cx| this.set_surface(Surface::Settings, cx))),
             )
             .child(div().w(px(8.0)));
         #[cfg(target_os = "windows")]
