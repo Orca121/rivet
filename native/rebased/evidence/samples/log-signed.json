@@ -1,0 +1,35 @@
+{
+  "head": "03dcb54e0cd15b1f556fb6ef72e751391356e1b7",
+  "dpi": 192,
+  "client": [
+    2880,
+    1704
+  ],
+  "verified": true,
+  "issue_hover": true,
+  "layout0": {
+    "log_first_ref": "false",
+    "log_tag_names": "true",
+    "log_committer_time": "true",
+    "log_refs_left": "true",
+    "log_merge_parents": "true",
+    "log_preview": "true",
+    "log_preview_right": "false",
+    "log_signature": "true",
+    "log_issue_hover": "true",
+    "log_issue_delay": "750"
+  },
+  "layout1": {
+    "log_first_ref": "false",
+    "log_tag_names": "true",
+    "log_committer_time": "true",
+    "log_refs_left": "true",
+    "log_merge_parents": "true",
+    "log_preview": "true",
+    "log_preview_right": "true",
+    "log_signature": "true",
+    "log_issue_hover": "true",
+    "log_issue_delay": "750"
+  },
+  "unchanged": true
+}

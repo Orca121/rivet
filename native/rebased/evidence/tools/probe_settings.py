@@ -3,6 +3,7 @@ import ctypes
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -24,7 +25,8 @@ def exercise(exe, out, root, mode):
                  "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"):
         env.pop(name, None)
     repo, state, head = setup(root, env)
-    if mode == "--log":
+    signed = mode == "--log-signed"
+    if signed or mode == "--log":
         def git(*args):
             return subprocess.check_output(["git", *args], cwd=repo, env=env)
 
@@ -35,7 +37,20 @@ def exercise(exe, out, root, mode):
         git("switch", "main")
         (repo / "main-only.txt").write_bytes(b"Change from main\n")
         git("add", "main-only.txt")
-        git("commit", "-m", "Document main")
+        if signed:
+            keygen = shutil.which("ssh-keygen") or Path(shutil.which("git")).parents[1] / "usr/bin/ssh-keygen.exe"
+            keyfile = root / "test-key"
+            subprocess.run([keygen, "-q", "-t", "ed25519", "-N", "", "-C", "fixture", "-f", keyfile], env=env, check=True)
+            allowed = root / "allowed-signers"
+            allowed.write_text("test@example.invalid " + keyfile.with_suffix(".pub").read_text(), encoding="ascii")
+            git("config", "gpg.format", "ssh")
+            git("config", "gpg.ssh.allowedSignersFile", allowed.as_posix())
+            git("config", "user.signingKey", keyfile.as_posix())
+            git("commit", "-S", "-m", "#42 Document main")
+            if git("log", "-1", "--format=%G?").strip() != b"G":
+                raise RuntimeError("Git did not verify the temporary fixture signature")
+        else:
+            git("commit", "-m", "Document main")
         env["GIT_AUTHOR_DATE"] = "2001-02-03T12:00:00Z"
         git("merge", "--no-ff", "-m", "Merge topic", "topic")
         git("tag", "v1.0")
@@ -89,7 +104,7 @@ def exercise(exe, out, root, mode):
                     user.PostMessageW(hwnd, 0x102, ord(char), 1)
                 time.sleep(0.55)
 
-            if mode == "--log":
+            if signed or mode == "--log":
                 def changed(a, b, region):
                     box = tuple(round(coord * scale) for coord in region)
                     with Image.open(out / (a + ".png")) as first, Image.open(out / (b + ".png")) as last:
@@ -102,10 +117,14 @@ def exercise(exe, out, root, mode):
                 type_text("columns")
                 frame(f"log-{iteration}")
                 if not iteration:
-                    for y in (200, 229, 258, 287, 316, 345):
+                    for y in (200, 229, 258, 287, 316, 380):
                         pick(300, y)
+                    if signed:
+                        pick(320, 574)
+                        pick(648, 349)
+                        key(hwnd, 0x26)
                 else:
-                    pick(470, 375)
+                    pick(470, 410)
                 frame(f"draft-{iteration}")
                 pick(669, 669)
                 time.sleep(0.6)
@@ -113,12 +132,34 @@ def exercise(exe, out, root, mode):
                 expected = dict(log_first_ref="false", log_tag_names="true", log_committer_time="true",
                                 log_refs_left="true", log_merge_parents="true", log_preview="true",
                                 log_preview_right="true" if iteration else "false")
+                if signed:
+                    expected.update(log_signature="true", log_issue_hover="true", log_issue_delay="750")
                 if not all(settings().get(k) == v for k, v in expected.items()):
                     raise RuntimeError("Log preferences did not survive Apply or restart")
                 click(hwnd, 530, 134)
                 time.sleep(2.5)
                 frame(f"selection-{iteration}")
                 if not iteration:
+                    if signed:
+                        def hover(x, y):
+                            user.PostMessageW(hwnd, 0x200, 0, round(x * scale) | (round(y * scale) << 16))
+                            time.sleep(1.7)
+
+                        with Image.open(out / "selection-0.png") as img:
+                            def verified(y):
+                                box = tuple(round(v * scale) for v in (1066, y-9, 1089, y+9))
+                                colors = img.crop(box).convert("RGB").getcolors(maxcolors=4096)
+                                return sum(n for n, (r, g, b) in colors if g > r + 32 and g > b + 24) > 40
+                            if [verified(y) for y in (134, 160, 186, 212)] != [False, False, True, False]:
+                                raise RuntimeError("Signed and unsigned row icons do not match Git")
+                        hover(496, 184)
+                        frame("issue")
+                        hover(805, 380)
+                        frame("dismiss")
+                        box = (510, 210, 824, 290)
+                        if changed("selection-0", "issue", box) < 1200 or changed("selection-0", "dismiss", box) > 150:
+                            raise RuntimeError("Issue preview did not appear and dismiss over the third row")
+                        report.update(verified=True, issue_hover=True)
                     click(hwnd, 1250, 134)
                     frame("parents")
                     click(hwnd, 1170, 181)

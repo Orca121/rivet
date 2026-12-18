@@ -119,6 +119,24 @@ fn log_options(node: roxmltree::Node<'_, '_>, next: &mut Settings) -> Result<usi
     let o = &mut next.preferences;
     let mut changed = 0;
     for entry in node.children().filter(|n| n.has_tag_name("option")) {
+        if entry.attribute("name") == Some("COLUMN_ID_VISIBILITY") {
+            for item in entry.descendants().filter(|n| n.has_tag_name("entry")) {
+                let Some(key) = item.attribute("key") else { continue };
+                let column = match key {
+                    "Table.Default.Author.ColumnIdVisibility" => &mut o.log_author,
+                    "Table.Default.Hash.ColumnIdVisibility" => &mut o.log_hash,
+                    "Table.Default.Date.ColumnIdVisibility" => &mut o.log_date,
+                    "Table.Git.CommitSignature.ColumnIdVisibility" => &mut o.log_signature,
+                    _ => continue,
+                };
+                *column = item
+                    .attribute("value")
+                    .and_then(|v| v.parse().ok())
+                    .ok_or_else(|| text("invalid"))?;
+                changed += 1;
+            }
+            continue;
+        }
         let (Some(key), Some(value)) = (entry.attribute("name"), entry.attribute("value")) else {
             continue;
         };
@@ -128,6 +146,10 @@ fn log_options(node: roxmltree::Node<'_, '_>, next: &mut Settings) -> Result<usi
             "COMPACT_REFERENCES_VIEW" => o.log_first_ref = boolean()?,
             "SHOW_TAG_NAMES" => o.log_tag_names = boolean()?,
             "LABELS_LEFT_ALIGNED" => o.log_refs_left = boolean()?,
+            "SHOW_ISSUE_PREVIEW_ON_HOVER" => o.log_issue_hover = boolean()?,
+            "SHOW_ISSUE_PREVIEW_ON_HOVER_DELAY" => {
+                o.log_issue_delay = value.parse::<u16>().ok().filter(|&n| n <= 2500).ok_or_else(|| text("invalid"))?
+            }
             "SHOW_CHANGES_FROM_PARENTS" => o.log_merge_parents = boolean()?,
             "SHOW_DIFF_PREVIEW" => o.log_preview = boolean()?,
             "DIFF_PREVIEW_VERTICAL_SPLIT" => o.log_preview_right = !boolean()?,
@@ -299,6 +321,7 @@ impl RootView {
                 self.accept_settings(settings, cx);
                 if let Some(dialog) = &mut self.preferences {
                     dialog.draft = self.settings.clone();
+                    dialog.issue_delay = None;
                 }
                 note
             }
@@ -330,9 +353,18 @@ mod tests {
     fn m5_import_log_display_options_preserves_unrelated_preferences() {
         let dir = fixture();
         let xml = r#"<application><component name="Vcs.Log.App.Settings">
+            <option name="COLUMN_ID_VISIBILITY"><map>
+                <entry key="Table.Git.CommitSignature.ColumnIdVisibility" value="true"/>
+                <entry key="Table.Default.Author.ColumnIdVisibility" value="false"/>
+                <entry key="Table.Default.Hash.ColumnIdVisibility" value="true"/>
+                <entry key="Table.Default.Date.ColumnIdVisibility" value="false"/>
+                <entry key="Table.Plugin.ColumnIdVisibility" value="other"/>
+            </map></option>
             <option name="COMPACT_REFERENCES_VIEW" value="false"/>
             <option name="SHOW_TAG_NAMES" value="true"/>
             <option name="LABELS_LEFT_ALIGNED" value="true"/>
+            <option name="SHOW_ISSUE_PREVIEW_ON_HOVER" value="false"/>
+            <option name="SHOW_ISSUE_PREVIEW_ON_HOVER_DELAY" value="1250"/>
             <option name="SHOW_CHANGES_FROM_PARENTS" value="true"/>
             <option name="SHOW_DIFF_PREVIEW" value="true"/>
             <option name="DIFF_PREVIEW_VERTICAL_SPLIT" value="false"/>
@@ -342,8 +374,11 @@ mod tests {
         let mut current = Settings::default();
         current.preferences.log_refs = false;
         let (next, n) = read_options(&dir, &current).unwrap();
-        assert_eq!(n, 7);
+        assert_eq!(n, 13);
         let o = &next.preferences;
+        assert!(!o.log_issue_hover);
+        assert_eq!(o.log_issue_delay, 1250);
+        assert!(o.log_signature && o.log_hash && !o.log_author && !o.log_date);
         assert!(o.log_merge_parents && o.log_preview && o.log_preview_right);
         assert!(!o.log_refs && !o.log_first_ref);
         assert!(o.log_tag_names && o.log_refs_left && o.log_committer_time);

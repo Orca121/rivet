@@ -131,6 +131,9 @@ pub struct Preferences {
     pub log_author: bool,
     pub log_date: bool,
     pub log_hash: bool,
+    pub log_issue_delay: u16,
+    pub log_issue_hover: bool,
+    pub log_signature: bool,
     pub log_branches: bool,
     pub log_tool_branches: bool,
     pub show_status_bar: bool,
@@ -192,6 +195,9 @@ impl Default for Preferences {
             log_author: true,
             log_date: true,
             log_hash: false,
+            log_issue_delay: 500,
+            log_issue_hover: true,
+            log_signature: false,
             log_branches: false,
             log_tool_branches: true,
             show_status_bar: true,
@@ -257,6 +263,9 @@ impl Preferences {
             "log_author" => self.log_author = value.parse().unwrap_or(self.log_author),
             "log_date" => self.log_date = value.parse().unwrap_or(self.log_date),
             "log_hash" => self.log_hash = value.parse().unwrap_or(self.log_hash),
+            "log_issue_delay" => self.log_issue_delay = value.parse::<u16>().unwrap_or(self.log_issue_delay).min(2500),
+            "log_issue_hover" => self.log_issue_hover = value.parse().unwrap_or(self.log_issue_hover),
+            "log_signature" => self.log_signature = value.parse().unwrap_or(self.log_signature),
             "log_branches" => self.log_branches = value.parse().unwrap_or(self.log_branches),
             "log_tool_branches" => self.log_tool_branches = value.parse().unwrap_or(self.log_tool_branches),
             "show_status_bar" => self.show_status_bar = value.parse().unwrap_or(self.show_status_bar),
@@ -320,6 +329,9 @@ impl Preferences {
         let _ = writeln!(text, "log_author={}", self.log_author);
         let _ = writeln!(text, "log_date={}", self.log_date);
         let _ = writeln!(text, "log_hash={}", self.log_hash);
+        let _ = writeln!(text, "log_issue_delay={}", self.log_issue_delay);
+        let _ = writeln!(text, "log_issue_hover={}", self.log_issue_hover);
+        let _ = writeln!(text, "log_signature={}", self.log_signature);
         let _ = writeln!(text, "log_branches={}", self.log_branches);
         let _ = writeln!(text, "log_tool_branches={}", self.log_tool_branches);
         let _ = writeln!(text, "show_status_bar={}", self.show_status_bar);

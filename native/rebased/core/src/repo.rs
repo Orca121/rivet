@@ -16,6 +16,37 @@ use crate::git_compat::{
     PartialCloneFacts, RemoteUrl, RepoGitFacts, SubmoduleInfo, SubmoduleStatus, WorktreeEntry,
 };
 
+/// Signature verdict from Git for one commit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CommitSignature {
+    Unsigned,
+    Verified { signer: String, fingerprint: String },
+    UnknownTrust,
+    Expired,
+    ExpiredKey,
+    RevokedKey,
+    Bad,
+    Unavailable,
+}
+
+impl CommitSignature {
+    fn from_git(status: &str, signer: &str, fingerprint: &str) -> Self {
+        match status {
+            "N" => Self::Unsigned,
+            "G" if !fingerprint.is_empty() => Self::Verified {
+                signer: signer.chars().filter(|c| !c.is_control()).take(256).collect(),
+                fingerprint: fingerprint.chars().filter(|c| !c.is_control()).take(128).collect(),
+            },
+            "U" => Self::UnknownTrust,
+            "X" => Self::Expired,
+            "Y" => Self::ExpiredKey,
+            "R" => Self::RevokedKey,
+            "B" => Self::Bad,
+            _ => Self::Unavailable,
+        }
+    }
+}
+
 /// A failure in a read-only repository operation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RepoError {
@@ -874,6 +905,60 @@ impl RepositorySession {
         crate::refresh::snapshot(&self.path).map_err(RepoError::Format)
     }
 
+    /// Ask Git to check a bounded list of visible commits in request order.
+    pub fn commit_signatures(&self, ids: &[String]) -> Result<Vec<CommitSignature>, RepoError> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        if ids.len() > 64
+            || ids
+                .iter()
+                .any(|id| !matches!(id.len(), 40 | 64) || !id.bytes().all(|b| b.is_ascii_hexdigit()))
+        {
+            return Err(RepoError::Format("Invalid signature request".into()));
+        }
+        let mut args = vec![
+            "-c",
+            "gpg.program=gpg",
+            "-c",
+            "gpg.openpgp.program=gpg",
+            "-c",
+            "gpg.ssh.program=ssh-keygen",
+            "-c",
+            "gpg.x509.program=gpgsm",
+            "log",
+            "--no-walk=unsorted",
+            "--no-notes",
+            "--no-decorate",
+            "--no-show-signature",
+            "--no-color",
+            "--no-patch",
+            "-z",
+            "--format=%H%x00%G?%x00%GS%x00%GF",
+            "--end-of-options",
+        ];
+        args.extend(ids.iter().map(String::as_str));
+        args.push("--");
+        let output = run_git(&self.path, &args)?;
+        let text = String::from_utf8_lossy(&output);
+        let mut fields = text.split_terminator('\0');
+        let mut results = Vec::with_capacity(ids.len());
+        for id in ids {
+            let (Some(oid), Some(status), Some(signer), Some(fingerprint)) = (fields.next(), fields.next(), fields.next(), fields.next())
+            else {
+                return Err(RepoError::Format("Incomplete signature record".into()));
+            };
+            if oid != id {
+                return Err(RepoError::Format("Unexpected signature record".into()));
+            }
+            results.push(CommitSignature::from_git(status, signer, fingerprint));
+        }
+        if fields.next().is_some() {
+            return Err(RepoError::Format("Extra signature data".into()));
+        }
+        Ok(results)
+    }
+
     /// Read one commit by any revision that `git log` accepts.
     pub fn commit_detail(&self, oid: &str) -> Result<CommitDetail, RepoError> {
         let summary = self.commit_summary(oid)?;
@@ -1586,6 +1671,37 @@ mod tests {
         assert_eq!(row.author_email, raw_git(dir.path(), &["log", "-1", "--format=%ae"]));
         assert_eq!(session.commit_detail(&row.oid).unwrap().summary, row);
         assert!(parse_log("truncated\0record\0").is_err());
+    }
+
+    #[test]
+    fn gc_205_log_signature_batches_keep_order_and_reject_invalid_input() {
+        use CommitSignature::*;
+        let (_dir, session) = init_with_commits("log-signature");
+        let mut ids: Vec<_> = session.log(0, 3).unwrap().into_iter().map(|c| c.oid).collect();
+        ids.swap(0, 1);
+        assert_eq!(session.commit_signatures(&ids).unwrap(), vec![Unsigned; 3]);
+        assert_eq!(session.commit_signatures(&[]).unwrap(), vec![]);
+        assert!(session.commit_signatures(&vec![ids[0].clone(); 65]).is_err());
+        assert!(session.commit_signatures(&["--all".into()]).is_err());
+        for (code, verdict) in [
+            ("B", Bad),
+            ("X", Expired),
+            ("Y", ExpiredKey),
+            ("R", RevokedKey),
+            ("U", UnknownTrust),
+            ("E", Unavailable),
+            ("?", Unavailable),
+            ("G", Unavailable),
+        ] {
+            assert_eq!(CommitSignature::from_git(code, "Fixture", ""), verdict);
+        }
+        assert_eq!(
+            CommitSignature::from_git("G", "Fixture\n", "1234"),
+            Verified {
+                signer: "Fixture".into(),
+                fingerprint: "1234".into(),
+            }
+        );
     }
 
     #[test]

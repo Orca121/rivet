@@ -1,4 +1,6 @@
 //! Virtual Git Log rows, commit actions, and branch lanes.
+mod issues;
+mod signatures;
 use super::*;
 use gpui::{
     component::{
@@ -18,6 +20,8 @@ struct LogDisplay {
     tags: bool,
     left: bool,
     commit_time: bool,
+    signature: bool,
+    hover_ms: Option<u16>,
     columns: [bool; 3],
 }
 
@@ -51,6 +55,8 @@ pub(super) struct LogTable {
     focused: bool,
     pub(super) author_width: f32,
     display: LogDisplay,
+    signatures: signatures::Cache,
+    hover: Option<issues::Preview>,
 }
 
 fn graph_width(row: &GraphRow) -> f32 {
@@ -173,7 +179,7 @@ impl LogTable {
         )
     }
 
-    fn row(&self, global: usize) -> AnyElement {
+    fn row(&self, global: usize, cx: &Context<Self>) -> AnyElement {
         let Some(index) = global.checked_sub(self.log_start) else {
             return placeholder();
         };
@@ -201,19 +207,10 @@ impl LogTable {
         if let Some(graph) = self.graph_rows.get(index) {
             row = row.child(graph_canvas(graph.clone(), head, global > 0 && index == 0));
         }
-        let text = commit.subject.clone();
         if self.display.left {
             row = row.children(self.references(&commit.oid, global));
         }
-        row = row.child(
-            div()
-                .id(("subject", global))
-                .truncate()
-                .flex_1()
-                .min_w_0()
-                .child(text.clone())
-                .tooltip(move |window, cx| Tooltip::new(text.clone()).build(window, cx)),
-        );
+        row = row.child(self.subject(commit, global, cx));
         if !self.display.left {
             row = row.children(self.references(&commit.oid, global));
         }
@@ -286,6 +283,7 @@ impl LogTable {
                     .child(hash.chars().take(8).collect::<String>()),
             )
         })
+        .when(self.display.signature, |row| row.child(self.signatures.cell(&commit.oid, global)))
         .on_mouse_down(MouseButton::Left, choose.clone())
         .on_mouse_down(MouseButton::Right, choose)
         .on_click(move |event, window, cx| {
@@ -337,7 +335,8 @@ impl Render for LogTable {
             self.total,
             cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
                 this.request_viewport(range.clone(), cx);
-                range.map(|index| this.row(index)).collect()
+                this.request_signatures(range.clone(), cx);
+                range.map(|index| this.row(index, cx)).collect()
             }),
         )
         .track_scroll(&self.vertical_scroll_handle)
@@ -384,6 +383,8 @@ impl RootView {
             tags: o.log_tag_names,
             left: o.log_refs_left,
             commit_time: o.log_committer_time,
+            signature: o.log_signature,
+            hover_ms: o.log_issue_hover.then_some(o.log_issue_delay),
             columns: [o.log_author, o.log_date, o.log_hash],
         };
         if let Some(table) = &self.log_table {
@@ -391,8 +392,14 @@ impl RootView {
             if page.revision == self.git.log_revision && page.head_oid == head && std::sync::Arc::ptr_eq(&self.git.log_refs, &page.refs) {
                 if page.selected != self.git.selected_commits || page.focused != focused || page.display != display {
                     table.update(cx, |page, cx| {
-                        page.selected.clone_from(&self.git.selected_commits);
                         page.focused = focused;
+                        if !display.signature {
+                            page.signatures = Default::default();
+                        }
+                        if page.display != display || page.selected != self.git.selected_commits {
+                            page.hover = None;
+                        }
+                        page.selected.clone_from(&self.git.selected_commits);
                         page.display = display;
                         cx.notify();
                     });
@@ -426,6 +433,8 @@ impl RootView {
             wheel: wheel::Wheel::default(),
             author_width: author_width(&self.git.commits),
             display,
+            signatures: Default::default(),
+            hover: None,
             head_oid: head.to_string(),
             refs: self.git.log_refs.clone(),
             labels,
@@ -467,6 +476,8 @@ mod tests {
             tags: false,
             left: false,
             commit_time: false,
+            signature: false,
+            hover_ms: Some(500),
             columns: [true; 3],
         };
         let refs = [("main", Local), ("origin/main", Remote), ("rc1", Tag)];

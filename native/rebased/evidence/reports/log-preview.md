@@ -38,4 +38,30 @@ The output directory contains result.json and the window captures.
 
 This check covers the dark theme at one scale. It does not certify visual parity or milestone completion.
 The merge view selects one parent at a time. It does not show all parent groups together.
-The issue hover delay and GPG signature column remain outside this check.
+## Signed commit and issue hover
+
+The extended Windows probe uses Git 2.56.1.windows.1, the same display scale and a separate temporary repository.
+It creates a disposable SSH key and allowed signers file in that directory. Each run therefore produces different commit IDs.
+The signed fixture uses the same branch layout. One commit references #42.
+
+```powershell
+python -B evidence/tools/probe_settings.py target/verify/release/rivet.exe target/log-signed-03 --log-signed
+```
+
+The [record](../samples/log-signed.json) identifies the captured HEAD.
+The verification executable had SHA-256 `8B21D0982A7C8B18200409CF8B40D43210817C86D6FA460C640055B02AC833B4`.
+Git returned G for the signed commit. Only that row displayed the green verification icon.
+The [settings capture](../screenshots/native-ui/log-signed/draft-0.png) shows the delay after one Up key press.
+The delay changed from 500 to 750 ms and survived restart.
+The [hover capture](../screenshots/native-ui/log-signed/issue.png) shows the local reference on the third row.
+The card disappeared on pointer exit. Both preview splitters worked. The repository state checks passed.
+
+The workspace suite passed 298 tests with six ignored.
+After the final card styling and metadata change, the release build and signed window probe passed.
+The filtered app test command `cargo test -p rebased-app --offline --locked m5_` passed 19 tests with one ignored.
+
+The four signed and verified icons come from `plugins/git4idea/backend/resources/icons`.
+The status mapping follows GitCommitSignatureLoader. The verifier uses standard Git programs.
+The display test covers SSH. OpenPGP and X.509 signing were not tested end to end.
+The card uses loaded commits and cached pull or merge requests. It does not query remote issue trackers.
+The probe checks visibility after the delay. It does not measure timing accuracy.

@@ -166,7 +166,7 @@ fn matches_query(key: &'static str, query: &str) -> bool {
     let haystack = format!("{} {} {}", parent(key).map_or("", tr), tr(key), tokens).to_lowercase();
     query.split_whitespace().all(|s| haystack.contains(s))
 }
-struct Search {
+pub(super) struct Search {
     state: Entity<InputState>,
     _sub: Subscription,
 }
@@ -180,6 +180,7 @@ pub(super) struct Dialog {
     pinned: bool,
     query: String,
     search: Option<Search>,
+    pub(super) issue_delay: Option<Search>,
     fonts: Vec<String>,
     fixed_fonts: Option<Vec<String>>,
     tree: ScrollHandle,
@@ -205,6 +206,7 @@ impl Dialog {
             pinned: false,
             query: String::new(),
             search: None,
+            issue_delay: None,
             fonts: Vec::new(),
             fixed_fonts: None,
             tree: ScrollHandle::new(),
@@ -325,6 +327,13 @@ impl RootView {
     }
     fn apply_settings(&mut self, close: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(dialog) = &self.preferences else { return };
+        if let Some(delay) = &dialog.issue_delay {
+            if parse_delay(&delay.state.read(cx).value()).is_none() {
+                self.settings_note = Some(tr("invalidDelay").into());
+                cx.notify();
+                return;
+            }
+        }
         let mut draft = dialog.draft.clone();
         draft.recent.clone_from(&self.settings.recent);
         if self.settings != draft {
@@ -413,6 +422,26 @@ impl RootView {
                     .collect(),
             );
         }
+        if d.page == "log" && d.issue_delay.is_none() {
+            let value = d.draft.preferences.log_issue_delay.to_string();
+            let state = cx.new(|cx| InputState::new(window, cx).default_value(value));
+            let sub = cx.subscribe(&state, |this, input, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    if let Some(d) = &mut this.preferences {
+                        if let Some(ms) = parse_delay(&input.read(cx).value()) {
+                            d.draft.preferences.log_issue_delay = ms;
+                            if this.settings_note.as_deref() == Some(tr("invalidDelay")) {
+                                this.settings_note = None;
+                            }
+                        } else {
+                            this.settings_note = Some(tr("invalidDelay").into());
+                        }
+                    }
+                    cx.notify();
+                }
+            });
+            d.issue_delay = Some(Search { state, _sub: sub });
+        }
         if d.search.is_none() {
             let state = cx.new(|cx| InputState::new(window, cx));
             let sub = cx.subscribe(&state, |this, input, event: &InputEvent, cx| {
@@ -433,6 +462,26 @@ impl RootView {
         let m = event.keystroke.modifiers;
         let state = d.search.as_ref().map(|s| s.state.clone());
         let in_search = state.as_ref().is_some_and(|s| s.read(cx).focus_handle(cx).is_focused(window));
+        if let Some(input) = d
+            .issue_delay
+            .as_ref()
+            .map(|s| s.state.clone())
+            .filter(|s| s.read(cx).focus_handle(cx).is_focused(window))
+        {
+            match key {
+                "up" | "down" => {
+                    let step = if key == "up" { 250 } else { -250 };
+                    let value = (i32::from(d.draft.preferences.log_issue_delay) + step).clamp(0, 2500);
+                    input.update(cx, |v, cx| v.set_value(value.to_string(), window, cx));
+                    d.draft.preferences.log_issue_delay = value as u16;
+                    cx.stop_propagation();
+                    cx.notify();
+                    return;
+                }
+                "left" | "right" | "home" | "end" if !m.alt => return,
+                _ => {}
+            }
+        }
         let mnemonic = m.alt && !m.secondary(cx) && !m.shift && d.draft.preferences.control_mnemonics;
         match key {
             "a" if mnemonic => self.apply_settings(false, window, cx),
@@ -509,6 +558,13 @@ impl RootView {
         cx.stop_propagation();
         cx.notify();
     }
+}
+
+fn parse_delay(value: &str) -> Option<u16> {
+    if !value.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    value.parse().ok().filter(|&n| n <= 2500)
 }
 
 fn row() -> Div {
@@ -1437,6 +1493,24 @@ impl Dialog {
                         |s, v| s.preferences.log_merge_parents = v,
                         cx,
                     ))
+                    .child(
+                        row()
+                            .gap(px(16.))
+                            .h(px(28.))
+                            .child(check("issueHover", o.log_issue_hover, |s, v| s.preferences.log_issue_hover = v, cx))
+                            .when_some(self.issue_delay.as_ref(), |row, field| {
+                                row.child(
+                                    div().w(px(66.)).child(
+                                        Input::new(&field.state)
+                                            .aria_label(tr("delayLabel"))
+                                            .bg(rgb(ui::palette().bg))
+                                            .h(px(28.))
+                                            .text_size(px(ui::body())),
+                                    ),
+                                )
+                            })
+                            .child(label("ms")),
+                    )
                     .child(check("logPreview", o.log_preview, |s, v| s.preferences.log_preview = v, cx))
                     .child(self.preview_location(cx))
                     .child(heading("columns").mt(px(20.)))
@@ -1446,7 +1520,8 @@ impl Dialog {
                             .gap(px(6.))
                             .child(check("author", o.log_author, |s, v| s.preferences.log_author = v, cx))
                             .child(check("hash", o.log_hash, |s, v| s.preferences.log_hash = v, cx))
-                            .child(check("date", o.log_date, |s, v| s.preferences.log_date = v, cx)),
+                            .child(check("date", o.log_date, |s, v| s.preferences.log_date = v, cx))
+                            .child(check("signature", o.log_signature, |s, v| s.preferences.log_signature = v, cx)),
                     ),
             )
             .child(heading("index").mt(px(21.)))
@@ -1809,6 +1884,15 @@ impl RootView {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn m5_issue_delay_requires_an_integer_in_the_original_range() {
+        assert_eq!(parse_delay("0"), Some(0));
+        assert_eq!(parse_delay("2500"), Some(2500));
+        for value in ["", "2501", "2.0", "-1", "+1", " 12"] {
+            assert_eq!(parse_delay(value), None);
+        }
+    }
+
     #[test]
     fn m5_settings_filter_reveals_nested_pages_and_preserves_history() {
         let original = Settings::default();
