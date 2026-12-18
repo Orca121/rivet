@@ -10,6 +10,7 @@ import sys
 import tempfile
 import time
 
+from PIL import Image, ImageChops
 from probe_dock import capture, window_for
 from probe_project import setup
 from probe_workspace import click, key, drag
@@ -105,7 +106,7 @@ def exercise(exe, out, root):
         frame("first-guard")
         click(hwnd, 801, 455)
         frame("second-guard")
-        from PIL import Image, ImageChops
+
         def difference(a, b, bounds):
             box = tuple(round(v * scale) for v in bounds)
             with Image.open(out / (a + ".png")) as x, Image.open(out / (b + ".png")) as y:
@@ -117,9 +118,26 @@ def exercise(exe, out, root):
         frame("cancel-exit")
         expect(original)
         expect(initial_main, main)
+        xy = round(520 * scale) | (round(62 * scale) << 16)
+        for msg, flags in [(0x200, 0), (0x204, 2), (0x205, 0)]:
+            user.PostMessageW(hwnd, msg, flags, xy)
+            time.sleep(0.15)
+        frame("tab-menu")
+        click(hwnd, 583, 118)
+        frame("bulk-first")
+        click(hwnd, 801, 455)
+        frame("bulk-second")
+        if difference("bulk-first", "bulk-second", (518, 380, 741, 404)) < 100:
+            raise RuntimeError("Close All did not request both unsaved drafts")
+        if difference("first-guard", "bulk-second", (518, 380, 741, 404)) > 100:
+            raise RuntimeError("Close All lost the local.txt draft before confirmation")
+        key(hwnd, 0x1B)
+        frame("cancel-bulk")
+        expect(original)
+        expect(initial_main, main)
         drag(hwnd, (520, 62), (646, 62))
         frame("reordered")
-        if difference("cancel-exit", "reordered", (482, 49, 691, 75)) < 500:
+        if difference("cancel-bulk", "reordered", (482, 49, 691, 75)) < 500:
             raise RuntimeError("Dragging the file tab did not change its position")
         middle(518, 62)
         frame("close-other")

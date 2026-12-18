@@ -1,6 +1,27 @@
 //! File tabs share a dock panel. The active file and parked editors retain their own GPUI state.
 use super::*;
 
+#[derive(Clone, Copy)]
+pub(crate) enum CloseTabs {
+    One(usize),
+    Others(usize),
+    Right(usize),
+    Left(usize),
+    All,
+}
+
+impl CloseTabs {
+    fn contains(self, index: usize) -> bool {
+        match self {
+            Self::One(i) => index == i,
+            Self::Others(i) => index != i,
+            Self::Right(i) => index > i,
+            Self::Left(i) => index < i,
+            Self::All => true,
+        }
+    }
+}
+
 impl ProjectView {
     pub(crate) fn all_tabs_mut(&mut self) -> impl Iterator<Item = &mut FileTab> {
         std::iter::once(&mut self.active).chain(self.inactive.iter_mut())
@@ -18,37 +39,39 @@ impl ProjectView {
             .position(|tab| tab.file.as_deref() == Some(path) && tab.change == change)
     }
 
-    pub(crate) fn guarded_tab(&self, all: bool, cx: &App) -> Option<usize> {
-        let protect = |tab: &FileTab| !tab.skip_on_exit && tab.editor.as_ref().is_some_and(|editor| editor.needs_guard(cx));
-        if protect(&self.active) {
+    pub(crate) fn guarded_tab(&self, closing: CloseTabs, cx: &App) -> Option<usize> {
+        let protect = |i: usize, tab: &FileTab| {
+            closing.contains(i) && !tab.confirmed && tab.editor.as_ref().is_some_and(|editor| editor.needs_guard(cx))
+        };
+        if protect(self.tab_index, &self.active) {
             return Some(self.tab_index);
         }
-        if all {
-            self.tabs().position(protect)
-        } else {
-            None
+        self.tabs().enumerate().find_map(|(i, tab)| protect(i, tab).then_some(i))
+    }
+
+    fn park_current(&mut self) {
+        self.read = None;
+        if self.active.file.is_some() {
+            self.active.content = None;
+            self.active.diff = None;
+            self.inactive.insert(self.tab_index, std::mem::take(&mut self.active));
         }
     }
 
     fn insert_tab(&mut self, path: PathBuf, change: bool) {
-        self.read = None;
-        let tab = FileTab {
+        self.park_current();
+        self.active = FileTab {
             file: Some(path),
             change,
             ..Default::default()
         };
-        let old = std::mem::replace(&mut self.active, tab);
-        if old.file.is_some() {
-            self.inactive.insert(self.tab_index, old);
-            self.tab_index = self.inactive.len();
-        }
+        self.tab_index = self.inactive.len();
         self.tab_scroll.scroll_to_item(self.tab_index);
     }
 
     pub(crate) fn activate(&mut self, index: usize) {
         if index != self.tab_index && index <= self.inactive.len() {
-            self.read = None;
-            self.inactive.insert(self.tab_index, std::mem::take(&mut self.active));
+            self.park_current();
             self.active = self.inactive.remove(index);
             self.tab_index = index;
         }
@@ -141,26 +164,17 @@ impl RootView {
     }
 
     pub(crate) fn close_project_tab(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if self.project.leave.is_some() || index > self.project.inactive.len() {
-            return;
-        }
-        let protected = self
-            .project
-            .tabs()
-            .nth(index)
-            .and_then(|tab| tab.editor.as_ref())
-            .is_some_and(|e| e.needs_guard(cx));
-        if protected {
-            self.select_project_tab(index, window, cx);
-            self.protect_editor(Leave::Close, cx);
-            return;
-        }
-        self.remove_project_tab(index, window, cx);
+        self.close_project_tabs(CloseTabs::One(index), window, cx);
     }
 
-    pub(crate) fn remove_project_tab(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let selected = index == self.project.tab_index;
-        self.project.remove_tab(index);
+    pub(crate) fn close_project_tabs(&mut self, closing: CloseTabs, window: &mut Window, cx: &mut Context<Self>) {
+        if self.project.active.file.is_none() || self.protect_editor(Leave::Close(closing), cx) {
+            return;
+        }
+        let selected = closing.contains(self.project.tab_index);
+        for i in (0..=self.project.inactive.len()).rev().filter(|&i| closing.contains(i)) {
+            self.project.remove_tab(i);
+        }
         if !selected || !self.panel_visible(WorkspacePanelKind::File, cx) {
             cx.notify();
         } else if self.project.active.file.is_some() {
@@ -204,6 +218,28 @@ mod tests {
         view.remove_tab(0);
         assert!(names(&view).is_empty());
         assert_eq!(view.tab_index, 0);
+    }
+
+    #[test]
+    fn m5_bulk_close_uses_original_tab_positions() {
+        for (action, expected) in [
+            (CloseTabs::Others(1), vec!["b"]),
+            (CloseTabs::Right(1), vec!["a", "b"]),
+            (CloseTabs::Left(1), vec!["b", "c", "d"]),
+            (CloseTabs::All, vec![]),
+        ] {
+            for selected in 0..4 {
+                let mut view = ProjectView::default();
+                for path in ["a", "b", "c", "d"] {
+                    view.insert_tab(path.into(), false);
+                }
+                view.activate(selected);
+                for i in (0..4).rev().filter(|&i| action.contains(i)) {
+                    view.remove_tab(i);
+                }
+                assert_eq!(names(&view), expected);
+            }
+        }
     }
 
     #[test]

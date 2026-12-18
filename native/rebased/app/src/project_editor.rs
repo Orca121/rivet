@@ -6,7 +6,7 @@ use rebased_core::project::{Document, SaveError};
 use ui::message as tr;
 
 pub(super) enum Leave {
-    Close,
+    Close(project::CloseTabs),
     Exit,
     Repository(PathBuf),
     Reload,
@@ -191,8 +191,12 @@ impl RootView {
         if self.project.leave.is_some() {
             return true;
         }
-        let all = matches!(action, Leave::Repository(_) | Leave::Exit);
-        let Some(index) = self.project.guarded_tab(all, cx) else {
+        let closing = match &action {
+            Leave::Close(tabs) => *tabs,
+            Leave::Reload => project::CloseTabs::One(self.project.tab_index),
+            Leave::Repository(_) | Leave::Exit => project::CloseTabs::All,
+        };
+        let Some(index) = self.project.guarded_tab(closing, cx) else {
             return false;
         };
         if index != self.project.tab_index {
@@ -215,7 +219,7 @@ impl RootView {
     fn cancel_leave(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.project.leave = None;
         for tab in self.project.all_tabs_mut() {
-            tab.skip_on_exit = false;
+            tab.confirmed = false;
         }
         if self.panel_visible(WorkspacePanelKind::File, cx) && self.preferences.is_none() && self.new_entry.is_none() {
             self.workspace_selected(WorkspacePanelKind::File, window, cx);
@@ -229,13 +233,16 @@ impl RootView {
         }
         let Some(action) = self.project.leave.take() else { return };
         match action {
-            Leave::Close => self.remove_project_tab(self.project.tab_index, window, cx),
+            Leave::Close(closing) => {
+                self.project.active.confirmed = true;
+                self.close_project_tabs(closing, window, cx);
+            }
             Leave::Repository(path) => {
-                self.project.active.skip_on_exit = true;
+                self.project.active.confirmed = true;
                 self.open_repository(path, cx);
             }
             Leave::Exit => {
-                self.project.active.skip_on_exit = true;
+                self.project.active.confirmed = true;
                 if !self.protect_editor(Leave::Exit, cx) {
                     window.remove_window();
                 }

@@ -112,7 +112,7 @@ struct FileDrag(usize, String);
 impl Tabs {
     fn file_tabs(&self, group: &TabGroupContext, panel_ix: usize, can_drag: bool, project: &project::ProjectView, cx: &App) -> AnyElement {
         use gpui::component::{
-            menu::{DropdownMenu, PopupMenuItem as Item},
+            menu::{ContextMenuExt, DropdownMenu, PopupMenuItem as Item},
             tooltip::Tooltip,
         };
         let multiple = !project.inactive.is_empty();
@@ -142,6 +142,9 @@ impl Tabs {
             let close = owner.clone();
             let middle = owner.clone();
             let reorder = owner.clone();
+            let menu_owner = owner.clone();
+            let last = project.inactive.len();
+            let copy_path = path.to_string_lossy().into_owned();
             let select = group.clone();
             let active = panel_ix == group.active_ix() && index == selected;
             let mut tab = ui::interactive(("file-tab", index))
@@ -195,7 +198,33 @@ impl Tabs {
                     cx.new(|_| MovingTab(label.clone()))
                 });
             }
-            strip = strip.child(tab);
+            strip = strip.child(tab.context_menu(move |mut menu, _, _| {
+                use project::CloseTabs;
+                for (key, close, enabled) in [
+                    ("close", CloseTabs::One(index), true),
+                    ("project.close.others", CloseTabs::Others(index), multiple),
+                    ("project.close.all", CloseTabs::All, true),
+                    ("project.close.left", CloseTabs::Left(index), index > 0),
+                    ("project.close.right", CloseTabs::Right(index), index < last),
+                ] {
+                    let owner = menu_owner.clone();
+                    menu = menu.item(Item::new(tr(key)).disabled(!enabled).on_click(move |_, window, cx| {
+                        let _ = owner.update(cx, |this, cx| this.close_project_tabs(close, window, cx));
+                    }));
+                }
+                let copy = copy_path.clone();
+                let locate = menu_owner.clone();
+                menu.separator()
+                    .item(Item::new(tr("copy.path")).on_click(move |_, _, cx| {
+                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(copy.clone()));
+                    }))
+                    .item(Item::new(tr("project.select.in.tree")).on_click(move |_, window, cx| {
+                        let _ = locate.update(cx, |this, cx| {
+                            this.select_project_tab(index, window, cx);
+                            this.locate_project_file(window, cx);
+                        });
+                    }))
+            }));
         }
         let owner = self.root.clone();
         let drop_here = group.clone();

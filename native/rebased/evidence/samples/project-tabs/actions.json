@@ -1,0 +1,27 @@
+{
+  "head": "d7c0638a563e6d723aad1cdb356ddfe6956700fc",
+  "events": [
+    "commit",
+    "include",
+    "exclude",
+    "untracked",
+    "add-untracked",
+    "all",
+    "none",
+    "diff",
+    "project",
+    "expanded",
+    "collapsed",
+    "add-1",
+    "name-1",
+    "created-1",
+    "add-0",
+    "name-0",
+    "created-0",
+    "add-2",
+    "name-2",
+    "created-2"
+  ],
+  "index_restored": true,
+  "tracked_files_unchanged": true
+}

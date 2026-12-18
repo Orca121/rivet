@@ -1,0 +1,19 @@
+{
+  "theme": "light",
+  "head": "d7c0638a563e6d723aad1cdb356ddfe6956700fc",
+  "manifest": "project-sample.manifest.json",
+  "client": [
+    2880,
+    1704
+  ],
+  "dpi": 192.0,
+  "width": 429.0,
+  "expand": 6611,
+  "collapse": 6577,
+  "reopen": 6611,
+  "scroll": 119436,
+  "open_other": 69415,
+  "unchanged": true,
+  "executable_sha256": "e1dac2e0dc7aef097771e7fa9882e339ca11c339df3288d47efadf86d35e5772",
+  "git": "git version 2.56.1.windows.1"
+}

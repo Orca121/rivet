@@ -1,0 +1,11 @@
+{
+  "head": "d7c0638a563e6d723aad1cdb356ddfe6956700fc",
+  "files": {
+    "binary.dat": "b4768f09ca070169db2f5962745531650515dbd00ea5bf393cd88fec601d598a",
+    "README.md": "6159a02053774fed7b3af5bfa9cd74abb82149df140bd5b4bb0a4a792e2e2333",
+    "docs/notes.md": "b1466d181438eea69b489cd6f48b0cc494d615e919f0d9deea4b0e588ffd61b6",
+    "src/local.txt": "528eee7ba2c0adea12842fd3eab1088d4d8402d115182154b0baef559f2164f2",
+    "src/main.rs": "e79b4a56859eefca71debacd40e664f7b4e3fe5829b6189f2bb981ae333c1bae",
+    "src/nested/theme.rs": "655dcab10ccd2c1df5d12697812dda7833bf780aad1f680871c1aa8bdf6a8498"
+  }
+}

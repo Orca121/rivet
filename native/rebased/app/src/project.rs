@@ -36,11 +36,12 @@ pub(super) struct ProjectView {
 }
 
 mod tabs;
+pub(super) use tabs::CloseTabs;
 
 #[derive(Default)]
 pub(super) struct FileTab {
     pub(super) change: bool,
-    pub(super) skip_on_exit: bool,
+    pub(super) confirmed: bool,
     preview_wheel: wheel::Wheel,
     lines: UniformListScrollHandle,
     pub(crate) file: Option<PathBuf>,
