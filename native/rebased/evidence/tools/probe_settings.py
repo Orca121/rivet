@@ -24,6 +24,23 @@ def exercise(exe, out, root, mode):
                  "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"):
         env.pop(name, None)
     repo, state, head = setup(root, env)
+    if mode == "--log":
+        def git(*args):
+            return subprocess.check_output(["git", *args], cwd=repo, env=env)
+
+        git("switch", "-c", "topic")
+        (repo / "feature.txt").write_bytes(b"Change from topic\n")
+        git("add", "feature.txt")
+        git("commit", "-m", "Add the example feature")
+        git("switch", "main")
+        (repo / "main-only.txt").write_bytes(b"Change from main\n")
+        git("add", "main-only.txt")
+        git("commit", "-m", "Document main")
+        env["GIT_AUTHOR_DATE"] = "2001-02-03T12:00:00Z"
+        git("merge", "--no-ff", "-m", "Merge topic", "topic")
+        git("tag", "v1.0")
+        git("branch", "release")
+        head = git("rev-parse", "HEAD").decode().strip()
     before = state()
     user = ctypes.windll.user32
     report = dict(head=head, dpi=192, client=[2880, 1704])
@@ -71,6 +88,57 @@ def exercise(exe, out, root, mode):
                 for char in text:
                     user.PostMessageW(hwnd, 0x102, ord(char), 1)
                 time.sleep(0.55)
+
+            if mode == "--log":
+                def changed(a, b, region):
+                    box = tuple(round(coord * scale) for coord in region)
+                    with Image.open(out / (a + ".png")) as first, Image.open(out / (b + ".png")) as last:
+                        delta = ImageChops.difference(first.crop(box).convert("RGB"), last.crop(box).convert("RGB"))
+                        return sum(delta.convert("L").histogram()[12:])
+
+                time.sleep(3)
+                pick(78, 64)
+                time.sleep(0.6)
+                type_text("columns")
+                frame(f"log-{iteration}")
+                if not iteration:
+                    for y in (200, 229, 258, 287, 316, 345):
+                        pick(300, y)
+                else:
+                    pick(470, 375)
+                frame(f"draft-{iteration}")
+                pick(669, 669)
+                time.sleep(0.6)
+                frame(f"layout-{iteration}")
+                expected = dict(log_first_ref="false", log_tag_names="true", log_committer_time="true",
+                                log_refs_left="true", log_merge_parents="true", log_preview="true",
+                                log_preview_right="true" if iteration else "false")
+                if not all(settings().get(k) == v for k, v in expected.items()):
+                    raise RuntimeError("Log preferences did not survive Apply or restart")
+                click(hwnd, 530, 134)
+                time.sleep(2.5)
+                frame(f"selection-{iteration}")
+                if not iteration:
+                    click(hwnd, 1250, 134)
+                    frame("parents")
+                    click(hwnd, 1170, 181)
+                    time.sleep(2.5)
+                    frame("other-parent")
+                    drag(hwnd, (712, 578), (712, 520))
+                    frame("resized-bottom")
+                    if changed("selection-0", "other-parent", (410, 645, 760, 676)) < 120:
+                        raise RuntimeError("Switching parent did not update the diff header")
+                    if changed("selection-0", "other-parent", (1160, 171, 1350, 192)) < 80:
+                        raise RuntimeError("Switching parent did not update the changed file")
+                    if changed("other-parent", "resized-bottom", (412, 530, 670, 570)) < 200:
+                        raise RuntimeError("Bottom preview did not resize")
+                else:
+                    drag(hwnd, (977, 281), (918, 281))
+                    frame("resized-right")
+                    if changed("selection-1", "resized-right", (920, 90, 1310, 190)) < 500:
+                        raise RuntimeError("Right preview did not resize")
+                report[f"layout{iteration}"] = expected
+                continue
 
             if mode == "--menus":
                 if iteration:

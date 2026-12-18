@@ -25,6 +25,8 @@ pub(super) struct LogUi {
     pub(super) tree: bool,
     pub(super) files_open: bool,
     pub(super) summary_height: f32,
+    pub(super) preview_height: f32,
+    pub(super) preview_width: f32,
     pub(super) containing: Vec<String>,
     selected: Option<String>,
     containing_task: Option<gpui::Task<()>>,
@@ -173,6 +175,8 @@ impl RootView {
                 tree: true,
                 files_open: true,
                 summary_height: 220.0,
+                preview_height: 240.0,
+                preview_width: 420.0,
                 containing: Vec::new(),
                 selected: None,
                 containing_task: None,
@@ -183,6 +187,7 @@ impl RootView {
         if ui.selected != oid {
             ui.selected = oid.clone();
             self.detail_selected = None;
+            self.diff_scroll.scroll_to_item_strict(0, ScrollStrategy::Top);
             self.detail_expanded.clear();
             ui.containing.clear();
             ui.containing_task = None;
@@ -796,9 +801,9 @@ impl RootView {
                         .child(self.log_speed_search.clone()),
                 )
             });
-        div()
+        let log = div()
             .flex()
-            .size_full()
+            .flex_1()
             .min_h_0()
             .min_w_0()
             .overflow_hidden()
@@ -811,7 +816,45 @@ impl RootView {
             .when(self.settings.preferences.log_details, |pane| {
                 pane.child(self.pane_split("split-log-detail", ui::SplitHandle::Details, cx))
                     .child(self.log_details(ui, cx))
-            })
+            });
+        let o = &self.settings.preferences;
+        if !o.log_preview || self.panel_visible(WorkspacePanelKind::Diff, cx) {
+            return log.size_full().into_any_element();
+        }
+        let right = o.log_preview_right;
+        let pane = if right {
+            ui::SplitHandle::PreviewRight
+        } else {
+            ui::SplitHandle::PreviewBottom
+        };
+        let preview = div()
+            .flex_none()
+            .min_w_0()
+            .min_h_0()
+            .overflow_hidden()
+            .when(right, |el| el.w(px(ui.preview_width)).max_w(gpui::relative(0.55)).h_full())
+            .when(!right, |el| el.h(px(ui.preview_height)).max_h(gpui::relative(0.65)).w_full());
+        let preview = if self.git.selected_commits.len() == 1 {
+            preview.child(self.commit_diff_panel(cx))
+        } else {
+            preview
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(rgb(ui::bg()))
+                .text_color(rgb(ui::muted()))
+                .child(ui::message("log.select.one"))
+        };
+        div()
+            .flex()
+            .when(!right, |el| el.flex_col())
+            .size_full()
+            .min_h_0()
+            .min_w_0()
+            .overflow_hidden()
+            .child(log)
+            .child(self.pane_split("log-preview-split", pane, cx))
+            .child(preview)
             .into_any_element()
     }
 }

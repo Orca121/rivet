@@ -712,6 +712,7 @@ struct GitPanel {
     selected_commits: Rows,
     multi_detail: Vec<CommitDetail>,
     detail: Option<CommitDetail>,
+    diff_parent: usize,
     diff: rebased_core::RowPage,
     diff_page: Option<DiffPageState>,
     write_message: String,
@@ -825,6 +826,7 @@ impl GitPanel {
             selected_commits: Rows::default(),
             multi_detail: Vec::new(),
             detail: None,
+            diff_parent: 0,
             diff: Default::default(),
             diff_page: None,
             write_message: String::new(),
@@ -2009,6 +2011,7 @@ impl GitPanel {
         self.log_anchor = None;
         self.selected_commits.clear();
         self.multi_detail.clear();
+        self.diff_parent = 0;
         self.detail = None;
         self.diff = Default::default();
         self.diff_page = None;
@@ -2053,6 +2056,7 @@ impl GitPanel {
         });
         self.selected = indices.last();
         self.selected_commits.clone_from(indices);
+        self.diff_parent = 0;
         self.detail = details.first().cloned();
         self.multi_detail = details;
         self.diff = Default::default();
@@ -2072,6 +2076,7 @@ impl GitPanel {
         self.selected = Some(index);
         self.selected_commits = Rows::single(index);
         self.multi_detail.clear();
+        self.diff_parent = 0;
         match session.commit_detail(&summary.oid) {
             Ok(detail) => {
                 self.detail = Some(detail);
@@ -2090,13 +2095,39 @@ impl GitPanel {
         self.read_commit_diff(Some(path));
     }
 
+    fn select_diff_parent(&mut self, index: usize) -> bool {
+        if self.selected_commits.len() != 1 || self.diff_parent == index {
+            return false;
+        }
+        let (Some(session), Some(detail)) = (&self.session, &mut self.detail) else {
+            return false;
+        };
+        match session.paths_against_parent(&detail.summary, index) {
+            Ok(paths) => {
+                self.diff_parent = index;
+                detail.changed_paths = paths;
+                self.read_commit_diff(None);
+                true
+            }
+            Err(error) => {
+                self.error = Some(error.to_string());
+                false
+            }
+        }
+    }
+
     fn read_commit_diff(&mut self, path: Option<&str>) {
         self.diff = Default::default();
         self.diff_page = None;
         let (Some(session), Some(detail)) = (&self.session, &self.detail) else {
             return;
         };
-        let Some(old) = detail.parents.first().cloned().or_else(|| session.empty_tree_oid().ok()) else {
+        let Some(old) = detail
+            .parents
+            .get(self.diff_parent)
+            .cloned()
+            .or_else(|| session.empty_tree_oid().ok())
+        else {
             return;
         };
         let new = detail.summary.oid.clone();
@@ -2739,10 +2770,12 @@ impl RootView {
 
     fn pane_split(&self, id: &'static str, pane: ui::SplitHandle, cx: &mut Context<Self>) -> gpui::AnyElement {
         use ui::SplitHandle::*;
-        let vertical = matches!(pane, Summary | Message);
+        let vertical = matches!(pane, Summary | Message | PreviewBottom);
         let start = cx.listener(move |this, event: &MouseDownEvent, _, _| {
             let size = match pane {
                 Summary => this.log_ui.as_ref().map_or(220., |ui| ui.summary_height),
+                PreviewBottom => this.log_ui.as_ref().map_or(240., |ui| ui.preview_height),
+                PreviewRight => this.log_ui.as_ref().map_or(420., |ui| ui.preview_width),
                 Details => this.log_detail_width,
                 Branches => this.branch_width,
                 Message => this.message_height,
@@ -2761,6 +2794,15 @@ impl RootView {
                 Summary => {
                     if let Some(ui) = &mut this.log_ui {
                         ui.summary_height = (size + delta).clamp(76., 590.)
+                    }
+                }
+                PreviewBottom | PreviewRight => {
+                    if let Some(ui) = &mut this.log_ui {
+                        if vertical {
+                            ui.preview_height = (size + delta).clamp(112., 1200.);
+                        } else {
+                            ui.preview_width = (size + delta).clamp(220., 1600.);
+                        }
                     }
                 }
                 Details => this.log_detail_width = (size + delta).clamp(210., 800.),
@@ -4156,7 +4198,7 @@ impl RootView {
         };
         let current = detail.summary.oid.clone();
         let target = if parent {
-            detail.parents.first().cloned()
+            detail.parents.get(self.git.diff_parent).cloned()
         } else {
             self.git
                 .commits

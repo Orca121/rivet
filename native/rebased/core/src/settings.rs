@@ -124,6 +124,9 @@ pub struct Preferences {
     pub log_tag_names: bool,
     pub log_committer_time: bool,
     pub log_refs_left: bool,
+    pub log_merge_parents: bool,
+    pub log_preview: bool,
+    pub log_preview_right: bool,
     pub log_details: bool,
     pub log_author: bool,
     pub log_date: bool,
@@ -182,6 +185,9 @@ impl Default for Preferences {
             log_tag_names: false,
             log_committer_time: false,
             log_refs_left: false,
+            log_merge_parents: false,
+            log_preview: false,
+            log_preview_right: false,
             log_details: true,
             log_author: true,
             log_date: true,
@@ -244,6 +250,9 @@ impl Preferences {
             "log_tag_names" => self.log_tag_names = value.parse().unwrap_or(self.log_tag_names),
             "log_committer_time" => self.log_committer_time = value.parse().unwrap_or(self.log_committer_time),
             "log_refs_left" => self.log_refs_left = value.parse().unwrap_or(self.log_refs_left),
+            "log_merge_parents" => self.log_merge_parents = value.parse().unwrap_or(self.log_merge_parents),
+            "log_preview" => self.log_preview = value.parse().unwrap_or(self.log_preview),
+            "log_preview_right" => self.log_preview_right = value.parse().unwrap_or(self.log_preview_right),
             "log_details" => self.log_details = value.parse().unwrap_or(self.log_details),
             "log_author" => self.log_author = value.parse().unwrap_or(self.log_author),
             "log_date" => self.log_date = value.parse().unwrap_or(self.log_date),
@@ -304,6 +313,9 @@ impl Preferences {
         let _ = writeln!(text, "log_tag_names={}", self.log_tag_names);
         let _ = writeln!(text, "log_committer_time={}", self.log_committer_time);
         let _ = writeln!(text, "log_refs_left={}", self.log_refs_left);
+        let _ = writeln!(text, "log_merge_parents={}", self.log_merge_parents);
+        let _ = writeln!(text, "log_preview={}", self.log_preview);
+        let _ = writeln!(text, "log_preview_right={}", self.log_preview_right);
         let _ = writeln!(text, "log_details={}", self.log_details);
         let _ = writeln!(text, "log_author={}", self.log_author);
         let _ = writeln!(text, "log_date={}", self.log_date);

@@ -134,7 +134,13 @@ impl LogTable {
             return None;
         }
         let indices = self.labels.get(oid)?;
-        let mut marks = div().flex().items_center().flex_none().mr(px(7.0));
+        let mut marks = div()
+            .flex()
+            .items_center()
+            .flex_none()
+            .max_w(gpui::relative(0.26))
+            .overflow_hidden()
+            .mr(px(7.0));
         for (i, &pos) in indices.iter().take(3).enumerate() {
             marks = marks.child(div().when(i > 0, |el| el.ml(px(-7.0))).child(ref_mark(self.refs[pos].kind)));
         }
@@ -154,6 +160,7 @@ impl LogTable {
                     el.child(
                         div()
                             .ml(px(3.))
+                            .min_w_0()
                             .max_w(px(label_width))
                             .truncate()
                             .text_size(px(ui::small()))
@@ -244,6 +251,7 @@ impl LogTable {
                     .id(("author", global))
                     .flex_none()
                     .w(px(self.author_width))
+                    .max_w(gpui::relative(0.14))
                     .pr(px(8.0))
                     .truncate()
                     .child(author.clone())
@@ -251,16 +259,27 @@ impl LogTable {
             )
         })
         .when(self.display.columns[1], |row| {
-            row.child(div().w(px(116.0)).flex_none().truncate().child(if self.display.commit_time {
+            let date = if self.display.commit_time {
                 commit.commit_local_time.clone()
             } else {
                 commit.local_time.clone()
-            }))
+            };
+            row.child(
+                div()
+                    .id(("date", global))
+                    .w(px(116.0))
+                    .max_w(gpui::relative(0.31))
+                    .flex_none()
+                    .truncate()
+                    .child(date.clone())
+                    .tooltip(move |window, cx| Tooltip::new(date.clone()).build(window, cx)),
+            )
         })
         .when(self.display.columns[2], |row| {
             row.child(
                 div()
                     .w(px(78.))
+                    .max_w(gpui::relative(0.12))
                     .flex_none()
                     .truncate()
                     .font_family(ui::FONT_MONO)

@@ -60,6 +60,7 @@ impl RootView {
                     if this.detail_selected.as_ref() != Some(&path) {
                         this.detail_selected = Some(path.clone());
                         this.git.load_file_diff(&path);
+                        this.seek_diff_row(0, cx);
                     }
                     if event.click_count() == 2 || matches!(event, gpui::ClickEvent::Keyboard(_)) {
                         this.workspace_selected(WorkspacePanelKind::Diff, window, cx);
@@ -122,6 +123,54 @@ impl RootView {
                 }))
             })
             .into_any_element()
+    }
+
+    pub(super) fn compare_parent(&mut self, index: usize, cx: &mut Context<Self>) {
+        if self.git.select_diff_parent(index) {
+            self.detail_selected = None;
+            self.detail_expanded.clear();
+            if let Some(ui) = &mut self.log_ui {
+                ui.files_open = true;
+            }
+            self.seek_diff_row(0, cx);
+        }
+        cx.notify();
+    }
+
+    fn parent_picker(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        use gpui::component::menu::DropdownMenu;
+        let detail = self.git.detail.as_ref()?;
+        if self.git.selected_commits.len() != 1 || !self.settings.preferences.log_merge_parents || detail.parents.len() < 2 {
+            return None;
+        }
+        let owner = cx.weak_entity();
+        let selected = self.git.diff_parent;
+        let names: Vec<_> = detail
+            .parents
+            .iter()
+            .enumerate()
+            .map(|(i, id)| format!("{} {}  {}", tr("log.parent"), i + 1, id.chars().take(8).collect::<String>()))
+            .collect();
+        let name = names.get(selected)?.clone();
+        Some(
+            shell::trigger("log-compare-parent", tr("log.compare.parent"))
+                .w_full()
+                .h(px(ui::tree_row()))
+                .px_2()
+                .justify_start()
+                .child(div().flex_1().min_w_0().truncate().child(name))
+                .child(ui::icon("icons/chevronDown.svg"))
+                .dropdown_menu(move |mut menu, _, _| {
+                    for (index, name) in names.iter().enumerate() {
+                        let root = owner.clone();
+                        menu = menu.item(Item::new(name.clone()).checked(index == selected).on_click(move |_, _, cx| {
+                            let _ = root.update(cx, |this, cx| this.compare_parent(index, cx));
+                        }));
+                    }
+                    menu
+                })
+                .into_any_element(),
+        )
     }
 
     fn log_files(&self, ui: &LogUi, cx: &mut Context<Self>) -> AnyElement {
@@ -258,6 +307,7 @@ impl RootView {
             .min_h_0()
             .px(px(5.0))
             .child(tools)
+            .children(self.parent_picker(cx))
             .child(
                 div()
                     .id("log-files")

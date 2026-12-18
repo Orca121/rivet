@@ -650,6 +650,8 @@ pub fn separator(horizontal: bool) -> impl IntoElement {
 /// The empty payload that GPUI carries while a splitter is dragged.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum SplitHandle {
+    PreviewBottom,
+    PreviewRight,
     Summary,
     Details,
     Branches,

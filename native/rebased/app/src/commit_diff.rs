@@ -154,7 +154,7 @@ impl RootView {
         self.seek_diff_row(next, cx);
     }
 
-    fn seek_diff_row(&mut self, index: usize, cx: &mut Context<Self>) {
+    pub(super) fn seek_diff_row(&mut self, index: usize, cx: &mut Context<Self>) {
         if let Some(page) = self.git.diff_page.as_mut() {
             page.scroll_row = index;
         }
@@ -245,11 +245,12 @@ impl RootView {
             .min_w_0()
             .text_size(px(ui::body()))
             .bg(rgb(ui::bg()))
+            .overflow_hidden()
             .child(toolbar);
         if let Some(detail) = &self.git.detail {
             let base = detail
                 .parents
-                .first()
+                .get(self.git.diff_parent)
                 .map(|id| id[..id.len().min(8)].to_string())
                 .unwrap_or_else(|| tr("diff.root").to_owned());
             let tip = format!("{}  {}", detail.summary.short_oid, detail.summary.subject);

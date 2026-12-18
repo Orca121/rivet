@@ -877,9 +877,13 @@ impl RepositorySession {
     /// Read one commit by any revision that `git log` accepts.
     pub fn commit_detail(&self, oid: &str) -> Result<CommitDetail, RepoError> {
         let summary = self.commit_summary(oid)?;
-        let body = self.commit_body(oid)?;
-        let parents = self.commit_parents(oid)?;
-        let changed_paths = self.commit_paths(oid)?;
+        let body = self.commit_body(&summary.oid)?;
+        let parents = summary.parents.clone();
+        let changed_paths = if parents.is_empty() {
+            self.commit_paths(&summary.oid)?
+        } else {
+            self.paths_against_parent(&summary, 0)?
+        };
         Ok(CommitDetail {
             summary,
             body,
@@ -1117,23 +1121,31 @@ impl RepositorySession {
         Ok(strip_trailing_newlines(&message).to_string())
     }
 
-    fn commit_parents(&self, oid: &str) -> Result<Vec<String>, RepoError> {
-        let range = format!("{oid}^@");
-        let args = ["rev-parse", "--verify", "--quiet", "--end-of-options", &range];
-        let invocation = args.join(" ");
-        let output = Command::new("git")
-            .arg("-C")
-            .arg(&self.path)
-            .env("GIT_OPTIONAL_LOCKS", "0")
-            .args(args)
-            .output()
-            .map_err(|error| RepoError::Spawn(format!("failed to run `git {invocation}`: {error}")))?;
-        // `--quiet` makes a root commit exit non-zero with empty output.
-        Ok(String::from_utf8_lossy(&output.stdout)
-            .lines()
-            .filter(|line| !line.is_empty())
-            .map(str::to_string)
-            .collect())
+    /// List the files changed relative to one parent in Git's original order.
+    pub fn paths_against_parent(&self, commit: &CommitSummary, index: usize) -> Result<Vec<String>, RepoError> {
+        let parent = commit
+            .parents
+            .get(index)
+            .ok_or_else(|| RepoError::Format("Missing parent commit".into()))?;
+        if !matches!(commit.oid.len(), 40 | 64)
+            || parent.len() != commit.oid.len()
+            || !commit.oid.bytes().chain(parent.bytes()).all(|b| b.is_ascii_hexdigit())
+        {
+            return Err(RepoError::Format("Invalid commit pair".into()));
+        }
+        let args = [
+            "diff",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--name-only",
+            "-z",
+            "--end-of-options",
+            parent,
+            &commit.oid,
+            "--",
+        ];
+        let output = run_git(&self.path, &args)?;
+        Ok(String::from_utf8_lossy(&output).split_terminator('\0').map(str::to_owned).collect())
     }
 
     fn commit_paths(&self, oid: &str) -> Result<Vec<String>, RepoError> {
@@ -1574,6 +1586,41 @@ mod tests {
         assert_eq!(row.author_email, raw_git(dir.path(), &["log", "-1", "--format=%ae"]));
         assert_eq!(session.commit_detail(&row.oid).unwrap().summary, row);
         assert!(parse_log("truncated\0record\0").is_err());
+    }
+
+    #[test]
+    fn gc_204_merge_detail_tracks_changes_relative_to_each_parent() {
+        let (dir, session) = init_with_commits("log-merge-parents");
+        let main = raw_git(dir.path(), &["branch", "--show-current"]);
+        raw_git(dir.path(), &["switch", "-c", "submitted"]);
+        std::fs::write(dir.join("change.txt"), "submitted\n").unwrap();
+        commit_all(dir.path(), "submitted change");
+        raw_git(dir.path(), &["switch", &main]);
+        std::fs::write(dir.join("main file.txt"), "main\n").unwrap();
+        commit_all(dir.path(), "main change");
+        raw_git(dir.path(), &["merge", "--no-ff", "-m", "merge submitted", "submitted"]);
+        let mut detail = session.commit_detail("HEAD").unwrap();
+        assert_eq!(
+            detail.parents,
+            vec![
+                raw_git(dir.path(), &["rev-parse", "HEAD^1"]),
+                raw_git(dir.path(), &["rev-parse", "HEAD^2"]),
+            ]
+        );
+        assert_eq!(detail.changed_paths, ["change.txt"]);
+        for index in 0..2 {
+            let names = session.paths_against_parent(&detail.summary, index).unwrap();
+            assert_eq!(
+                names,
+                vec![raw_git(
+                    dir.path(),
+                    &["diff", "--name-only", &format!("HEAD^{}", index + 1), "HEAD"]
+                )]
+            );
+        }
+        assert!(session.paths_against_parent(&detail.summary, 2).is_err());
+        detail.summary.parents[0] = "--stat".into();
+        assert!(session.paths_against_parent(&detail.summary, 0).is_err());
     }
 
     #[test]

@@ -347,6 +347,9 @@ impl RootView {
             self.cancel_indexing();
             self.git.set_indexing(settings.enable_indexing);
         }
+        if !settings.preferences.log_merge_parents && self.git.diff_parent != 0 {
+            self.compare_parent(0, cx);
+        }
         if self.settings.log_in_editor != settings.log_in_editor {
             self.log_ui = None;
             self.log_layout = if settings.log_in_editor {
@@ -1356,6 +1359,41 @@ impl Dialog {
             .child(label("inspect").mt(px(28.)).mb(px(6.)))
             .child(row().items_start().gap(px(8.)).child(list).child(details))
     }
+    fn preview_location(&self, cx: &Context<RootView>) -> Div {
+        let o = &self.draft.preferences;
+        let mut group = row().ml(px(24.)).h(px(23.)).gap(px(16.)).child(label("previewLocation"));
+        for (right, key) in [(false, "previewBottom"), (true, "previewRight")] {
+            let selected = right == o.log_preview_right;
+            let button = row()
+                .id(key)
+                .gap(px(8.))
+                .child(
+                    div()
+                        .size(px(16.))
+                        .rounded_full()
+                        .border_1()
+                        .border_color(rgb(ui::secondary()))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .when(selected, |el| {
+                            el.bg(rgb(ui::accent())).child(div().size(px(6.)).rounded_full().bg(rgb(0xffffff)))
+                        }),
+                )
+                .child(label(key));
+            group = group.child(button.when(o.log_preview, |el| {
+                el.cursor_pointer().tab_index(0).on_click(cx.listener(move |this, _, window, cx| {
+                    if let Some(d) = &mut this.preferences {
+                        d.draft.preferences.log_preview_right = right;
+                    }
+                    window.focus(&this.focus_handle, cx);
+                    cx.notify();
+                }))
+            }));
+        }
+        group.when(!o.log_preview, |el| el.opacity(0.45))
+    }
+
     fn log(&self, cx: &Context<RootView>) -> Div {
         let s = &self.draft;
         let o = &s.preferences;
@@ -1393,6 +1431,14 @@ impl Dialog {
                         cx,
                     ))
                     .child(check("refsLeft", o.log_refs_left, |s, v| s.preferences.log_refs_left = v, cx))
+                    .child(check(
+                        "mergeParents",
+                        o.log_merge_parents,
+                        |s, v| s.preferences.log_merge_parents = v,
+                        cx,
+                    ))
+                    .child(check("logPreview", o.log_preview, |s, v| s.preferences.log_preview = v, cx))
+                    .child(self.preview_location(cx))
                     .child(heading("columns").mt(px(20.)))
                     .child(
                         column()

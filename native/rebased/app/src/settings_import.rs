@@ -128,6 +128,9 @@ fn log_options(node: roxmltree::Node<'_, '_>, next: &mut Settings) -> Result<usi
             "COMPACT_REFERENCES_VIEW" => o.log_first_ref = boolean()?,
             "SHOW_TAG_NAMES" => o.log_tag_names = boolean()?,
             "LABELS_LEFT_ALIGNED" => o.log_refs_left = boolean()?,
+            "SHOW_CHANGES_FROM_PARENTS" => o.log_merge_parents = boolean()?,
+            "SHOW_DIFF_PREVIEW" => o.log_preview = boolean()?,
+            "DIFF_PREVIEW_VERTICAL_SPLIT" => o.log_preview_right = !boolean()?,
             "PREFER_COMMIT_DATE" => o.log_committer_time = boolean()?,
             _ => continue,
         }
@@ -330,14 +333,18 @@ mod tests {
             <option name="COMPACT_REFERENCES_VIEW" value="false"/>
             <option name="SHOW_TAG_NAMES" value="true"/>
             <option name="LABELS_LEFT_ALIGNED" value="true"/>
+            <option name="SHOW_CHANGES_FROM_PARENTS" value="true"/>
+            <option name="SHOW_DIFF_PREVIEW" value="true"/>
+            <option name="DIFF_PREVIEW_VERTICAL_SPLIT" value="false"/>
             <option name="PREFER_COMMIT_DATE" value="true"/>
         </component></application>"#;
         fs::write(dir.join("vcs.xml"), xml).unwrap();
         let mut current = Settings::default();
         current.preferences.log_refs = false;
         let (next, n) = read_options(&dir, &current).unwrap();
-        assert_eq!(n, 4);
+        assert_eq!(n, 7);
         let o = &next.preferences;
+        assert!(o.log_merge_parents && o.log_preview && o.log_preview_right);
         assert!(!o.log_refs && !o.log_first_ref);
         assert!(o.log_tag_names && o.log_refs_left && o.log_committer_time);
         let path = dir.join("rivet.ini");
