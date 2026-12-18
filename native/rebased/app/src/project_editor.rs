@@ -8,8 +8,6 @@ use ui::message as tr;
 pub(super) enum Leave {
     Close,
     Exit,
-    Open(PathBuf),
-    Diff(String),
     Repository(PathBuf),
     Reload,
 }
@@ -17,7 +15,7 @@ pub(super) enum Leave {
 pub(super) struct FileEditor {
     field: Entity<EditorState>,
     document: Document,
-    dirty: bool,
+    pub(super) dirty: bool,
     saving: bool,
     error: Option<String>,
     options: Options,
@@ -47,6 +45,10 @@ impl Options {
 }
 
 impl FileEditor {
+    pub(super) fn needs_guard(&self, cx: &App) -> bool {
+        self.saving || self.modified(cx)
+    }
+
     fn modified(&self, cx: &App) -> bool {
         let value = self.field.read(cx);
         value.text().len() != self.document.text().len() || value.value().as_ref() != self.document.text()
@@ -80,7 +82,7 @@ impl RootView {
             guides: prefs.indent_guides,
             hard_tabs: prefs.hard_tabs,
         };
-        if let Some(editor) = &mut self.project.editor {
+        if let Some(editor) = &mut self.project.active.editor {
             if editor.options != options {
                 editor.field.update(cx, |state, cx| {
                     state.set_line_number(options.numbers, window, cx);
@@ -94,7 +96,9 @@ impl RootView {
             }
             return;
         }
-        let Some(document) = self.project.pending.take() else { return };
+        let Some(document) = self.project.active.pending.take() else {
+            return;
+        };
         let field = cx.new(|cx| {
             let mut state = EditorState::new(window, cx)
                 .language("rivet")
@@ -109,7 +113,7 @@ impl RootView {
             state
         });
         let changes = cx.subscribe(&field, |this, field, event: &InputEvent, cx| {
-            let Some(editor) = &mut this.project.editor else { return };
+            let Some(editor) = &mut this.project.active.editor else { return };
             if field != editor.field {
                 return;
             }
@@ -130,7 +134,7 @@ impl RootView {
             cx.notify();
         });
         let cursor = cx.observe(&field, |this, field, cx| {
-            let Some(editor) = &mut this.project.editor else { return };
+            let Some(editor) = &mut this.project.active.editor else { return };
             if field == editor.field {
                 let point = field.read(cx).cursor_position();
                 let position = (point.line, point.character);
@@ -140,7 +144,7 @@ impl RootView {
                 }
             }
         });
-        self.project.editor = Some(FileEditor {
+        self.project.active.editor = Some(FileEditor {
             position: (0, 0),
             _cursor: cursor,
             field,
@@ -157,17 +161,17 @@ impl RootView {
     }
 
     pub(super) fn editor_dirty(&self) -> bool {
-        self.project.editor.as_ref().is_some_and(|editor| editor.dirty)
+        self.project.active.editor.as_ref().is_some_and(|editor| editor.dirty)
     }
 
     pub(super) fn focus_project_editor(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let Some(editor) = &self.project.editor else { return false };
+        let Some(editor) = &self.project.active.editor else { return false };
         editor.field.update(cx, |v, cx| v.focus(window, cx));
         true
     }
 
     pub(super) fn editor_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let Some(editor) = &self.project.editor else { return false };
+        let Some(editor) = &self.project.active.editor else { return false };
         if !editor.field.read(cx).focus_handle(cx).contains_focused(window, cx) {
             return false;
         }
@@ -184,10 +188,16 @@ impl RootView {
     }
 
     pub(super) fn protect_editor(&mut self, action: Leave, cx: &mut Context<Self>) -> bool {
-        let Some(editor) = &mut self.project.editor else { return false };
-        editor.dirty = editor.modified(cx);
-        if !editor.dirty && !editor.saving {
+        if self.project.leave.is_some() {
+            return true;
+        }
+        let all = matches!(action, Leave::Repository(_) | Leave::Exit);
+        let Some(index) = self.project.guarded_tab(all, cx) else {
             return false;
+        };
+        if index != self.project.tab_index {
+            self.project.activate(index);
+            self.set_surface(Surface::ProjectFile, cx);
         }
         self.project.leave.get_or_insert(action);
         cx.notify();
@@ -196,7 +206,7 @@ impl RootView {
 
     pub(super) fn reload_project_editor(&mut self, cx: &mut Context<Self>) {
         if !self.protect_editor(Leave::Reload, cx) {
-            if let Some(path) = self.project.file.clone() {
+            if let Some(path) = self.project.active.file.clone() {
                 self.read_project_file(path, cx);
             }
         }
@@ -204,6 +214,9 @@ impl RootView {
 
     fn cancel_leave(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.project.leave = None;
+        for tab in self.project.all_tabs_mut() {
+            tab.skip_on_exit = false;
+        }
         if self.panel_visible(WorkspacePanelKind::File, cx) && self.preferences.is_none() && self.new_entry.is_none() {
             self.workspace_selected(WorkspacePanelKind::File, window, cx);
         }
@@ -211,23 +224,32 @@ impl RootView {
     }
 
     fn finish_leave(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.project.editor.as_ref().is_some_and(|e| e.saving) {
+        if self.project.active.editor.as_ref().is_some_and(|e| e.saving) {
             return;
         }
         let Some(action) = self.project.leave.take() else { return };
-        self.project.editor = None;
         match action {
-            Leave::Close => self.close_project_file(window, cx),
-            Leave::Open(file) => self.open_project_file(file, window, cx),
-            Leave::Diff(path) => self.open_change_diff(path, window, cx),
-            Leave::Repository(path) => self.open_repository(path, cx),
-            Leave::Exit => window.remove_window(),
-            Leave::Reload => self.reload_project_editor(cx),
+            Leave::Close => self.remove_project_tab(self.project.tab_index, window, cx),
+            Leave::Repository(path) => {
+                self.project.active.skip_on_exit = true;
+                self.open_repository(path, cx);
+            }
+            Leave::Exit => {
+                self.project.active.skip_on_exit = true;
+                if !self.protect_editor(Leave::Exit, cx) {
+                    window.remove_window();
+                }
+            }
+            Leave::Reload => {
+                if let Some(path) = self.project.active.file.clone() {
+                    self.read_project_file(path, cx);
+                }
+            }
         }
     }
 
     pub(super) fn save_project_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(editor) = &mut self.project.editor else { return };
+        let Some(editor) = &mut self.project.active.editor else { return };
         if editor.saving {
             return;
         }
@@ -238,6 +260,7 @@ impl RootView {
         if self.project.leave.is_none() && self.surface == Surface::ProjectFile {
             editor.field.update(cx, |state, cx| state.focus(window, cx));
         }
+        let tracked_root = self.project.active.file.as_ref().is_some_and(|path| !path.is_absolute());
         let document = editor.document.clone();
         let text = editor.field.read(cx).text().clone();
         let field = editor.field.clone();
@@ -250,21 +273,26 @@ impl RootView {
                 .spawn(async move { document.save(&text.to_string()) })
                 .await;
             let _ = owner.update_in(cx, |this, window, cx| {
-                let Some(editor) = &mut this.project.editor else { return };
-                if field != editor.field {
+                let active = this.project.active.editor.as_ref().is_some_and(|e| e.field == field);
+                let Some(editor) = this
+                    .project
+                    .all_tabs_mut()
+                    .filter_map(|t| t.editor.as_mut())
+                    .find(|e| e.field == field)
+                else {
                     return;
-                }
+                };
                 editor.saving = false;
                 match result {
                     Ok(document) => {
                         editor.document = document;
                         editor.dirty = editor.modified(cx);
                         let clean = !editor.dirty;
-                        if this.project.file.as_ref().is_some_and(|path| !path.is_absolute()) {
+                        if tracked_root {
                             this.git.refresh_status();
                             this.start_indexing(true, cx);
                         }
-                        if clean {
+                        if clean && active {
                             this.finish_leave(window, cx);
                         }
                     }
@@ -290,12 +318,13 @@ impl RootView {
         let p = ui::palette();
         let name = self
             .project
+            .active
             .file
             .as_deref()
             .and_then(Path::file_name)
             .unwrap_or_default()
             .to_string_lossy();
-        let editor = self.project.editor.as_ref().expect("unsaved editor");
+        let editor = self.project.active.editor.as_ref().expect("unsaved editor");
         let row = div()
             .flex()
             .gap_2()
@@ -398,7 +427,7 @@ impl RootView {
     }
 
     pub(super) fn editor_status(&self, cx: &Context<Self>) -> AnyElement {
-        let Some(editor) = &self.project.editor else {
+        let Some(editor) = &self.project.active.editor else {
             return div().into_any_element();
         };
         let (line, col) = editor.position;

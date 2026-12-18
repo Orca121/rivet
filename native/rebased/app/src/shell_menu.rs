@@ -123,7 +123,7 @@ impl RootView {
         use MenuCommand as C;
         let item = Entry::new;
         let file_open = self.panel_visible(WorkspacePanelKind::File, cx);
-        let editable = file_open && self.project.editor.is_some();
+        let editable = file_open && self.project.active.editor.is_some();
         let prefs = &self.settings.preferences;
         let visit = |&(key, page): &(&'static str, Surface)| {
             let shortcut = match page {

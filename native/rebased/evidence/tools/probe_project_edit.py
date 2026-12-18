@@ -12,7 +12,7 @@ import time
 
 from probe_dock import capture, window_for
 from probe_project import setup
-from probe_workspace import click, key
+from probe_workspace import click, key, drag
 
 
 def exercise(exe, out, root):
@@ -57,6 +57,13 @@ def exercise(exe, out, root):
             time.sleep(0.04)
         time.sleep(0.45)
 
+    def middle(x, y):
+        xy = round(x * scale) | (round(y * scale) << 16)
+        for message, flags in [(0x200, 0), (0x207, 16), (0x208, 0)]:
+            user.PostMessageW(hwnd, message, flags, xy)
+            time.sleep(0.1)
+        time.sleep(0.5)
+
     def expect(data, file=path):
         if file.read_bytes() != data:
             raise RuntimeError(f"Unexpected file after {events[-1]}: {file.read_bytes()!r}")
@@ -83,6 +90,44 @@ def exercise(exe, out, root):
         type_text("c9s中文")
         frame("edited")
         expect(original)
+        main = repo / "src/main.rs"
+        initial_main = main.read_bytes()
+        click(hwnd, 142, 220, twice=True)
+        time.sleep(0.7)
+        type_text("other-draft")
+        frame("two-dirty")
+        expect(initial_main, main)
+        click(hwnd, 520, 62)
+        type_text("X")
+        frame("first-again")
+        user.PostMessageW(hwnd, 0x10, 0, 0)
+        time.sleep(0.7)
+        frame("first-guard")
+        click(hwnd, 801, 455)
+        frame("second-guard")
+        from PIL import Image, ImageChops
+        def difference(a, b, bounds):
+            box = tuple(round(v * scale) for v in bounds)
+            with Image.open(out / (a + ".png")) as x, Image.open(out / (b + ".png")) as y:
+                change = ImageChops.difference(x.crop(box).convert("RGB"), y.crop(box).convert("RGB"))
+                return sum(change.convert("L").histogram()[15:])
+        if difference("first-guard", "second-guard", (518, 380, 741, 404)) < 100:
+            raise RuntimeError("Window close did not ask about the second draft")
+        key(hwnd, 0x1B)
+        frame("cancel-exit")
+        expect(original)
+        expect(initial_main, main)
+        drag(hwnd, (520, 62), (646, 62))
+        frame("reordered")
+        if difference("cancel-exit", "reordered", (482, 49, 691, 75)) < 500:
+            raise RuntimeError("Dragging the file tab did not change its position")
+        middle(518, 62)
+        frame("close-other")
+        click(hwnd, 801, 455)
+        frame("discard-other")
+        expect(initial_main, main)
+        click(hwnd, 142, 196, twice=True)
+        frame("reopen")
         user.PostMessageW(hwnd, 0x10, 0, 0)
         time.sleep(0.7)
         frame("close")
@@ -92,7 +137,7 @@ def exercise(exe, out, root):
         click(hwnd, 1375, 839)
         time.sleep(0.5)
         frame("saved")
-        expected = b"\xef\xbb\xbf" + "c9s中文base\r\n".encode()
+        expected = b"\xef\xbb\xbf" + "c9s中文Xbase\r\n".encode()
         expect(expected)
         key(hwnd, 0x23)
         type_text("end")
@@ -109,6 +154,8 @@ def exercise(exe, out, root):
         expect(b"external\r\n")
         click(hwnd, 142, 220, twice=True)
         frame("switch")
+        middle(520, 62)
+        frame("background-close")
         key(hwnd, 0x0D)
         frame("save-blocked")
         expect(b"external\r\n")

@@ -478,7 +478,7 @@ impl RootView {
                         }),
                 )
             });
-        let files = self.project.file.clone();
+        let files = self.project.active.file.clone();
         let active = files
             .as_ref()
             .and_then(|path| self.git.status.iter().position(|e| Path::new(&e.path) == path));

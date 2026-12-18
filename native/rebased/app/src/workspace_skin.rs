@@ -64,7 +64,7 @@ struct Tabs {
     root: WeakEntity<RootView>,
 }
 
-struct MovingTab(&'static str);
+struct MovingTab(String);
 
 impl Render for MovingTab {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
@@ -79,7 +79,7 @@ impl Render for MovingTab {
             .text_color(rgb(ui::fg()))
             .font_family(ui::font())
             .text_size(px(ui::body()))
-            .child(self.0)
+            .child(self.0.clone())
     }
 }
 
@@ -103,6 +103,130 @@ impl WorkspacePanelKind {
             Self::Log => "log",
             Self::Diff => "diff",
         })
+    }
+}
+
+#[derive(Clone)]
+struct FileDrag(usize, String);
+
+impl Tabs {
+    fn file_tabs(&self, group: &TabGroupContext, panel_ix: usize, can_drag: bool, project: &project::ProjectView, cx: &App) -> AnyElement {
+        use gpui::component::{
+            menu::{DropdownMenu, PopupMenuItem as Item},
+            tooltip::Tooltip,
+        };
+        let multiple = !project.inactive.is_empty();
+        let selected = project.tab_index;
+        let mut strip = div()
+            .id("project-tabs")
+            .min_w_0()
+            .flex()
+            .items_center()
+            .gap(px(3.))
+            .overflow_x_scroll()
+            .track_scroll(&project.tab_scroll);
+        let mut paths = Vec::new();
+        for (index, entry) in project.tabs().enumerate() {
+            let Some(path) = entry.file.as_deref() else { continue };
+            let mut full = path.to_string_lossy().into_owned();
+            let mut label = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+            if entry.change {
+                label = format!("{}: {label}", tr("commit"));
+                full = format!("{}: {full}", tr("commit"));
+            } else if entry.editor.as_ref().is_some_and(|e| e.dirty) {
+                label.push_str(" *");
+                full.push_str(" *");
+            }
+            paths.push(full.clone());
+            let owner = self.root.clone();
+            let close = owner.clone();
+            let middle = owner.clone();
+            let reorder = owner.clone();
+            let select = group.clone();
+            let active = panel_ix == group.active_ix() && index == selected;
+            let mut tab = ui::interactive(("file-tab", index))
+                .h(px(28.))
+                .px(px(7.))
+                .gap(px(5.))
+                .when(active, |el| el.bg(rgb(ui::chrome())).border_color(rgb(ui::palette().outline)))
+                .child(if entry.change {
+                    ui::icon("icons/diff.svg").into_any_element()
+                } else {
+                    ui::file_type(&path.to_string_lossy()).into_any_element()
+                })
+                .child(div().max_w(px(210.)).truncate().child(label.clone()))
+                .tooltip(move |window, cx| Tooltip::new(full.clone()).build(window, cx))
+                .child(
+                    ui::action(("close-file-tab", index), "icons/close.svg", tr("close"), false)
+                        .size(px(18.))
+                        .on_click(move |_, window, cx| {
+                            cx.stop_propagation();
+                            let _ = close.update(cx, |this, cx| this.close_project_tab(index, window, cx));
+                        }),
+                )
+                .on_mouse_down(MouseButton::Middle, move |_, window, cx| {
+                    cx.stop_propagation();
+                    let _ = middle.update(cx, |this, cx| this.close_project_tab(index, window, cx));
+                })
+                .on_click(move |event, window, cx| {
+                    select.select_tab(panel_ix, window, cx);
+                    let _ = owner.update(cx, |this, cx| this.select_project_tab(index, window, cx));
+                    if event.click_count() == 2 {
+                        select.toggle_zoom(window, cx);
+                    }
+                })
+                .on_drop(move |drag: &FileDrag, _, cx| {
+                    cx.stop_propagation();
+                    let _ = reorder.update(cx, |this, cx| {
+                        this.project.move_tab(drag.0, index);
+                        cx.notify();
+                    });
+                });
+            if multiple && can_drag {
+                tab = tab.on_drag(FileDrag(index, label), |drag, _, _, cx| {
+                    cx.stop_propagation();
+                    cx.new(|_| MovingTab(drag.1.clone()))
+                });
+            } else if let Some(drag) = group.drag_panel(panel_ix, cx).filter(|_| can_drag) {
+                tab = tab.on_drag(drag, move |drag, offset, _, cx| {
+                    cx.stop_propagation();
+                    drag.set_drag_offset(offset);
+                    drag.set_preview_size(size(px(112.), px(m::CONTROL)));
+                    cx.new(|_| MovingTab(label.clone()))
+                });
+            }
+            strip = strip.child(tab);
+        }
+        let owner = self.root.clone();
+        let drop_here = group.clone();
+        div()
+            .flex()
+            .items_center()
+            .min_w_0()
+            .overflow_hidden()
+            .child(strip)
+            .on_drop(move |drag: &DragPanel, window, cx| {
+                cx.stop_propagation();
+                drop_here.drop_panel(drag.clone(), Some(panel_ix), true, window, cx);
+            })
+            .when(multiple, |el| {
+                el.child(
+                    shell::trigger("project-tab-list", tr("project.tabs"))
+                        .px_0()
+                        .size(px(24.))
+                        .child(ui::icon("icons/chevronDown.svg"))
+                        .dropdown_menu_with_anchor(gpui::Anchor::TopRight, move |mut menu, _, _| {
+                            for (index, path) in paths.iter().enumerate() {
+                                let owner = owner.clone();
+                                menu = menu.item(Item::new(path.clone()).checked(selected == index).on_click(move |_, window, cx| {
+                                    let _ = owner.update(cx, |this, cx| this.select_project_tab(index, window, cx));
+                                }));
+                            }
+                            menu
+                        }),
+                )
+            })
+            .into_any_element()
     }
 }
 
@@ -179,24 +303,19 @@ impl TabGroupRenderer for Tabs {
             if side_tools && !active {
                 continue;
             }
+            if is_file {
+                if let Some(root) = &root {
+                    bar = bar.child(self.file_tabs(group, ix, can_drag, &root.read(cx).project, cx));
+                }
+                continue;
+            }
             let single = tool && (side_tools || group.panels().len() == 1);
             let owner = self.root.clone();
             let select = group.clone();
             let zoom = group.clone();
             let drop_here = group.clone();
             let title = kind.label();
-            let mut label = if is_file {
-                root.as_ref()
-                    .and_then(|r| {
-                        r.read(cx)
-                            .project
-                            .file
-                            .as_ref()?
-                            .file_name()
-                            .map(|p| p.to_string_lossy().into_owned())
-                    })
-                    .unwrap_or_else(|| title.into())
-            } else if is_diff {
+            let label = if is_diff {
                 root.as_ref()
                     .and_then(|r| {
                         let state = r.read(cx);
@@ -213,11 +332,6 @@ impl TabGroupRenderer for Tabs {
             } else {
                 title.to_string()
             };
-            if is_file && root.as_ref().is_some_and(|r| r.read(cx).project.diff.is_some()) {
-                label = format!("{}: {}", tr("commit"), label);
-            } else if is_file && root.as_ref().is_some_and(|r| r.read(cx).editor_dirty()) {
-                label.push_str(" *");
-            }
             let close = self.root.clone();
             let tab = ui::interactive(("workspace-tab", ix))
                 .h(px(28.0))
@@ -228,11 +342,6 @@ impl TabGroupRenderer for Tabs {
                 })
                 .when(single, |el| el.font_weight(gpui::FontWeight::BOLD))
                 .when(!tool, |el| {
-                    if is_file {
-                        if let Some(path) = root.as_ref().and_then(|r| r.read(cx).project.file.as_ref()) {
-                            return el.child(ui::file_type(&path.to_string_lossy()));
-                        }
-                    }
                     el.child(ui::icon(match kind {
                         WorkspacePanelKind::Project => "icons/project.svg",
                         WorkspacePanelKind::File => "icons/file.svg",
@@ -243,26 +352,17 @@ impl TabGroupRenderer for Tabs {
                     }))
                 })
                 .child(div().max_w(px(250.0)).truncate().child(label))
-                .when(is_file || is_diff && shared_editor, |el| {
+                .when(is_diff && shared_editor, |el| {
                     el.child(
-                        ui::action(
-                            if is_file { "close-project-file" } else { "close-diff" },
-                            "icons/close.svg",
-                            tr("close"),
-                            false,
-                        )
-                        .size(px(18.0))
-                        .on_click(move |_, window, cx| {
-                            cx.stop_propagation();
-                            let _ = close.update(cx, |this, cx| {
-                                if is_file {
-                                    this.close_project_file(window, cx);
-                                    return;
-                                }
-                                this.diff_open = false;
-                                this.workspace_selected(WorkspacePanelKind::Log, window, cx);
-                            });
-                        }),
+                        ui::action("close-diff", "icons/close.svg", tr("close"), false)
+                            .size(px(18.0))
+                            .on_click(move |_, window, cx| {
+                                cx.stop_propagation();
+                                let _ = close.update(cx, |this, cx| {
+                                    this.diff_open = false;
+                                    this.workspace_selected(WorkspacePanelKind::Log, window, cx);
+                                });
+                            }),
                     )
                 })
                 .on_click(move |event, window, cx| {
@@ -281,7 +381,7 @@ impl TabGroupRenderer for Tabs {
                     cx.stop_propagation();
                     drag.set_drag_offset(offset);
                     drag.set_preview_size(size(px(112.0), px(m::CONTROL)));
-                    cx.new(|_| MovingTab(title))
+                    cx.new(|_| MovingTab(title.into()))
                 })
             } else {
                 tab
@@ -299,7 +399,7 @@ impl TabGroupRenderer for Tabs {
             let collapse = self.root.clone();
             let expand = self.root.clone();
             let locate = self.root.clone();
-            let linked = root.as_ref().is_some_and(|r| r.read(cx).project.file.is_some());
+            let linked = root.as_ref().is_some_and(|r| r.read(cx).project.active.file.is_some());
             let new = shell::trigger("new-project-file", tr("project.new"))
                 .px_0()
                 .w(px(33.))

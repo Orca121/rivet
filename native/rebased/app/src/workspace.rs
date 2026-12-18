@@ -265,7 +265,7 @@ impl RootView {
             return;
         };
         let file_id = workspace.id(WorkspacePanelKind::File);
-        let open = self.project.file.is_some();
+        let open = self.project.active.file.is_some();
         if open != dock.read(cx).panel(file_id).is_some() {
             dock.update(cx, |area, cx| {
                 if open {
