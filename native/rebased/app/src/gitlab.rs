@@ -54,7 +54,7 @@ pub fn project_from_remote(url: &str) -> Option<String> {
 }
 
 fn request_command(method: &str, url: &str, fields: &[(&str, &str)], authenticated: bool) -> Command {
-    let mut cmd = Command::new("curl");
+    let mut cmd = rebased_core::process::background_command("curl");
     cmd.env_remove("GITLAB_TOKEN").args([
         "-q",
         "-sS",

@@ -11,7 +11,7 @@
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, BufWriter, Write};
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use crate::cancel::CancelToken;
 use crate::escaped::{escape, unescape};
@@ -106,11 +106,10 @@ fn update_index(repo: &Path, index_path: &Path, cancel: Option<&CancelToken>, re
     let temporary = index_path.with_extension(format!("{}-{nonce}.tmp", std::process::id()));
     let file = File::create_new(&temporary).map_err(|e| e.to_string())?;
     let pending = PendingIndex(temporary);
-    let mut child = Command::new("git")
+    let mut child = crate::process::git_command()
         .arg("-C")
         .arg(repo)
         .args(["ls-files", "-z"])
-        .env("GIT_OPTIONAL_LOCKS", "0")
         .env("GIT_TERMINAL_PROMPT", "0")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

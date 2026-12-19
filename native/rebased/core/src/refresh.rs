@@ -7,7 +7,6 @@
 //! and one `git for-each-ref` per snapshot.
 
 use std::path::Path;
-use std::process::Command;
 
 /// One reference and the object that it points to.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -135,10 +134,9 @@ pub fn refresh_plan(old: &RepoSnapshot, new: &RepoSnapshot) -> RefreshPlan {
 }
 
 fn git(repo: &Path, args: &[&str]) -> Result<String, String> {
-    let output = Command::new("git")
+    let output = crate::process::git_command()
         .arg("-C")
         .arg(repo)
-        .env("GIT_OPTIONAL_LOCKS", "0")
         .args(args)
         .output()
         .map_err(|error| format!("cannot run `git {}`: {error}", args.join(" ")))?;
@@ -156,6 +154,7 @@ fn git(repo: &Path, args: &[&str]) -> Result<String, String> {
 mod tests {
     use super::*;
     use std::path::PathBuf;
+    use std::process::Command;
 
     struct TempDir(PathBuf);
 

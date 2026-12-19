@@ -1,3 +1,5 @@
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 //! GPUI application for the Rebased MVP.
 //!
 //! M0 surfaces:
@@ -25,7 +27,6 @@
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::rc::Rc;
 use std::time::Instant;
 
@@ -2446,8 +2447,7 @@ fn fixture_commit(dir: &Path, message: &str) -> Result<(), String> {
 }
 
 fn fixture_git(dir: &Path, args: &[&str]) -> Result<(), String> {
-    let output = Command::new("git")
-        .env("GIT_OPTIONAL_LOCKS", "0")
+    let output = rebased_core::process::git_command()
         .arg("-C")
         .arg(dir)
         .args(args)

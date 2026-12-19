@@ -5,7 +5,6 @@
 //! tree and does not read an object.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 /// One pack file and its byte length.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -94,10 +93,9 @@ fn file_len(path: &Path) -> Option<u64> {
 }
 
 fn absolute_git_path(repo: &Path, args: &[&str]) -> Result<PathBuf, String> {
-    let output = Command::new("git")
+    let output = crate::process::git_command()
         .arg("-C")
         .arg(repo)
-        .env("GIT_OPTIONAL_LOCKS", "0")
         .args(args)
         .output()
         .map_err(|error| format!("cannot run `git {}`: {error}", args.join(" ")))?;

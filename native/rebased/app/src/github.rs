@@ -4,7 +4,6 @@
 //! so the integration works only when the CLI is installed and signed in.
 
 use std::path::Path;
-use std::process::Command;
 
 /// One pull request row.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -100,7 +99,7 @@ pub fn list_pull_requests(repository: &str, state: &str) -> Result<Vec<PullReque
     if !matches!(state, "open" | "closed" | "merged" | "all") {
         return Err(format!("invalid pull request state: {state}"));
     }
-    let output = Command::new("gh")
+    let output = rebased_core::process::background_command("gh")
         .env("GIT_OPTIONAL_LOCKS", "0")
         .args([
             "pr",
@@ -127,7 +126,7 @@ pub fn list_pull_requests(repository: &str, state: &str) -> Result<Vec<PullReque
 
 /// Read one pull request with its reviews, checks and comments, as plain text.
 pub fn pull_request_text(repository: &str, number: &str) -> Result<String, String> {
-    let output = Command::new("gh").env("GIT_OPTIONAL_LOCKS", "0")
+    let output = rebased_core::process::background_command("gh").env("GIT_OPTIONAL_LOCKS", "0")
         .args([
             "pr",
             "view",
@@ -151,7 +150,7 @@ pub fn pull_request_text(repository: &str, number: &str) -> Result<String, Strin
 
 /// Return the default branch of the remote repository.
 pub fn default_branch(repository: &str) -> Result<String, String> {
-    let output = Command::new("gh")
+    let output = rebased_core::process::background_command("gh")
         .env("GIT_OPTIONAL_LOCKS", "0")
         .args([
             "repo",
@@ -185,7 +184,7 @@ pub fn create_pull_request(cwd: &Path, repository: &str, title: &str, body: &str
     if base.trim().is_empty() || head.trim().is_empty() {
         return Err("base or head branch is empty".to_string());
     }
-    let output = Command::new("gh")
+    let output = rebased_core::process::background_command("gh")
         .env("GIT_OPTIONAL_LOCKS", "0")
         .args([
             "pr", "create", "--repo", repository, "--title", title, "--body", body, "--base", base, "--head", head,
@@ -207,7 +206,7 @@ pub fn create_pull_request(cwd: &Path, repository: &str, title: &str, body: &str
 
 /// Check out a pull request branch through `gh pr checkout`.
 pub fn checkout_pull_request(cwd: &Path, number: &str) -> Result<String, String> {
-    let output = Command::new("gh")
+    let output = rebased_core::process::background_command("gh")
         .env("GIT_OPTIONAL_LOCKS", "0")
         .args(["pr", "checkout", number])
         .current_dir(cwd)
@@ -226,7 +225,7 @@ pub fn checkout_pull_request(cwd: &Path, number: &str) -> Result<String, String>
 
 /// Return the unified diff of one pull request, limited to 600 lines.
 pub fn pull_request_diff(repository: &str, number: &str) -> Result<String, String> {
-    let output = Command::new("gh")
+    let output = rebased_core::process::background_command("gh")
         .env("GIT_OPTIONAL_LOCKS", "0")
         .args(["pr", "diff", number, "--repo", repository])
         .env("GH_PROMPT_DISABLED", "1")
@@ -250,7 +249,7 @@ pub fn review_comment(cwd: &Path, number: &str, body: &str) -> Result<(), String
     if body.trim().is_empty() {
         return Err("review body is empty".to_string());
     }
-    let output = Command::new("gh")
+    let output = rebased_core::process::background_command("gh")
         .env("GIT_OPTIONAL_LOCKS", "0")
         .args(["pr", "review", number, "--comment", "--body", body])
         .current_dir(cwd)
@@ -268,7 +267,7 @@ pub fn merge_pull_request(cwd: &Path, number: &str) -> Result<(), String> {
     if number.trim().is_empty() {
         return Err("pull request number is empty".to_string());
     }
-    let output = Command::new("gh")
+    let output = rebased_core::process::background_command("gh")
         .env("GIT_OPTIONAL_LOCKS", "0")
         .args(["pr", "merge", number, "--squash", "--delete-branch"])
         .current_dir(cwd)
@@ -286,7 +285,7 @@ pub fn comment(repository: &str, number: &str, body: &str) -> Result<(), String>
     if body.trim().is_empty() {
         return Err("comment body is empty".to_string());
     }
-    let output = Command::new("gh")
+    let output = rebased_core::process::background_command("gh")
         .env("GIT_OPTIONAL_LOCKS", "0")
         .args(["pr", "comment", number, "--repo", repository, "--body", body])
         .env("GH_PROMPT_DISABLED", "1")

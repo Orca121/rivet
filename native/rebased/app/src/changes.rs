@@ -1025,7 +1025,7 @@ mod tests {
         assert_eq!(panel.changes.included, [1, 1, 0], "{:?}", panel.last_write_note);
         assert_eq!(panel.changes.selection.iter().collect::<Vec<_>>(), [1, 2]);
         assert_eq!(panel.changes.cursor, 2);
-        let data = Command::new("git")
+        let data = std::process::Command::new("git")
             .env("GIT_OPTIONAL_LOCKS", "0")
             .current_dir(&repo.0)
             .args(["show", ":notes.txt"])

@@ -14,7 +14,7 @@ use std::collections::HashSet;
 use std::fs::File;
 use std::io::{BufRead, BufReader, BufWriter, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::Instant;
 
 use crate::cancel::CancelToken;
@@ -122,10 +122,9 @@ impl QueryIndex {
         let mut records_out = BufWriter::new(records_file);
         writeln!(records_out, "{HEADER}").map_err(|error| format!("cannot write {}: {error}", out.display()))?;
 
-        let mut child = Command::new("git")
+        let mut child = crate::process::git_command()
             .arg("-C")
             .arg(repo)
-            .env("GIT_OPTIONAL_LOCKS", "0")
             .args([
                 "--no-pager",
                 "log",
@@ -302,10 +301,9 @@ impl QueryIndex {
 }
 
 fn write_paths(repo: &Path, out: &mut impl Write, cancel: &CancelToken) -> Result<usize, String> {
-    let mut child = Command::new("git")
+    let mut child = crate::process::git_command()
         .arg("-C")
         .arg(repo)
-        .env("GIT_OPTIONAL_LOCKS", "0")
         .args([
             "--no-pager",
             "log",

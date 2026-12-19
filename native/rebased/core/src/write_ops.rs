@@ -7,7 +7,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use crate::diff::{DiffHunk, DiffLine};
 
@@ -204,12 +204,8 @@ pub fn set_paths_staged(repo: &Path, paths: &[&str], staged: bool) -> Result<(),
     {
         return Err("Expected a list of relative file names".into());
     }
-    let mut command = Command::new("git");
-    command
-        .arg("-C")
-        .arg(repo)
-        .env("GIT_OPTIONAL_LOCKS", "0")
-        .arg("--literal-pathspecs");
+    let mut command = crate::process::git_command();
+    command.arg("-C").arg(repo).arg("--literal-pathspecs");
     if staged {
         command.arg("add");
     } else {
@@ -251,10 +247,9 @@ pub fn stage_patch(repo: &Path, patch: &str) -> Result<(), String> {
     if patch.trim().is_empty() {
         return Err("patch must not be empty".to_string());
     }
-    let mut child = Command::new("git")
+    let mut child = crate::process::git_command()
         .arg("-C")
         .arg(repo)
-        .env("GIT_OPTIONAL_LOCKS", "0")
         .args(["apply", "--cached", "-"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -326,10 +321,9 @@ pub fn unstage_patch(repo: &Path, patch: &str) -> Result<(), String> {
     if patch.trim().is_empty() {
         return Err("patch must not be empty".to_string());
     }
-    let mut child = Command::new("git")
+    let mut child = crate::process::git_command()
         .arg("-C")
         .arg(repo)
-        .env("GIT_OPTIONAL_LOCKS", "0")
         .args(["apply", "--cached", "--reverse", "-"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -1052,10 +1046,9 @@ pub fn clone_repository(url: &str, destination: &Path) -> Result<(), String> {
     if let Some(parent) = destination.parent() {
         fs::create_dir_all(parent).map_err(|error| format!("create {}: {error}", parent.display()))?;
     }
-    let output = Command::new("git")
+    let output = crate::process::git_command()
         .args(["clone", "--", url])
         .arg(destination)
-        .env("GIT_OPTIONAL_LOCKS", "0")
         .env("GIT_TERMINAL_PROMPT", "0")
         .output()
         .map_err(|error| format!("start git clone: {error}"))?;
@@ -1206,10 +1199,9 @@ pub fn credential_fill(repo: &Path, protocol: &str, host: &str) -> Result<Creden
     if protocol.is_empty() || host.is_empty() || protocol.contains('\n') || host.contains('\n') {
         return Err("credential protocol and host must be non-empty single lines".to_string());
     }
-    let mut child = Command::new("git")
+    let mut child = crate::process::git_command()
         .arg("-C")
         .arg(repo)
-        .env("GIT_OPTIONAL_LOCKS", "0")
         .env("GIT_TERMINAL_PROMPT", "0")
         .args(["credential", "fill"])
         .stdin(Stdio::piped())
@@ -1383,8 +1375,8 @@ fn run_git(repo: &Path, args: &[&str]) -> Result<std::process::Output, String> {
 }
 
 fn run_git_with_env(repo: &Path, args: &[&str], envs: &[(&str, &str)]) -> Result<std::process::Output, String> {
-    let mut command = Command::new("git");
-    command.arg("-C").arg(repo).env("GIT_OPTIONAL_LOCKS", "0").args(args);
+    let mut command = crate::process::git_command();
+    command.arg("-C").arg(repo).args(args);
     for (key, value) in envs {
         command.env(key, value);
     }

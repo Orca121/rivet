@@ -8,7 +8,7 @@
 
 use std::fmt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use crate::diff::DiffLine;
 use crate::git_compat::{
@@ -467,10 +467,9 @@ impl RepositorySession {
     pub fn merge_versions(&self, path: &str) -> Result<(String, String, String), RepoError> {
         let read = |stage: u8| -> Result<String, RepoError> {
             let spec = format!(":{stage}:{path}");
-            let output = Command::new("git")
+            let output = crate::process::git_command()
                 .arg("-C")
                 .arg(&self.path)
-                .env("GIT_OPTIONAL_LOCKS", "0")
                 .args(["show", "--end-of-options", &spec])
                 .output()
                 .map_err(|error| RepoError::Spawn(format!("failed to run `git show {spec}`: {error}")))?;
@@ -646,10 +645,9 @@ impl RepositorySession {
             return Ok(None);
         }
         let hash = text.to_ascii_lowercase();
-        let candidate = Command::new("git")
+        let candidate = crate::process::git_command()
             .arg("-C")
             .arg(&self.path)
-            .env("GIT_OPTIONAL_LOCKS", "0")
             .args([
                 "rev-parse",
                 "--verify",
@@ -672,10 +670,9 @@ impl RepositorySession {
             if !query.branches.is_empty() || !query.all_branches {
                 let mut reachable = false;
                 for tip in starts {
-                    let check = Command::new("git")
+                    let check = crate::process::git_command()
                         .arg("-C")
                         .arg(&self.path)
-                        .env("GIT_OPTIONAL_LOCKS", "0")
                         .args(["merge-base", "--is-ancestor", &oid, &tip])
                         .output()
                         .map_err(|err| RepoError::Spawn(err.to_string()))?;
@@ -778,10 +775,9 @@ impl RepositorySession {
                 (oid, false)
             }
         };
-        let mut process = Command::new("git")
+        let mut process = crate::process::git_command()
             .arg("-C")
             .arg(&self.path)
-            .env("GIT_OPTIONAL_LOCKS", "0")
             .args(["log", "--format=%H %P", "--no-show-signature"])
             .args(starts)
             .stdout(Stdio::piped())
@@ -1130,10 +1126,9 @@ impl RepositorySession {
     /// tree as the old revision.
     pub fn empty_tree_oid(&self) -> Result<String, RepoError> {
         let args = ["hash-object", "-t", "tree", "--stdin"];
-        let mut child = Command::new("git")
+        let mut child = crate::process::git_command()
             .arg("-C")
             .arg(&self.path)
-            .env("GIT_OPTIONAL_LOCKS", "0")
             .args(args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -1161,10 +1156,9 @@ impl RepositorySession {
     /// name order is the start, so the log is still readable. `None` means
     /// the repository has no commit.
     fn head_revision(&self) -> Result<Option<String>, RepoError> {
-        let output = Command::new("git")
+        let output = crate::process::git_command()
             .arg("-C")
             .arg(&self.path)
-            .env("GIT_OPTIONAL_LOCKS", "0")
             .args(["rev-parse", "--verify", "--quiet", "HEAD"])
             .output()
             .map_err(|error| RepoError::Spawn(format!("failed to run `git rev-parse`: {error}")))?;
@@ -1320,10 +1314,9 @@ fn log_args(start: &str, skip: usize, limit: usize) -> Vec<String> {
 }
 
 fn run_git(repo: &Path, args: &[&str]) -> Result<Vec<u8>, RepoError> {
-    let output = Command::new("git")
+    let output = crate::process::git_command()
         .arg("-C")
         .arg(repo)
-        .env("GIT_OPTIONAL_LOCKS", "0")
         .args(args)
         .output()
         .map_err(|error| RepoError::Spawn(format!("failed to run `git {}`: {error}", args.join(" "))))?;
@@ -1400,6 +1393,7 @@ mod tests {
     use crate::git_compat::{
         host_git_version, init_bare_repo, init_repo, list_remotes, list_submodules, specialty_available, submodule_status,
     };
+    use std::process::Command;
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::{SystemTime, UNIX_EPOCH};
 

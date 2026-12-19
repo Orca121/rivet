@@ -18,7 +18,7 @@ use std::fmt;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use crate::index::{IndexEntry, IndexFile};
 
@@ -127,7 +127,7 @@ fn parse_dot_digits(bytes: &[u8], pos: usize) -> Option<(u32, usize)> {
 
 /// Run `git --version` on this host and parse its output.
 pub fn host_git_version() -> Result<GitVersion, String> {
-    let output = Command::new("git")
+    let output = crate::process::git_command()
         .arg("--version")
         .output()
         .map_err(|error| format!("failed to run `git --version`: {error}"))?;
@@ -811,10 +811,9 @@ pub fn detect_lfs(repo: &Path) -> Result<LfsFacts, String> {
     let paths = ls_files(repo)?;
     let mut attribute_paths = Vec::new();
     if !paths.is_empty() {
-        let mut child = Command::new("git")
+        let mut child = crate::process::git_command()
             .arg("-C")
             .arg(repo)
-            .env("GIT_OPTIONAL_LOCKS", "0")
             .args(["check-attr", "-z", "--stdin", "filter"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -852,7 +851,7 @@ pub fn detect_lfs(repo: &Path) -> Result<LfsFacts, String> {
             }
         }
     }
-    let runtime = Command::new("git")
+    let runtime = crate::process::git_command()
         .arg("lfs")
         .arg("version")
         .output()
@@ -1028,7 +1027,7 @@ pub fn init_bare_repo(dir: &Path, ref_format: Option<&str>, object_format: Optio
 }
 
 fn run_init(dir: &Path, bare: bool, ref_format: Option<&str>, object_format: Option<&str>) -> Result<(), String> {
-    let mut command = Command::new("git");
+    let mut command = crate::process::git_command();
     command.arg("init");
     if bare {
         command.arg("--bare");
@@ -1098,10 +1097,9 @@ fn git_repo_output_optional(repo: &Path, args: &[&str]) -> Result<Option<String>
 }
 
 fn run_git(repo: &Path, args: &[&str]) -> Result<std::process::Output, String> {
-    Command::new("git")
+    crate::process::git_command()
         .arg("-C")
         .arg(repo)
-        .env("GIT_OPTIONAL_LOCKS", "0")
         .args(args)
         .output()
         .map_err(|error| format!("failed to run `git {}`: {error}", args.join(" ")))
@@ -1111,6 +1109,7 @@ fn run_git(repo: &Path, args: &[&str]) -> Result<std::process::Output, String> {
 mod tests {
     use super::*;
     use std::path::PathBuf;
+    use std::process::Command;
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::{SystemTime, UNIX_EPOCH};
 
