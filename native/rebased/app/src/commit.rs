@@ -11,6 +11,44 @@ pub(super) fn label(key: &'static str) -> &'static str {
         .unwrap_or(key)
 }
 
+#[derive(Default)]
+pub(super) struct RecentMessages {
+    path: Option<PathBuf>,
+    pub(super) entries: Rc<Vec<String>>,
+}
+
+impl RecentMessages {
+    pub(super) fn load(settings: &Path, repo: &Path) -> Self {
+        let path = settings.with_extension(format!("messages-{:016x}.json", path_key(repo)));
+        let entries = std::fs::read(&path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Vec<String>>(&bytes).ok())
+            .unwrap_or_default();
+        Self {
+            path: Some(path),
+            entries: Rc::new(entries),
+        }
+    }
+
+    fn record(&mut self, message: &str) -> std::io::Result<()> {
+        if message.trim().is_empty() {
+            return Ok(());
+        }
+        let entries = Rc::make_mut(&mut self.entries);
+        entries.retain(|old| old != message);
+        entries.insert(0, message.to_owned());
+        entries.truncate(25);
+        let Some(path) = &self.path else { return Ok(()) };
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let bytes = serde_json::to_vec(entries)?;
+        let temp = path.with_extension(format!("{}.tmp", std::process::id()));
+        std::fs::write(&temp, bytes)?;
+        std::fs::rename(temp, path)
+    }
+}
+
 pub(super) struct Amendment {
     oid: String,
     original: String,
@@ -117,10 +155,14 @@ impl GitPanel {
         };
         match result {
             Ok(result) => {
+                let saved = self.recent_messages.record(&self.write_message);
                 self.write_message.clear();
                 self.amend = None;
                 self.load_branches();
-                self.last_write_note = Some(format!("commit {}", result.short_oid));
+                self.last_write_note = Some(match saved {
+                    Ok(()) => format!("commit {}", result.short_oid),
+                    Err(error) => format!("commit {}. {} {error}", result.short_oid, label("history.failed")),
+                });
                 if review_push {
                     match RemoteReview::new(self, result.oid, Transfer::Push) {
                         Ok(review) => self.remote_review = Some(review),
@@ -192,6 +234,7 @@ impl RootView {
                     .default_value(draft)
             });
             let changes = cx.subscribe(&state, |this, state, event: &InputEvent, cx| match event {
+                InputEvent::Focus => cx.notify(),
                 InputEvent::Change => {
                     this.git.write_message = state.read(cx).value().to_string();
                     let o = &this.settings.preferences;
@@ -271,6 +314,7 @@ impl RootView {
             return false;
         } else if key == "escape" {
             window.focus(&self.focus_handle, cx);
+            cx.notify();
         } else if (mods.alt && key == "0") || key == "tab" {
             return false;
         } else {
@@ -383,6 +427,28 @@ mod tests {
     }
 
     #[test]
+    fn m3_recent_messages_keep_full_text_and_isolate_repositories() {
+        let repo = create_fixture().unwrap();
+        let config = repo.join(".git/test-settings.txt");
+        let mut history = RecentMessages::load(&config, &repo);
+        for i in 0..27 {
+            history.record(&format!("Subject {i}")).unwrap();
+        }
+        history.record("Subject 7").unwrap();
+        history.record("  ").unwrap();
+        let body = "标题\n\nFull body with details\nSecond line";
+        history.record(body).unwrap();
+        let loaded = RecentMessages::load(&config, &repo);
+        assert_eq!(loaded.entries.len(), 25);
+        assert_eq!(loaded.entries[0], body);
+        assert_eq!(loaded.entries[1], "Subject 7");
+        assert_eq!(loaded.entries[2], "Subject 26");
+        assert_eq!(loaded.entries.iter().filter(|s| *s == "Subject 7").count(), 1);
+        assert!(RecentMessages::load(&config, &repo.join("another")).entries.is_empty());
+        std::fs::remove_dir_all(repo).unwrap();
+    }
+
+    #[test]
     fn m5_commit_inspections_respect_individual_flags_and_unicode() {
         let mut o = rebased_core::settings::Preferences::default();
         assert_eq!(inspection("hello\nbody", &o), None);
@@ -405,6 +471,7 @@ mod tests {
         panel.toggle_amend();
         assert_eq!(panel.write_message, "draft");
         panel.submit_index(true);
+        assert!(panel.recent_messages.entries.is_empty());
         assert_eq!(panel.write_message, "draft");
         assert!(panel.remote_review.is_none());
         assert_eq!(panel.session.as_ref().unwrap().commit_count().unwrap(), 3);
@@ -432,8 +499,12 @@ mod tests {
         fixture_git(&dir, &["init", "--bare", remote.to_str().unwrap()]).unwrap();
         fixture_git(&dir, &["remote", "add", "origin", remote.to_str().unwrap()]).unwrap();
         fixture_git(&dir, &["add", "notes.txt"]).unwrap();
-        panel.write_message = "fourth line".into();
+        let settings = dir.join(".git/test-settings.txt");
+        panel.recent_messages = RecentMessages::load(&settings, &dir);
+        panel.write_message = "fourth line\n\nDetails".into();
         panel.submit_index(true);
+        let saved = RecentMessages::load(&settings, &dir);
+        assert_eq!(saved.entries.as_slice(), ["fourth line\n\nDetails"]);
         assert!(panel.write_message.is_empty(), "{:?}", panel.last_write_note);
         let review = panel.remote_review.take().unwrap();
         let destination = RepositorySession::open(&remote).unwrap();

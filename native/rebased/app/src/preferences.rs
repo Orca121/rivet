@@ -370,9 +370,11 @@ impl RootView {
         if self.settings.preferences.group_changes != settings.preferences.group_changes
             || self.settings.preferences.show_unversioned != settings.preferences.show_unversioned
         {
-            self.git.changes.directories = settings.preferences.group_changes;
-            self.git.changes.show_unversioned = settings.preferences.show_unversioned;
-            self.git.rebuild_change_tree();
+            self.git.update_changes(|panel| {
+                panel.changes.directories = settings.preferences.group_changes;
+                panel.changes.show_unversioned = settings.preferences.show_unversioned;
+                panel.rebuild_change_tree();
+            });
         }
         let refresh = self.settings.preferences.show_hidden != settings.preferences.show_hidden;
         self.settings = settings;
@@ -386,13 +388,17 @@ impl RootView {
     }
 
     pub(super) fn change_log_options(&mut self, change: impl FnOnce(&mut Settings), cx: &mut Context<Self>) {
+        self.change_view_options("log", change, cx);
+    }
+
+    pub(super) fn change_view_options(&mut self, page: &'static str, change: impl FnOnce(&mut Settings), cx: &mut Context<Self>) {
         let mut next = self.settings.clone();
         change(&mut next);
         match next.save(&self.settings_path) {
             Ok(()) => self.accept_settings(next, cx),
             Err(reason) => {
                 self.settings_note = Some(reason);
-                self.open_settings("log", cx);
+                self.open_settings(page, cx);
             }
         }
     }

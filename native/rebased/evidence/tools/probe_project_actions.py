@@ -8,8 +8,10 @@ import sys
 import tempfile
 import time
 
+from PIL import Image
+
 from probe_dock import window_for, capture
-from probe_workspace import click, key
+from probe_workspace import click, drag, key
 from probe_project import setup
 
 
@@ -29,12 +31,14 @@ def exercise(exe, out, root):
     process = subprocess.Popen([exe, repo], env=env)
     hwnd = None
 
-    def frame(name):
+    def frame(name, verify=None):
         if window_for(process.pid) != hwnd or user.IsHungAppWindow(hwnd):
             raise RuntimeError("Window stopped responding")
         for attempt in range(4):
             try:
                 capture(hwnd, out / (name + ".png"), process.pid)
+                if verify:
+                    verify(name)
                 break
             except (subprocess.CalledProcessError, RuntimeError):
                 if attempt == 3 or window_for(process.pid) != hwnd:
@@ -47,6 +51,22 @@ def exercise(exe, out, root):
         files = subprocess.check_output(["git", "diff", "--cached", "--name-only"], cwd=repo, env=env, text=True).splitlines()
         if sorted(files) != sorted(expected):
             raise RuntimeError(f"Unexpected index after {events[-1]}: {files}")
+
+    def legend(name, expected):
+        scale = user.GetDpiForWindow(hwnd) / 96
+        area = tuple(round(x * scale) for x in (305, 533, 387, 556))
+        with Image.open(out / (name + ".png")) as shot:
+            colors = shot.crop(area).convert("RGB").getcolors(maxcolors=100000)
+        blue = sum(n for n, (r, g, b) in colors if b > r + 65 and b > g + 30)
+        if (blue > 10 * scale ** 2) != expected:
+            raise RuntimeError(f"Unexpected modified count in {name} ({blue} blue pixels)")
+
+    def tree_focus(name, expected):
+        scale = user.GetDpiForWindow(hwnd) / 96
+        with Image.open(out / (name + ".png")) as shot:
+            r, _, b = shot.convert("RGB").getpixel((round(310 * scale), round(135 * scale)))
+        if (b > r + 25) != expected:
+            raise RuntimeError(f"Unexpected change tree focus in {name}")
 
     def create(item, name):
         click(hwnd, 224, 62)
@@ -70,12 +90,16 @@ def exercise(exe, out, root):
             raise RuntimeError("No test window")
         user.ShowWindow(hwnd, 3)
         time.sleep(2.5)
-        frame("commit")
+        frame("commit", lambda name: legend(name, False))
         click(hwnd, 84, 135)
-        frame("include")
+        frame("include", lambda name: legend(name, True))
         staged(["src/main.rs"])
+        click(hwnd, 119, 603)
+        frame("message-focused", lambda name: tree_focus(name, False))
+        key(hwnd, 0x1B)
+        frame("tree-focused", lambda name: tree_focus(name, True))
         key(hwnd, 0x20)
-        frame("exclude")
+        frame("exclude", lambda name: legend(name, False))
         staged([])
         click(hwnd, 60, 183)
         frame("untracked")
@@ -85,6 +109,14 @@ def exercise(exe, out, root):
         click(hwnd, 84, 135)
         frame("all")
         staged(["binary.dat", "src/local.txt", "src/main.rs"])
+        drag(hwnd, (403, 245), (341, 245))
+        frame("compact-count")
+        layout = json.loads(config.with_suffix(".editor.dock.json").read_bytes())
+        left = round(layout["left_dock"]["size"])
+        if left >= 330:
+            raise RuntimeError(f"Commit panel did not shrink: {left}")
+        drag(hwnd, (38 + left, 245), (403, 245))
+        frame("full-count", lambda name: legend(name, True))
         click(hwnd, 84, 135)
         frame("none")
         staged([])
@@ -92,6 +124,17 @@ def exercise(exe, out, root):
             raise RuntimeError("Round trip did not restore the work tree and index")
         click(hwnd, 150, 159, twice=True)
         frame("diff")
+        click(hwnd, 166, 101)
+        frame("options")
+        click(hwnd, 225, 132)
+        frame("grouped")
+        if "group_changes=true" not in config.read_text().splitlines():
+            raise RuntimeError("Directory grouping was not saved")
+        click(hwnd, 166, 101)
+        click(hwnd, 225, 154)
+        frame("hide-unversioned")
+        if "show_unversioned=false" not in config.read_text().splitlines():
+            raise RuntimeError("Unversioned visibility was not saved")
         click(hwnd, 20, 112)
         frame("project")
         click(hwnd, 296, 62)

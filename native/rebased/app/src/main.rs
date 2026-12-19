@@ -716,6 +716,7 @@ struct GitPanel {
     diff: rebased_core::RowPage,
     diff_page: Option<DiffPageState>,
     write_message: String,
+    recent_messages: commit::RecentMessages,
     amend: Option<commit::Amendment>,
     remote_review: Option<commit::RemoteReview>,
     remote_running: bool,
@@ -830,6 +831,7 @@ impl GitPanel {
             diff: Default::default(),
             diff_page: None,
             write_message: String::new(),
+            recent_messages: commit::RecentMessages::default(),
             amend: None,
             remote_review: None,
             remote_running: false,
@@ -930,6 +932,7 @@ impl GitPanel {
                 });
                 panel.snapshot_local("open");
                 panel.text_index = Some(repo_index_path(path));
+                panel.recent_messages = commit::RecentMessages::load(&default_path(), path);
                 panel.bookmarks = Bookmarks::open(&repo_bookmarks_path(path)).ok();
                 let remotes = list_remotes(path).unwrap_or_default();
                 let fetch_remote = remotes.iter().find(|remote| remote.direction == "fetch");
@@ -1884,6 +1887,7 @@ impl GitPanel {
                 self.status_changes.push(index);
             }
         }
+        self.count_included();
         self.rebuild_change_tree();
     }
 
@@ -1912,11 +1916,13 @@ impl GitPanel {
         let previous_path = self.selected_status_path();
         match session.status() {
             Ok(status) => {
-                self.status = status;
-                self.rebuild_status_groups();
-                self.status_selected = previous_path
-                    .and_then(|path| self.status.iter().position(|entry| entry.path == path))
-                    .or_else(|| if self.status.is_empty() { None } else { Some(0) });
+                self.update_changes(|panel| {
+                    panel.status = status;
+                    panel.rebuild_status_groups();
+                    panel.status_selected = previous_path
+                        .and_then(|path| panel.status.iter().position(|entry| entry.path == path))
+                        .or_else(|| (!panel.status.is_empty()).then_some(0));
+                });
             }
             Err(error) => self.error = Some(format!("status: {error}")),
         }

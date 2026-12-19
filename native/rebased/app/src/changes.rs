@@ -14,7 +14,11 @@ pub(super) struct ChangeList {
     open: [bool; 2],
     pub(super) directories: bool,
     pub(super) show_unversioned: bool,
-    pub(super) cursor: usize,
+    cursor: usize,
+    anchor: usize,
+    selection: Rows,
+    included: [usize; 3],
+    compact: bool,
 }
 
 impl Default for ChangeList {
@@ -24,6 +28,10 @@ impl Default for ChangeList {
             directories: false,
             show_unversioned: true,
             cursor: 0,
+            anchor: 0,
+            selection: Rows::single(0),
+            included: [0; 3],
+            compact: false,
         }
     }
 }
@@ -33,6 +41,19 @@ enum Node {
     Group(usize),
     Directory(usize, String, String, usize, usize),
     File(usize, String, usize),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum ChangeKey {
+    Group(usize),
+    Folder(usize, String),
+    File(String),
+}
+
+enum Select {
+    Single,
+    Extend { range: bool, toggle: bool },
+    Preserve,
 }
 
 impl Node {
@@ -65,6 +86,56 @@ fn checked(entry: &StatusEntry) -> bool {
 }
 
 impl GitPanel {
+    fn change_key(&self, row: usize) -> Option<ChangeKey> {
+        Some(match self.change_node(row)? {
+            Node::Group(group) => ChangeKey::Group(group),
+            Node::Directory(group, path, ..) => ChangeKey::Folder(group, path),
+            Node::File(index, ..) => ChangeKey::File(self.status[index].path.clone()),
+        })
+    }
+
+    pub(super) fn update_changes(&mut self, update: impl FnOnce(&mut Self)) {
+        let selected: HashSet<_> = self.changes.selection.iter().filter_map(|row| self.change_key(row)).collect();
+        let cursor = self.change_key(self.changes.cursor);
+        let anchor = self.change_key(self.changes.anchor);
+        update(self);
+        let mut lead = None;
+        let mut start = None;
+        let mut restored = Rows::default();
+        if selected.len() == 1 && selected.contains(&ChangeKey::Group(0)) {
+            restored = Rows::single(0);
+        } else if !selected.is_empty() {
+            restored = (0..self.change_count())
+                .filter(|&row| {
+                    let Some(key) = self.change_key(row) else { return false };
+                    if cursor.as_ref() == Some(&key) {
+                        lead = Some(row);
+                    }
+                    if anchor.as_ref() == Some(&key) {
+                        start = Some(row);
+                    }
+                    selected.contains(&key)
+                })
+                .collect();
+        }
+        self.changes.cursor = lead.or(restored.first()).unwrap_or(0);
+        self.changes.anchor = start.unwrap_or(self.changes.cursor);
+        self.changes.selection = restored;
+        self.sync_change_cursor();
+    }
+
+    pub(super) fn count_included(&mut self) {
+        self.changes.included = [0; 3];
+        for entry in self.status.iter().filter(|entry| checked(entry)) {
+            let kind = match entry.index {
+                'A' | 'C' => 0,
+                'D' => 2,
+                _ => 1,
+            };
+            self.changes.included[kind] += 1;
+        }
+    }
+
     pub(super) fn rebuild_change_tree(&mut self) {
         if self.changes.directories {
             self.change_rows = build_change_rows(&self.status, &self.status_changes, &self.expanded_change_dirs);
@@ -73,7 +144,10 @@ impl GitPanel {
             self.change_rows = flat(&self.status, &self.status_changes);
             self.untracked_rows = flat(&self.status, &self.status_untracked);
         }
-        self.changes.cursor = self.changes.cursor.min(self.change_count().saturating_sub(1));
+        let cursor = self.changes.cursor.min(self.change_count().saturating_sub(1));
+        self.changes.cursor = cursor;
+        self.changes.anchor = cursor;
+        self.changes.selection = Rows::single(cursor);
     }
     fn group_rows(&self, group: usize) -> &[ChangeRow] {
         if group == 0 {
@@ -135,17 +209,71 @@ impl GitPanel {
             Node::Directory(group, path, ..) => self.toggle_change_dir(path, *group == 1),
             Node::File(..) => {}
         }
-        self.changes.cursor = self.changes.cursor.min(self.change_count().saturating_sub(1));
+        self.select_change(self.changes.cursor);
     }
     fn select_change(&mut self, row: usize) {
-        self.changes.cursor = row.min(self.change_count().saturating_sub(1));
+        self.select_rows(row, Select::Single);
+    }
+    fn select_rows(&mut self, row: usize, mode: Select) {
+        let row = row.min(self.change_count().saturating_sub(1));
+        let view = &mut self.changes;
+        view.cursor = row;
+        match mode {
+            Select::Preserve if view.selection.contains(row) => {}
+            Select::Extend { range, toggle } => {
+                view.selection = view.selection.select(view.anchor, row, range, toggle);
+                if !range {
+                    view.anchor = row;
+                }
+            }
+            _ => {
+                view.selection = Rows::single(row);
+                view.anchor = row;
+            }
+        }
+        self.sync_change_cursor();
+    }
+    fn sync_change_cursor(&mut self) {
         if let Some(index) = self.change_node(self.changes.cursor).and_then(|node| node.file()) {
             self.status_selected = Some(index);
         }
     }
-    fn check_change(&mut self, node: &Node) {
-        let indices = self.members(node);
-        let enabled = indices.iter().any(|&i| !self.status[i].is_unmerged() && !checked(&self.status[i]));
+    fn selected_changes(&self) -> Vec<usize> {
+        let mut files = HashSet::new();
+        let mut whole = [false; 2];
+        let mut folders = [HashSet::new(), HashSet::new()];
+        for row in self.changes.selection.iter() {
+            match self.change_node(row) {
+                Some(Node::Group(group)) => whole[group] = true,
+                Some(Node::Directory(group, path, ..)) => {
+                    folders[group].insert(path);
+                }
+                Some(Node::File(i, ..)) => {
+                    files.insert(i);
+                }
+                None => {}
+            }
+        }
+        for (group, indices) in [&self.status_changes, &self.status_untracked].into_iter().enumerate() {
+            if whole[group] {
+                files.extend(indices.iter().copied());
+            } else if !folders[group].is_empty() {
+                files.extend(indices.iter().copied().filter(|&i| {
+                    let path = &self.status[i].path;
+                    path.match_indices('/').any(|(end, _)| folders[group].contains(&path[..end]))
+                }));
+            }
+        }
+        let mut result = files.into_iter().collect::<Vec<_>>();
+        result.sort_unstable();
+        result
+    }
+    fn can_include(&self, indices: &[usize]) -> bool {
+        indices.iter().any(|&i| !self.status[i].is_unmerged() && !checked(&self.status[i]))
+    }
+    fn check_selection(&mut self, stage: Option<bool>) {
+        let indices = self.selected_changes();
+        let enabled = stage.unwrap_or_else(|| self.can_include(&indices));
         let paths = indices
             .into_iter()
             .map(|i| &self.status[i])
@@ -184,7 +312,10 @@ impl GitPanel {
 
 impl RootView {
     fn focus_change(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        self.git.select_change(index);
+        self.focus_rows(index, Select::Single, window, cx);
+    }
+    fn focus_rows(&mut self, index: usize, mode: Select, window: &mut Window, cx: &mut Context<Self>) {
+        self.git.select_rows(index, mode);
         self.surface = Surface::Status;
         self.log_focused = false;
         window.focus(&self.focus_handle, cx);
@@ -221,6 +352,18 @@ impl RootView {
         }
         let key = event.keystroke.key.as_str();
         let mods = event.keystroke.modifiers;
+        if mods.secondary(cx) && !mods.alt && !mods.shift && key == "a" {
+            self.git.changes.selection = (0..self.git.change_count())
+                .filter(|&i| matches!(self.git.change_node(i), Some(Node::File(..))))
+                .collect();
+            if let Some(first) = self.git.changes.selection.first() {
+                self.git.changes.cursor = first;
+                self.git.changes.anchor = first;
+                self.git.sync_change_cursor();
+            }
+            cx.notify();
+            return true;
+        }
         if mods.secondary(cx) && key == "d" {
             if let Some(node) = self.git.change_node(self.git.changes.cursor) {
                 if let Some(index) = self.git.members(&node).first().copied() {
@@ -237,7 +380,11 @@ impl RootView {
         let open = self.git.expanded(&node);
         let mut target = index;
         match key {
-            "space" => self.git.check_change(&node),
+            "space" => {
+                self.git.check_selection(None);
+                cx.notify();
+                return true;
+            }
             "enter" | "f4" => {
                 self.activate_change(index, window, cx);
                 return true;
@@ -278,13 +425,19 @@ impl RootView {
             }
             _ => return false,
         }
-        self.git.select_change(target);
+        self.git.select_rows(
+            target,
+            Select::Extend {
+                range: mods.shift,
+                toggle: false,
+            },
+        );
         self.status_scroll.scroll_to_item(self.git.changes.cursor, ScrollStrategy::Center);
         cx.notify();
         true
     }
 
-    fn change_row(&self, pos: usize, cx: &mut Context<Self>) -> AnyElement {
+    fn change_row(&self, pos: usize, focused: bool, cx: &mut Context<Self>) -> AnyElement {
         let Some(node) = self.git.change_node(pos) else {
             return div().h(px(ui::tree_row())).into_any_element();
         };
@@ -318,8 +471,8 @@ impl RootView {
                 (name.clone(), parent, depth + 1, ui::status_color(entry))
             }
         };
-        let selected = pos == self.git.changes.cursor;
-        let active = self.surface == Surface::Status && !self.log_focused;
+        let selected = self.git.changes.selection.contains(pos);
+        let active = focused && self.surface == Surface::Status && !self.log_focused;
         let owner = cx.weak_entity();
         let copy = file.map(|entry| entry.path.clone());
         let tip = copy.clone().unwrap_or_else(|| name.clone());
@@ -357,10 +510,8 @@ impl RootView {
                     .child(ui::check_state(all, partial))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         cx.stop_propagation();
-                        this.focus_change(pos, window, cx);
-                        if let Some(item) = this.git.change_node(pos) {
-                            this.git.check_change(&item);
-                        }
+                        this.focus_rows(pos, Select::Preserve, window, cx);
+                        this.git.check_selection(None);
                         cx.notify();
                     }))
             }))
@@ -393,16 +544,28 @@ impl RootView {
             .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
             .on_mouse_down(
                 MouseButton::Right,
-                cx.listener(move |this, _, window, cx| this.focus_change(pos, window, cx)),
+                cx.listener(move |this, _, window, cx| this.focus_rows(pos, Select::Preserve, window, cx)),
             )
             .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
-                if conflict || event.click_count() == 2 {
+                let mods = window.modifiers();
+                let toggle = mods.secondary(cx);
+                if mods.shift || toggle {
+                    this.focus_rows(pos, Select::Extend { range: mods.shift, toggle }, window, cx);
+                } else if conflict || event.click_count() == 2 {
                     this.activate_change(pos, window, cx);
                 } else {
                     this.focus_change(pos, window, cx);
                 }
             }));
-        row.context_menu(move |menu, _, _| {
+        row.context_menu(move |menu, _, cx| {
+            let include = owner.upgrade().is_some_and(|root| {
+                let git = &root.read(cx).git;
+                if git.changes.selection.contains(pos) {
+                    git.can_include(&git.selected_changes())
+                } else {
+                    !all
+                }
+            });
             let action = owner.clone();
             let open = owner.clone();
             let stage = owner.clone();
@@ -422,12 +585,10 @@ impl RootView {
             }));
             if !conflict {
                 menu = menu.item(
-                    Item::new(tr(if all { "changes.exclude" } else { "changes.include" })).on_click(move |_, _, cx| {
+                    Item::new(tr(if include { "changes.include" } else { "changes.exclude" })).on_click(move |_, _, cx| {
                         let _ = stage.update(cx, |this, cx| {
-                            if let Some(node) = this.git.change_node(pos) {
-                                this.git.check_change(&node);
-                                cx.notify();
-                            }
+                            this.git.check_selection(Some(include));
+                            cx.notify();
                         });
                     }),
                 );
@@ -461,9 +622,7 @@ impl RootView {
                 let visibility = root.clone();
                 menu.item(Item::new(tr("changes.directories")).checked(dirs).on_click(move |_, _, cx| {
                     let _ = tree.update(cx, |this, cx| {
-                        this.git.changes.directories = !dirs;
-                        this.git.rebuild_change_tree();
-                        cx.notify();
+                        this.change_view_options("commit", |s| s.preferences.group_changes = !dirs, cx);
                     });
                 }))
                 .item(
@@ -471,9 +630,7 @@ impl RootView {
                         .checked(untracked)
                         .on_click(move |_, _, cx| {
                             let _ = visibility.update(cx, |this, cx| {
-                                this.git.changes.show_unversioned = !untracked;
-                                this.git.rebuild_change_tree();
-                                cx.notify();
+                                this.change_view_options("commit", |s| s.preferences.show_unversioned = !untracked, cx);
                             });
                         }),
                 )
@@ -498,24 +655,8 @@ impl RootView {
             )
             .child(
                 ui::action("changes-unstage", "icons/undo.svg", tr("changes.exclude"), false).on_click(cx.listener(|this, _, _, cx| {
-                    if let Some(node) = this.git.change_node(this.git.changes.cursor) {
-                        let paths = this
-                            .git
-                            .members(&node)
-                            .into_iter()
-                            .map(|i| &this.git.status[i])
-                            .filter(|e| checked(e))
-                            .map(|e| e.path.as_str())
-                            .collect::<Vec<_>>();
-                        if !paths.is_empty() {
-                            if let Err(error) = rebased_core::write_ops::set_paths_staged(&this.git.repo_path, &paths, false) {
-                                this.git.last_write_note = Some(error);
-                            } else {
-                                this.git.refresh();
-                            }
-                        }
-                        cx.notify();
-                    }
+                    this.git.check_selection(Some(false));
+                    cx.notify();
                 })),
             )
             .child(
@@ -565,34 +706,103 @@ impl RootView {
             )
     }
 
+    fn included_legend(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let compact = self.git.changes.compact;
+        let mut legend = div().absolute().right_0().flex().items_center().whitespace_nowrap();
+        let mut labels = Vec::new();
+        for (count, (key, symbol, color)) in self.git.changes.included.into_iter().zip([
+            ("changes.added", "+", ui::success()),
+            ("changes.modified", "*", ui::link()),
+            ("changes.deleted", "-", ui::muted()),
+        ]) {
+            if count == 0 {
+                continue;
+            }
+            if !labels.is_empty() {
+                legend = legend.child("   ");
+            }
+            let full = format!("{count} {}", tr(key));
+            let text = if compact { format!("{symbol}{count}") } else { full.clone() };
+            legend = legend.child(div().text_color(rgb(color)).child(text));
+            labels.push(full);
+        }
+        let container = div().relative().flex_1().h_full().min_w_0().flex().items_center().overflow_hidden();
+        if labels.is_empty() {
+            return container.into_any_element();
+        }
+        let full = labels.join("   ");
+        let font = cx.text_system().resolve_font(&gpui::font(ui::font()));
+        let required: f32 = full
+            .chars()
+            .map(|ch| f32::from(cx.text_system().layout_width(font, px(ui::body()), ch)))
+            .sum();
+        let owner = cx.weak_entity();
+        container
+            .id("commit-included-count")
+            .tooltip(move |window, cx| Tooltip::new(full.clone()).build(window, cx))
+            .child(legend)
+            .child(
+                gpui::canvas(
+                    |_, _, _| (),
+                    move |bounds, _, window, _| {
+                        let narrow = f32::from(bounds.size.width) < required;
+                        if compact != narrow {
+                            window.on_next_frame(move |_, cx| {
+                                let _ = owner.update(cx, |root, cx| {
+                                    root.git.changes.compact = narrow;
+                                    cx.notify();
+                                });
+                            });
+                        }
+                    },
+                )
+                .size_full(),
+            )
+            .into_any_element()
+    }
+
     pub(super) fn commit_pane(&self, cx: &mut Context<Self>) -> AnyElement {
         let rows = uniform_list(
             "commit-change-list",
             self.git.change_count(),
-            cx.processor(|this, range: std::ops::Range<usize>, _, cx| range.map(|pos| this.change_row(pos, cx)).collect::<Vec<_>>()),
+            cx.processor(|this, range: std::ops::Range<usize>, window, cx| {
+                let focused = this.focus_handle.is_focused(window);
+                range.map(|pos| this.change_row(pos, focused, cx)).collect::<Vec<_>>()
+            }),
         )
         .track_scroll(&self.status_scroll)
         .h_full();
         let owner = cx.weak_entity();
-        let recent = self.git.commits.iter().take(12).map(|c| c.subject.clone()).collect::<Vec<_>>();
+        let recent = self.git.recent_messages.entries.clone();
         let history = shell::trigger("commit-history", tr("changes.recent"))
             .px_0()
             .size(px(26.))
-            .child(ui::icon("icons/history.svg"))
-            .dropdown_menu(move |mut menu, _, _| {
-                for message in &recent {
-                    let owner = owner.clone();
-                    let message = message.clone();
-                    menu = menu.item(Item::new(message.clone()).on_click(move |_, _, cx| {
-                        let _ = owner.update(cx, |this, cx| {
-                            this.git.write_message = message.clone();
-                            this.focus_commit = true;
-                            cx.notify();
-                        });
-                    }));
-                }
-                menu
-            });
+            .child(ui::icon("icons/history.svg"));
+        let history = if recent.is_empty() {
+            history.opacity(0.4).into_any_element()
+        } else {
+            history
+                .dropdown_menu(move |mut menu, _, _| {
+                    for message in recent.iter() {
+                        let owner = owner.clone();
+                        let message = message.clone();
+                        let preview = message.split_whitespace().collect::<Vec<_>>().join(" ");
+                        let mut title = preview.chars().take(72).collect::<String>();
+                        if title.len() < preview.len() {
+                            title.push('…');
+                        }
+                        menu = menu.item(Item::new(title).on_click(move |_, _, cx| {
+                            let _ = owner.update(cx, |this, cx| {
+                                this.git.write_message = message.clone();
+                                this.focus_commit = true;
+                                cx.notify();
+                            });
+                        }));
+                    }
+                    menu
+                })
+                .into_any_element()
+        };
         let amend = self.git.amend.is_some();
         let remote = self.git.remote_running || self.git.remote_review.is_some();
         div()
@@ -642,7 +852,8 @@ impl RootView {
                             .child(ui::icon("icons/chevronDown.svg"))
                             .on_click(cx.listener(|this, _, _, cx| this.toggle_commit_amend(cx))),
                     )
-                    .child(history),
+                    .child(history)
+                    .child(self.included_legend(cx)),
             )
             .child(self.commit_message_field(cx))
             .when_some(
@@ -716,6 +927,117 @@ impl RootView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn panel_with(entries: &[(char, char, &str)]) -> GitPanel {
+        let mut panel = GitPanel::empty();
+        for &(index, worktree, path) in entries {
+            panel.status.push(StatusEntry {
+                index,
+                worktree,
+                path: path.into(),
+                original_path: None,
+            });
+        }
+        panel.rebuild_status_groups();
+        panel
+    }
+
+    const TOGGLE: Select = Select::Extend {
+        range: false,
+        toggle: true,
+    };
+    const RANGE: Select = Select::Extend {
+        range: true,
+        toggle: false,
+    };
+
+    #[test]
+    fn m3_change_ranges_shrink_and_preserve_the_anchor_after_reordering() {
+        let mut panel = panel_with(&[(' ', 'M', "a"), ('M', ' ', "b"), (' ', 'M', "c"), (' ', 'D', "d")]);
+        panel.select_change(4);
+        panel.select_rows(2, RANGE);
+        assert_eq!(panel.selected_changes(), [1, 2, 3]);
+        panel.select_rows(3, RANGE);
+        assert_eq!(panel.selected_changes(), [2, 3]);
+        panel.select_rows(1, TOGGLE);
+        panel.select_rows(3, Select::Preserve);
+        assert_eq!(panel.selected_changes(), [0, 2, 3]);
+        panel.update_changes(|panel| {
+            panel.status.remove(1);
+            panel.status.reverse();
+            panel.rebuild_status_groups();
+        });
+        assert_eq!(panel.changes.cursor, 2);
+        assert_eq!(panel.changes.anchor, 1);
+        assert_eq!(panel.status_selected, Some(1));
+        panel.select_rows(2, RANGE);
+        assert_eq!(panel.selected_changes(), [1, 2]);
+        panel.select_rows(1, TOGGLE);
+        panel.select_rows(2, TOGGLE);
+        assert!(panel.selected_changes().is_empty());
+    }
+
+    #[test]
+    fn m3_selection_omits_hidden_rows_and_deduplicates_nested_folders() {
+        let mut panel = panel_with(&[
+            ('A', 'M', "src/a"),
+            ('D', ' ', "src/sub/b"),
+            ('U', 'U', "src/c"),
+            ('M', 'D', "src2/d"),
+            ('?', '?', "src/e"),
+        ]);
+        assert_eq!(panel.changes.included, [1, 1, 1]);
+        panel.changes.directories = true;
+        panel.all_changes(true);
+        panel.select_change(1);
+        panel.select_rows(3, RANGE);
+        assert_eq!(panel.selected_changes(), [0, 1, 2]);
+        assert!(!panel.can_include(&panel.selected_changes()));
+        panel.select_rows(panel.change_count() - 1, TOGGLE);
+        assert_eq!(panel.selected_changes(), [0, 1, 2, 4]);
+        panel.update_changes(|panel| {
+            panel.changes.show_unversioned = false;
+            panel.rebuild_change_tree();
+        });
+        assert_eq!(panel.selected_changes(), [0, 1, 2]);
+    }
+
+    #[test]
+    fn m3_batch_staging_keeps_partial_contents_and_follows_files_between_groups() {
+        struct Fixture(PathBuf);
+        impl Drop for Fixture {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let repo = Fixture(create_fixture().unwrap());
+        fixture_git(&repo.0, &["add", "notes.txt"]).unwrap();
+        std::fs::write(repo.0.join("notes.txt"), "keep this out of the index\n").unwrap();
+        std::fs::write(repo.0.join("other.txt"), "do not include\n").unwrap();
+        let mut panel = GitPanel::empty();
+        panel.repo_path = repo.0.clone();
+        panel.session = Some(RepositorySession::open(&repo.0).unwrap());
+        panel.refresh();
+        panel.all_changes(true);
+        panel.select_change(1);
+        panel.select_rows(4, TOGGLE);
+        panel.check_selection(None);
+        assert_eq!(panel.changes.included, [1, 1, 0], "{:?}", panel.last_write_note);
+        assert_eq!(panel.changes.selection.iter().collect::<Vec<_>>(), [1, 2]);
+        assert_eq!(panel.changes.cursor, 2);
+        let data = Command::new("git")
+            .env("GIT_OPTIONAL_LOCKS", "0")
+            .current_dir(&repo.0)
+            .args(["show", ":notes.txt"])
+            .output()
+            .unwrap();
+        assert!(data.status.success());
+        assert_eq!(String::from_utf8(data.stdout).unwrap().lines().last(), Some("delta"));
+        panel.check_selection(None);
+        assert_eq!(panel.changes.included, [0, 0, 0]);
+        assert_eq!(panel.changes.selection.iter().collect::<Vec<_>>(), [1, 4]);
+        fixture_git(&repo.0, &["diff", "--cached", "--exit-code"]).unwrap();
+    }
 
     #[test]
     fn m3_commit_groups_share_one_navigation_order() {
