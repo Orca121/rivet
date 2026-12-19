@@ -86,6 +86,34 @@ impl ProjectView {
         self.activate(index);
     }
 
+    fn drop_tab(&mut self, from: usize, right: bool, target: Option<usize>) -> bool {
+        let Some(source) = self.tabs().nth(from) else { return false };
+        let crossing = source.right != right;
+        let to = match target {
+            Some(i) if self.tabs().nth(i).is_some_and(|t| t.right == right) => i,
+            Some(_) => return false,
+            None => self.tabs().count() - 1,
+        };
+        if crossing {
+            self.move_to_pane(from, right);
+        }
+        self.move_tab(from, to);
+        crossing
+    }
+
+    fn unsplit(&mut self, index: usize) {
+        self.activate(index);
+        let side = self.active.right;
+        let prior = self.tabs().take(index).filter(|tab| tab.right == side).count();
+        self.inactive.sort_by_key(|tab| tab.right);
+        let left = self.inactive.partition_point(|tab| !tab.right);
+        self.tab_index = if side { left + prior } else { prior };
+        for tab in self.all_tabs_mut() {
+            tab.right = false;
+        }
+        self.mark_active();
+    }
+
     fn closing_indices(&self, closing: CloseTabs) -> Vec<usize> {
         let side = match closing {
             CloseTabs::Others(i) | CloseTabs::Left(i) | CloseTabs::Right(i) => self.tabs().nth(i).map(|tab| tab.right),
@@ -220,6 +248,31 @@ impl RootView {
         self.workspace_selected(self.project.file_panel(), window, cx);
     }
 
+    pub(crate) fn drop_project_tab(
+        &mut self,
+        from: usize,
+        right: bool,
+        target: Option<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.project.leave.is_some() {
+            return;
+        }
+        if self.project.drop_tab(from, right, target) {
+            self.show_project_tab(window, cx);
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn unsplit_project_tabs(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.project.leave.is_some() || self.project.tabs().nth(index).is_none() {
+            return;
+        }
+        self.project.unsplit(index);
+        self.show_project_tab(window, cx);
+    }
+
     pub(crate) fn select_project_tab(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         if index > self.project.inactive.len() || self.project.leave.is_some() {
             return;
@@ -273,6 +326,51 @@ mod tests {
 
     fn names(view: &ProjectView) -> Vec<&str> {
         view.tabs().map(|tab| tab.file.as_ref().unwrap().to_str().unwrap()).collect()
+    }
+
+    #[test]
+    fn m5_unsplit_keeps_both_tab_orders_and_the_requested_editor() {
+        for selected in 0..4 {
+            let mut view = ProjectView::default();
+            let paths = ["first", "a", "second", "b"];
+            for (i, path) in paths.iter().enumerate() {
+                view.insert_in_pane((*path).into(), false, i % 2 == 0);
+                view.active.line = 10 + i;
+            }
+            view.unsplit(selected);
+            assert_eq!(names(&view), ["a", "b", "first", "second"]);
+            assert_eq!(view.active.file.as_deref(), Some(Path::new(paths[selected])));
+            assert_eq!(view.active.line, 10 + selected);
+            assert_eq!(view.front_index(true), None);
+            assert_eq!(view.tabs().filter(|tab| tab.front).count(), 1);
+            assert_eq!(view.front_index(false), Some(view.tab_index));
+        }
+    }
+
+    #[test]
+    fn m5_drop_on_empty_strip_appends_the_draft_and_preserves_the_other_group() {
+        let mut view = ProjectView::default();
+        view.insert_tab("moved".into(), false);
+        view.active.line = 38;
+        view.insert_in_pane("target".into(), false, true);
+        view.insert_tab("left".into(), false);
+        assert!(view.drop_tab(0, true, None));
+        assert_eq!(view.front(false).unwrap().file.as_deref(), Some(Path::new("left")));
+        assert_eq!(view.front(true).unwrap().line, 38);
+        assert_eq!(view.tab_index, 2);
+        assert!(!view.drop_tab(0, true, None));
+        assert_eq!(view.active.line, 38);
+        assert_eq!(names(&view), ["left", "moved", "target"]);
+        assert!(view.drop_tab(1, false, Some(0)));
+        assert_eq!(view.tab_index, 0);
+        assert_eq!(view.active.line, 38);
+        assert_eq!(view.front(true).unwrap().file.as_deref(), Some(Path::new("target")));
+        assert!(view.drop_tab(2, false, None));
+        assert_eq!(view.front_index(true), None);
+        assert_eq!(names(&view), ["moved", "left", "target"]);
+        assert!(!view.drop_tab(99, true, None));
+        assert!(!view.drop_tab(0, true, Some(1)));
+        assert_eq!(view.front_index(true), None);
     }
 
     #[test]

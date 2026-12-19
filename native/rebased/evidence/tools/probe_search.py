@@ -15,7 +15,7 @@ from probe_project import setup
 from probe_workspace import click, drag, key
 
 
-def exercise(exe, out, root, indexed, split=False):
+def exercise(exe, out, root, indexed, split=False, groups=False):
     config = root / "settings.txt"
     config.write_text(f"theme=dark\nenable_indexing={str(indexed).lower()}\nlog_in_editor=true\n")
     env = dict(os.environ, REBASED_CONFIG=str(config), REBASED_START="status",
@@ -86,6 +86,48 @@ def exercise(exe, out, root, indexed, split=False):
         (out / (label + ".json")).write_text(json.dumps(data, indent=2) + "\n", newline="\n")
         return data
 
+    def check_groups(other, previous, expected):
+        notes = repo / "docs/notes.md"
+        untouched = notes.read_bytes()
+        drag(hwnd, (975, 63), (764, 63))
+        frame("drop-left")
+        if "RivetRightFile" in json.dumps(layout("drop-left")):
+            raise RuntimeError("Dropping the last right tab on the left strip did not close the group")
+        type_text("moved-")
+        search()
+        type_text("notes.md")
+        match("notes-target")
+        click(hwnd, 994, 751)
+        time.sleep(1)
+        frame("notes-open")
+        if "RivetRightFile" not in json.dumps(layout("notes-open")):
+            raise RuntimeError("Failed to reopen the right group")
+        drag(hwnd, (635, 63), (1190, 63))
+        type_text("back-")
+        frame("drop-right")
+        if "RivetRightFile" not in json.dumps(layout("drop-right")):
+            raise RuntimeError("Moving a tab lost the split")
+        point = round(1084 * scale) | (round(63 * scale) << 16)
+        for msg, flags in [(0x200, 0), (0x204, 2), (0x205, 0)]:
+            user.PostMessageW(hwnd, msg, flags, point)
+            time.sleep(0.15)
+        frame("group-menu")
+        click(hwnd, 1137, 208)
+        time.sleep(0.9)
+        frame("unsplit")
+        if "RivetRightFile" in json.dumps(layout("unsplit")):
+            raise RuntimeError("Unsplit left a right group")
+        type_text("merged-")
+        if other.read_bytes() != previous or main.read_bytes() != expected or notes.read_bytes() != untouched:
+            raise RuntimeError("Moving or merging tabs saved a draft")
+        click(hwnd, 1375, 839)
+        time.sleep(0.9)
+        frame("merged-saved")
+        if other.read_bytes() != b"right-moved-back-merged-" + previous:
+            raise RuntimeError("Moving or merging tabs lost the active editor, draft or caret")
+        if main.read_bytes() != expected or notes.read_bytes() != untouched:
+            raise RuntimeError("Saving a merged tab changed a different file")
+
     def check_split():
         other = repo / "README.md"
         previous = other.read_bytes()
@@ -111,6 +153,8 @@ def exercise(exe, out, root, indexed, split=False):
         expected = saved.replace(b"first-second-", b"first-second-left-")
         if main.read_bytes() != expected or other.read_bytes() != previous:
             raise RuntimeError("Saving the left editor modified the wrong file or lost its caret")
+        if groups:
+            return check_groups(other, previous, expected)
         click(hwnd, 985, 63)
         type_text("again-")
         user.PostMessageW(hwnd, 0x10, 0, 0)
@@ -234,6 +278,10 @@ if __name__ == "__main__":
     dest = Path(sys.argv[2]).resolve()
     dest.mkdir(parents=True, exist_ok=False)
     with tempfile.TemporaryDirectory(dir=dest) as folder:
-        result = exercise(Path(sys.argv[1]).resolve(), dest, Path(folder), "--indexed" in sys.argv[3:], "--split" in sys.argv[3:])
+        flags = sys.argv[3:]
+        groups = "--groups" in flags
+        result = exercise(Path(sys.argv[1]).resolve(), dest, Path(folder), "--indexed" in flags, groups or "--split" in flags, groups)
+        if groups:
+            result["groups"] = True
     (dest / "result.json").write_text(json.dumps(result, indent=2) + "\n", newline="\n")
     print(result)

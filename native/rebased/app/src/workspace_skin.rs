@@ -123,6 +123,7 @@ impl Tabs {
             .filter_map(|(i, t)| (t.right == right).then_some(i))
             .collect();
         let multiple = indices.len() > 1;
+        let split = right || project.front_index(true).is_some();
         let selected = project.front_index(right).unwrap_or_default();
         let mut strip = div()
             .id("project-tabs")
@@ -189,18 +190,10 @@ impl Tabs {
                 .on_drop(move |drag: &FileDrag, window, cx| {
                     cx.stop_propagation();
                     let _ = reorder.update(cx, |this, cx| {
-                        let crossing = this.project.tabs().nth(drag.0).is_some_and(|t| t.right != right);
-                        if crossing {
-                            this.project.move_to_pane(drag.0, right);
-                        }
-                        this.project.move_tab(drag.0, index);
-                        if crossing {
-                            this.select_project_tab(index, window, cx);
-                        }
-                        cx.notify();
+                        this.drop_project_tab(drag.0, right, Some(index), window, cx);
                     });
                 });
-            if (multiple || project.front_index(!right).is_some()) && can_drag {
+            if (multiple || split) && can_drag {
                 tab = tab.on_drag(FileDrag(index, label), |drag, _, _, cx| {
                     cx.stop_propagation();
                     cx.new(|_| MovingTab(drag.1.clone()))
@@ -228,16 +221,18 @@ impl Tabs {
                     }));
                 }
                 let split_owner = menu_owner.clone();
-                menu = menu
-                    .separator()
-                    .item(
-                        Item::new(tr(if right { "project.unsplit" } else { "search.right" })).on_click(move |_, window, cx| {
-                            let _ = split_owner.update(cx, |this, cx| {
-                                this.project.move_to_pane(index, !right);
-                                this.select_project_tab(index, window, cx);
-                            });
-                        }),
-                    );
+                let action = if split { "project.move.opposite" } else { "project.split.right" };
+                menu = menu.separator().item(Item::new(tr(action)).on_click(move |_, window, cx| {
+                    let _ = split_owner.update(cx, |this, cx| {
+                        this.drop_project_tab(index, !right, None, window, cx);
+                    });
+                }));
+                if split {
+                    let owner = menu_owner.clone();
+                    menu = menu.item(Item::new(tr("project.unsplit")).on_click(move |_, window, cx| {
+                        let _ = owner.update(cx, |this, cx| this.unsplit_project_tabs(index, window, cx));
+                    }));
+                }
                 let copy = copy_path.clone();
                 let locate = menu_owner.clone();
                 menu.separator()
@@ -327,6 +322,7 @@ impl TabGroupRenderer for Tabs {
             .border_b_1()
             .border_color(rgb(ui::border()))
             .bg(rgb(ui::panel()));
+        let mut file_side = None;
         let mut active_kind = None;
         let mut active_id = None;
         let mut active_placement = None;
@@ -359,6 +355,7 @@ impl TabGroupRenderer for Tabs {
                 continue;
             }
             if is_file {
+                file_side = Some(matches!(kind, WorkspacePanelKind::RightFile));
                 if let Some(root) = &root {
                     bar = bar.child(self.file_tabs(group, ix, can_drag, &root.read(cx).project, cx));
                 }
@@ -445,10 +442,27 @@ impl TabGroupRenderer for Tabs {
         }
 
         let end = group.clone();
-        bar = bar.child(div().flex_1().h_full().on_drop(move |drag: &DragPanel, window, cx| {
+        let mut trailing = div().flex_1().h_full().on_drop(move |drag: &DragPanel, window, cx| {
             cx.stop_propagation();
             end.drop_panel(drag.clone(), None, true, window, cx);
-        }));
+        });
+        if file_side.is_none()
+            && group.panels().iter().any(|panel| panel.panel_name(cx) == "RivetLog")
+            && root.as_ref().is_some_and(|r| {
+                let view = r.read(cx);
+                view.log_layout == LogLayout::EditorArea && view.project.front_index(false).is_none()
+            })
+        {
+            file_side = Some(false);
+        }
+        if let Some(right) = file_side {
+            let owner = self.root.clone();
+            trailing = trailing.on_drop(move |drag: &FileDrag, window, cx| {
+                cx.stop_propagation();
+                let _ = owner.update(cx, |this, cx| this.drop_project_tab(drag.0, right, None, window, cx));
+            });
+        }
+        bar = bar.child(trailing);
         if matches!(active_kind, Some(WorkspacePanelKind::Project)) {
             let create = self.root.clone();
             let collapse = self.root.clone();

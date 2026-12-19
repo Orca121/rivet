@@ -201,6 +201,34 @@ impl RootView {
         self.project.active.editor.as_ref().is_some_and(|editor| editor.dirty)
     }
 
+    pub(super) fn restore_project_focus(&self, window: &mut Window, cx: &Context<Self>) {
+        let Some(editor) = self.project.active.editor.as_ref() else {
+            return;
+        };
+        let field = editor.field.entity_id();
+        let owner = cx.entity().downgrade();
+        window.on_next_frame(move |window, cx| {
+            let _ = owner.update(cx, |this, cx| {
+                if this.surface == Surface::ProjectFile
+                    && this.project.leave.is_none()
+                    && this.preferences.is_none()
+                    && this.new_entry.is_none()
+                    && !this.finder.visible()
+                    && this.input.is_none()
+                    && this
+                        .project
+                        .active
+                        .editor
+                        .as_ref()
+                        .is_some_and(|editor| editor.field.entity_id() == field)
+                    && this.panel_visible(this.project.file_panel(), cx)
+                {
+                    this.focus_project_editor(window, cx);
+                }
+            });
+        });
+    }
+
     pub(super) fn focus_project_editor(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(editor) = &self.project.active.editor else { return false };
         editor.field.update(cx, |v, cx| v.focus(window, cx));

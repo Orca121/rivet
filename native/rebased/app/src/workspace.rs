@@ -350,6 +350,9 @@ impl RootView {
             }
             area.select_panel(panel, window, cx);
         });
+        if matches!(target, WorkspacePanelKind::File | WorkspacePanelKind::RightFile) {
+            self.restore_project_focus(window, cx);
+        }
     }
 
     fn create_workspace(&mut self, window: &mut Window, cx: &mut Context<Self>) {
