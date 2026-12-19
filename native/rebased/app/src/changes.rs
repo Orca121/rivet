@@ -887,10 +887,10 @@ impl RootView {
                                 true,
                             )
                             .font_weight(gpui::FontWeight::BOLD)
-                            .h(px(28.))
+                            .h(px(ui::metrics::FIELD))
                             .px(px(11.))
                             .min_w(px(73.))
-                            .rounded(px(4.))
+                            .rounded(px(ui::metrics::FIELD_RADIUS))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.input = None;
                                 this.submit_commit(false);
@@ -903,10 +903,11 @@ impl RootView {
                                 if amend { commit::label("amend.push") } else { tr("changes.push") },
                                 false,
                             )
-                            .h(px(28.))
+                            .h(px(ui::metrics::FIELD))
                             .px(px(12.))
                             .min_w(px(140.))
-                            .rounded(px(4.))
+                            .bg(rgb(ui::panel()))
+                            .rounded(px(ui::metrics::FIELD_RADIUS))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.input = None;
                                 this.submit_commit(true);
@@ -920,6 +921,18 @@ impl RootView {
                         ),
                 )
             })
+            .relative()
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+                    .rounded_b(px(ui::metrics::ISLAND))
+                    .border_x_1()
+                    .border_b_1()
+                    .border_color(gpui::rgba((ui::chrome() << 8) | 0x80)),
+            )
             .into_any_element()
     }
 }

@@ -31,6 +31,15 @@ pub mod metrics {
     pub const HEADER: f32 = 40.0;
     pub const ACTION_BAR: f32 = 38.0;
     pub const CONTROL: f32 = 30.0;
+    pub const FIELD: f32 = 28.0;
+    pub const FIELD_RADIUS: f32 = 4.0;
+    pub const SETTINGS_NAV: f32 = 216.0;
+    pub const SETTINGS_ROW: f32 = 25.0;
+    pub const SETTINGS_STEP: f32 = 29.0;
+    pub const SETTINGS_GAP: f32 = 6.0;
+    pub const SETTINGS_WIDTH: f32 = 888.0;
+    pub const SETTINGS_HEIGHT: f32 = 695.0;
+    pub const SETTINGS_LIFT: f32 = 2.5;
     pub const LOG_ROW: f32 = 26.0;
     pub const TREE_ROW: f32 = 24.0;
     pub const ICON: f32 = 16.0;
@@ -450,6 +459,24 @@ pub fn disabled_button(label: impl Into<SharedString>) -> Div {
         .child(label.into())
 }
 
+pub fn field(input: gpui::component::input::Input, height: f32) -> gpui::component::input::Input {
+    let height = px(height.max(body() + 10.));
+    input
+        .min_h(height)
+        .max_h(height)
+        .rounded(px(metrics::FIELD_RADIUS))
+        .text_size(px(body()))
+        .bg(rgb(palette().bg))
+}
+
+pub fn settings_row() -> f32 {
+    metrics::SETTINGS_ROW.max(body() + 10.)
+}
+
+pub fn form_row() -> f32 {
+    (metrics::SETTINGS_STEP - metrics::SETTINGS_GAP).max(body() + 6.)
+}
+
 pub fn checkbox(checked: bool) -> impl IntoElement {
     check_state(checked, false)
 }
@@ -716,6 +743,33 @@ pub fn horizontal_splitter(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn m5_native_metrics_match_the_windows_design() {
+        let tokens: serde_json::Value = serde_json::from_str(include_str!("../../../../design/tokens.json")).unwrap();
+        for (key, value) in [
+            ("navRow", metrics::SETTINGS_ROW),
+            ("railWidth", metrics::SETTINGS_NAV),
+            ("formStep", metrics::SETTINGS_STEP),
+            ("buttonHeight", metrics::FIELD),
+            ("treeRow", metrics::TREE_ROW),
+            ("logRow", metrics::LOG_ROW),
+        ] {
+            assert_eq!(tokens[key].as_f64(), Some(f64::from(value)), "{key}");
+        }
+        let dark = Palette::DARK;
+        for (key, value) in [
+            ("accent", dark.accent),
+            ("active", dark.selection),
+            ("ink", dark.fg),
+            ("chrome", dark.chrome),
+            ("log", dark.log),
+            ("branch", dark.graph),
+            ("surface", dark.panel),
+        ] {
+            assert_eq!(tokens[key], format!("#{value:06X}"), "{key}");
+        }
+    }
 
     #[test]
     fn m1_icons_are_resolvable_and_sorted() {

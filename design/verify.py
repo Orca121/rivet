@@ -1,8 +1,8 @@
 """Check the editable Rivet design and its 2x Windows exports against Rebased."""
+import argparse
 import json
 from itertools import groupby
 from pathlib import Path
-import sys
 
 from PIL import Image
 
@@ -52,7 +52,15 @@ def compare(export, original, offset, probes):
         print(f"{name}: {expected}")
 
 
-def check():
+def capture_image(folder, name):
+    with Image.open(folder / f"{name}.png") as png:
+        require(png.size, (2880, 1704), name)
+        if name == "settings":
+            return png.convert("RGB").crop((552, 152, 2328, 1542))
+        return png.convert("RGB")
+
+
+def check(capture=None):
     nodes = list(walk(DESIGN))
     components = {n["id"] for n in nodes if n.get("reusable")}
     require([n["name"] for n in nodes if n.get("placeholder")], [], "Unfinished frames")
@@ -69,6 +77,8 @@ def check():
             require(png.size, tuple(2*v for v in size), key)
             image = png.convert("RGB")
         if key == "V2aO7u":
+            if capture:
+                image = capture_image(capture, "settings")
             compare(image, "11-settings.png", (276, 76), [
                 ("Navigation selection", (166, 310), (0, 1), 130, "active"),
                 ("Navigation divider", (192, 180), (1, 0), 36, "chrome"),
@@ -78,6 +88,8 @@ def check():
                 ("Primary action", (580, 676), (1, 0), 299, "accent"),
             ])
         if key == "MTxHg":
+            if capture:
+                image = capture_image(capture, "commit")
             compare(image, "02-status.png", (0, 0), [
                 ("Commit pane", (0, 420), (1, 0), 435, "surface"),
                 ("Changes selection", (342, 119), (0, 1), 105, "active"),
@@ -89,8 +101,15 @@ def check():
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--tokens", action="store_true", help="Refresh the exported design variables")
+    parser.add_argument("--capture", type=Path, help="Also compare a probe_settings.py --layout run")
+    args = parser.parse_args()
     check()
+    if args.capture:
+        print("Checking Rivet window captures")
+        check(args.capture)
     path = ROOT / "tokens.json"
-    if sys.argv[1:] == ["--tokens"]:
+    if args.tokens:
         path.write_text(json.dumps(TOKENS, indent=2, sort_keys=True) + "\n", encoding="utf-8", newline="\n")
     require(json.loads(path.read_bytes()), TOKENS, "Design tokens")

@@ -174,7 +174,10 @@ impl RootView {
             .shadow_xl()
             .p_3()
             .child(heading)
-            .child(Input::new(&prompt.field).aria_label(tr("project.name")).bg(rgb(p.bg)).h(px(28.)))
+            .child(ui::field(
+                Input::new(&prompt.field).aria_label(tr("project.name")),
+                ui::metrics::FIELD,
+            ))
             .child(
                 div()
                     .truncate()

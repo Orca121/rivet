@@ -1,5 +1,8 @@
 //! The editable Project tab and its unsaved changes dialog.
+mod assists;
+mod expansion;
 use super::*;
+pub(crate) use assists::Intentions;
 use gpui::component::input::{Editor, EditorState, GutterStyle, InputEvent, TabSize};
 use gpui::{AnyElement, Entity, Subscription};
 use rebased_core::project::{Document, SaveError};
@@ -477,6 +480,7 @@ impl RootView {
             .min_w_0()
             .bg(rgb(e.bg))
             .overflow_hidden()
+            .capture_action(cx.listener(|this, _: &gpui::component::input::IndentInline, window, cx| this.expand_at_caret(window, cx)))
             .when_some(editor.error.clone(), |el, msg| {
                 el.child(
                     div()
@@ -498,7 +502,15 @@ impl RootView {
                         ),
                 )
             })
-            .child(div().flex_1().min_h_0().overflow_hidden().child(view))
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_hidden()
+                    .child(view)
+                    .children(self.editor_hint(editor, cx)),
+            )
             .into_any_element()
     }
 
@@ -507,10 +519,23 @@ impl RootView {
             return div().into_any_element();
         };
         let (line, col) = editor.position;
+        let prefs = &self.settings.preferences;
         div()
             .flex()
             .items_center()
             .gap_3()
+            .when(
+                prefs.intent_case || prefs.intent_quote || prefs.intent_comment || prefs.intent_duplicate,
+                |el| {
+                    el.child(
+                        ui::action("editor-intentions", "icons/more.svg", tr("intent.show"), self.intentions.is_some()).on_click(
+                            cx.listener(|this, _, window, cx| {
+                                this.show_intentions(window, cx);
+                            }),
+                        ),
+                    )
+                },
+            )
             .child(format!("{}:{}", line + 1, col + 1))
             .child(if editor.document.crlf() { "CRLF" } else { "LF" })
             .child(if editor.document.bom() { "UTF-8 BOM" } else { "UTF-8" })

@@ -638,9 +638,10 @@ struct RootView {
     settings_path: PathBuf,
     preferences: Option<preferences::Dialog>,
     menu: Option<shell_menu::OpenMenu>,
+    intentions: Option<project_editor::Intentions>,
     settings_note: Option<String>,
     import_backup: bool,
-    log_detail_width: f32,
+    log_detail_width: Option<f32>,
     branch_width: f32,
     message_height: f32,
     drag_split: Option<(ui::SplitHandle, f32, f32)>,
@@ -2589,7 +2590,8 @@ impl RootView {
             settings_path,
             preferences,
             menu: None,
-            log_detail_width: 394.0,
+            intentions: None,
+            log_detail_width: None,
             branch_width: 210.,
             message_height: 212.,
             drag_split: None,
@@ -2659,14 +2661,18 @@ impl RootView {
         use ui::SplitHandle::*;
         let vertical = matches!(pane, Summary | Message | PreviewBottom);
         let start = cx.listener(move |this, event: &MouseDownEvent, _, _| {
-            let size = match pane {
-                Summary => this.log_ui.as_ref().map_or(220., |ui| ui.summary_height),
-                PreviewBottom => this.log_ui.as_ref().map_or(240., |ui| ui.preview_height),
-                PreviewRight => this.log_ui.as_ref().map_or(420., |ui| ui.preview_width),
-                Details => this.log_detail_width,
-                Branches => this.branch_width,
-                Message => this.message_height,
+            let size = match (pane, &this.log_ui) {
+                (Message, _) => this.message_height,
+                (Summary, Some(ui)) => ui.extents.summary.get(),
+                (PreviewBottom | PreviewRight, Some(ui)) => ui.extents.preview.get(),
+                (Details, Some(ui)) => ui.extents.details.get(),
+                (Branches, Some(ui)) => ui.extents.branches.get(),
+                (_, None) => return,
             };
+            if size <= 0. {
+                this.drag_split = None;
+                return;
+            }
             let pos = if vertical { event.position.y } else { event.position.x };
             this.drag_split = Some((pane, pos.into(), size));
         });
@@ -2680,20 +2686,20 @@ impl RootView {
             match pane {
                 Summary => {
                     if let Some(ui) = &mut this.log_ui {
-                        ui.summary_height = (size + delta).clamp(76., 590.)
+                        ui.summary_height = (size + delta).clamp(size.min(76.), 590.)
                     }
                 }
                 PreviewBottom | PreviewRight => {
                     if let Some(ui) = &mut this.log_ui {
                         if vertical {
-                            ui.preview_height = (size + delta).clamp(112., 1200.);
+                            ui.preview_height = (size + delta).clamp(size.min(112.), 1200.);
                         } else {
-                            ui.preview_width = (size + delta).clamp(220., 1600.);
+                            ui.preview_width = (size + delta).clamp(size.min(220.), 1600.);
                         }
                     }
                 }
-                Details => this.log_detail_width = (size + delta).clamp(210., 800.),
-                Branches => this.branch_width = (size - delta).clamp(124., 520.),
+                Details => this.log_detail_width = Some((size + delta).clamp(size.min(210.), 800.)),
+                Branches => this.branch_width = (size - delta).clamp(size.min(124.), 520.),
                 Message => this.message_height = (size + delta).clamp(54., 360.),
             }
             cx.notify();
@@ -5758,7 +5764,7 @@ impl Render for RootView {
                 cx.notify();
             }))
             .capture_key_down(cx.listener(|this, event, window, cx| {
-                if !this.search_key(event, window, cx) {
+                if !this.intentions_key(event, window, cx) && !this.search_key(event, window, cx) {
                     this.menu_key(event, window, cx);
                 }
             }))
@@ -5781,6 +5787,7 @@ impl Render for RootView {
             .when(self.settings.preferences.show_status_bar, |root| {
                 root.child(self.shell_status_bar(cx))
             })
+            .when_some(self.intentions.as_ref(), |root, menu| root.child(self.intentions_popup(menu, cx)))
             .when(self.finder.visible(), |root| root.child(self.search_overlay(cx)))
             .when_some(self.preferences.as_ref(), |root, p| root.child(self.settings_overlay(p, cx)))
             .when_some(self.new_entry.as_ref(), |root, p| root.child(self.project_entry_dialog(p, cx)))

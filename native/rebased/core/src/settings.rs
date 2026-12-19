@@ -190,6 +190,19 @@ pub struct Preferences {
     pub issue_mr: bool,
     pub issue_keys: bool,
     pub issue_open: bool,
+    pub live_enabled: bool,
+    pub live_key: String,
+    pub live_body: String,
+    pub live_files: String,
+    pub emmet_enabled: bool,
+    pub emmet_self_close: bool,
+    pub emmet_files: String,
+    pub inlay_templates: bool,
+    pub inlay_types: bool,
+    pub intent_case: bool,
+    pub intent_quote: bool,
+    pub intent_comment: bool,
+    pub intent_duplicate: bool,
     pub show_file_colors: bool,
 }
 impl Default for Preferences {
@@ -280,6 +293,19 @@ impl Default for Preferences {
             issue_mr: true,
             issue_keys: true,
             issue_open: false,
+            live_enabled: true,
+            live_key: "todo".into(),
+            live_body: "TODO: $END$".into(),
+            live_files: String::new(),
+            emmet_enabled: true,
+            emmet_self_close: false,
+            emmet_files: "*.html;*.htm;*.xhtml;*.vue".into(),
+            inlay_templates: true,
+            inlay_types: false,
+            intent_case: true,
+            intent_quote: true,
+            intent_comment: true,
+            intent_duplicate: true,
             show_file_colors: true,
         }
     }
@@ -291,7 +317,11 @@ impl Preferences {
     }
 
     fn parse_field(&mut self, key: &str, value: &str) {
-        let value = if key == "template_body" { value } else { value.trim() };
+        let value = if matches!(key, "template_body" | "live_body") {
+            value
+        } else {
+            value.trim()
+        };
         match key {
             "theme_id" if valid_name(value) => self.theme_id = value.to_owned(),
             "color_scheme" if valid_name(value) => self.color_scheme = value.to_owned(),
@@ -402,6 +432,43 @@ impl Preferences {
             "issue_mr" => self.issue_mr = value.parse().unwrap_or(self.issue_mr),
             "issue_keys" => self.issue_keys = value.parse().unwrap_or(self.issue_keys),
             "issue_open" => self.issue_open = value.parse().unwrap_or(self.issue_open),
+            "live_enabled" => self.live_enabled = value.parse().unwrap_or(self.live_enabled),
+            "live_key" => {
+                self.live_key = if valid_input(value) {
+                    value.to_owned()
+                } else {
+                    self.live_key.clone()
+                }
+            }
+            "live_body" => {
+                self.live_body = if valid_input(value) {
+                    value.to_owned()
+                } else {
+                    self.live_body.clone()
+                }
+            }
+            "live_files" => {
+                self.live_files = if valid_input(value) {
+                    value.to_owned()
+                } else {
+                    self.live_files.clone()
+                }
+            }
+            "emmet_enabled" => self.emmet_enabled = value.parse().unwrap_or(self.emmet_enabled),
+            "emmet_self_close" => self.emmet_self_close = value.parse().unwrap_or(self.emmet_self_close),
+            "emmet_files" => {
+                self.emmet_files = if valid_input(value) {
+                    value.to_owned()
+                } else {
+                    self.emmet_files.clone()
+                }
+            }
+            "inlay_templates" => self.inlay_templates = value.parse().unwrap_or(self.inlay_templates),
+            "inlay_types" => self.inlay_types = value.parse().unwrap_or(self.inlay_types),
+            "intent_case" => self.intent_case = value.parse().unwrap_or(self.intent_case),
+            "intent_quote" => self.intent_quote = value.parse().unwrap_or(self.intent_quote),
+            "intent_comment" => self.intent_comment = value.parse().unwrap_or(self.intent_comment),
+            "intent_duplicate" => self.intent_duplicate = value.parse().unwrap_or(self.intent_duplicate),
             "show_file_colors" => self.show_file_colors = value.parse().unwrap_or(self.show_file_colors),
             _ => {}
         }
@@ -494,6 +561,19 @@ impl Preferences {
         let _ = writeln!(text, "issue_mr={}", self.issue_mr);
         let _ = writeln!(text, "issue_keys={}", self.issue_keys);
         let _ = writeln!(text, "issue_open={}", self.issue_open);
+        let _ = writeln!(text, "live_enabled={}", self.live_enabled);
+        let _ = writeln!(text, "live_key={}", self.live_key);
+        let _ = writeln!(text, "live_body={}", self.live_body);
+        let _ = writeln!(text, "live_files={}", self.live_files);
+        let _ = writeln!(text, "emmet_enabled={}", self.emmet_enabled);
+        let _ = writeln!(text, "emmet_self_close={}", self.emmet_self_close);
+        let _ = writeln!(text, "emmet_files={}", self.emmet_files);
+        let _ = writeln!(text, "inlay_templates={}", self.inlay_templates);
+        let _ = writeln!(text, "inlay_types={}", self.inlay_types);
+        let _ = writeln!(text, "intent_case={}", self.intent_case);
+        let _ = writeln!(text, "intent_quote={}", self.intent_quote);
+        let _ = writeln!(text, "intent_comment={}", self.intent_comment);
+        let _ = writeln!(text, "intent_duplicate={}", self.intent_duplicate);
         let _ = writeln!(text, "show_file_colors={}", self.show_file_colors);
     }
 
@@ -501,9 +581,18 @@ impl Preferences {
         [&self.theme_id, &self.color_scheme, &self.ui_font, &self.editor_font]
             .iter()
             .all(|s| valid_name(s))
-            && [&self.ignored_names, &self.search_scope, &self.template_files, &self.template_body]
-                .iter()
-                .all(|s| valid_input(s))
+            && [
+                &self.ignored_names,
+                &self.search_scope,
+                &self.template_files,
+                &self.live_key,
+                &self.live_body,
+                &self.live_files,
+                &self.emmet_files,
+                &self.template_body,
+            ]
+            .iter()
+            .all(|s| valid_input(s))
     }
 }
 
@@ -770,6 +859,26 @@ mod tests {
         settings.preferences.search_scope = "src/*;*.md".into();
         assert_eq!(Settings::parse(&settings.render()), settings);
         settings.preferences.template_body = "\nignore=true".into();
+        assert!(!settings.preferences.valid());
+    }
+
+    #[test]
+    fn m5_editor_assist_options_preserve_template_layout_and_language_masks() {
+        let mut settings = Settings::default();
+        let p = &mut settings.preferences;
+        p.live_key = "注".into();
+        p.live_files = "*.rs;*.py".into();
+        p.live_body = r"  // $FILE_NAME$ = $END$\n//  ".into();
+        p.emmet_files = "*.xml".into();
+        p.emmet_self_close = true;
+        p.inlay_types = true;
+        p.inlay_templates = false;
+        p.intent_case = false;
+        p.intent_quote = false;
+        p.intent_duplicate = false;
+        p.intent_comment = false;
+        assert_eq!(Settings::parse(&settings.render()), settings);
+        settings.preferences.live_body = "abc\nother=bad".into();
         assert!(!settings.preferences.valid());
     }
 

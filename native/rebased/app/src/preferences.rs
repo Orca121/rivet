@@ -2,6 +2,7 @@
 mod fields;
 use super::*;
 use rebased_core::settings::{MainMenu, ReviewState};
+use ui::metrics as m;
 
 fn review_name(state: ReviewState) -> &'static str {
     tr(match state {
@@ -159,9 +160,13 @@ fn project_page(key: &str) -> bool {
             | "commit"
             | "confirmation"
             | "mappings"
+            | "statusColors"
+            | "log"
             | "issue"
             | "shelf"
             | "git"
+            | "github"
+            | "gitlab"
             | "build"
             | "languages"
             | "tools"
@@ -172,6 +177,10 @@ fn matches_query(key: &'static str, query: &str) -> bool {
         return true;
     }
     let tokens = match key {
+        "live" => tr("searchLive"),
+        "emmet" => tr("searchEmmet"),
+        "inlay" => tr("searchInlay"),
+        "intentions" => tr("searchIntent"),
         "fileTypes" => tr("searchTypes"),
         "scopes" => tr("searchScopes"),
         "templates" => tr("searchTemplates"),
@@ -314,6 +323,19 @@ impl Dialog {
             self.reveal(page);
         }
     }
+    fn recent_pages(&self) -> Vec<&'static str> {
+        let mut pages = vec![self.page];
+        for &page in self.back.iter().rev().chain(self.forward.iter().rev()) {
+            if !pages.contains(&page) {
+                pages.push(page);
+                if pages.len() == 10 {
+                    break;
+                }
+            }
+        }
+        pages
+    }
+
     fn filter(&mut self, value: String) {
         self.query = value.trim().to_lowercase();
         let rows = self.rows();
@@ -344,7 +366,7 @@ impl Dialog {
             .unwrap_or(if self.opened.contains("editor") || self.opened.contains("appearanceGroup") {
                 244.
             } else {
-                216.
+                m::SETTINGS_NAV
             })
     }
 }
@@ -374,6 +396,14 @@ impl RootView {
                 cx.notify();
                 return;
             }
+        }
+        let options = &dialog.draft.preferences;
+        if options.live_enabled
+            && (options.live_key.is_empty() || options.live_key.chars().any(char::is_whitespace) || options.live_body.is_empty())
+        {
+            self.settings_note = Some(tr("liveInvalid").into());
+            cx.notify();
+            return;
         }
         if let Some(key) = dialog.invalid_field() {
             self.settings_note = Some(format!("{} {}", tr(key), tr("invalidField")));
@@ -677,7 +707,7 @@ fn heading(key: &'static str) -> Div {
         .h(px(22.))
         .gap(px(6.))
         .child(tr(key))
-        .child(div().flex_1().h(px(1.)).bg(rgb(ui::palette().outline)))
+        .child(div().flex_1().h(px(1.)).bg(rgb(ui::palette().inactive)))
 }
 fn project_mark() -> Div {
     div()
@@ -710,7 +740,7 @@ fn check(key: &'static str, checked: bool, set: fn(&mut Settings, bool), cx: &Co
     row()
         .id(SharedString::from(format!("setting-{}", key)))
         .gap(px(8.))
-        .h(px(23.))
+        .h(px(ui::form_row()))
         .cursor_pointer()
         .tab_index(0)
         .child(ui::checkbox(checked))
@@ -824,16 +854,47 @@ impl Dialog {
             .h_full()
             .overflow_hidden();
         if let Some(search) = &self.search {
+            let owner = cx.weak_entity();
+            let pages = self.recent_pages();
+            let input = search.state.clone();
+            let history = shell::trigger("settings-recent", tr("recentPages"))
+                .px_0()
+                .h(px(20.))
+                .child(
+                    row()
+                        .child(ui::icon("icons/search.svg"))
+                        .child(ui::tinted_icon("icons/chevronDown.svg", 9., p.icon)),
+                )
+                .dropdown_menu(move |menu, _, _| {
+                    let mut menu = menu.min_w(px(198.));
+                    for (i, &page) in pages.iter().enumerate() {
+                        let root = owner.clone();
+                        let field = input.clone();
+                        menu = menu.item(Item::new(tr(page)).checked(i == 0).on_click(move |_, window, cx| {
+                            let _ = root.update(cx, |this, cx| {
+                                if let Some(d) = &mut this.preferences {
+                                    field.update(cx, |s, cx| s.set_value("", window, cx));
+                                    d.filter(String::new());
+                                    d.visit(page);
+                                    window.focus(&this.focus_handle, cx);
+                                    cx.notify();
+                                }
+                            });
+                        }));
+                    }
+                    menu
+                });
             nav = nav.child(
-                div().mx(px(8.)).mt(px(10.)).mb(px(9.)).h(px(28.)).flex_none().child(
-                    Input::new(&search.state)
-                        .prefix(ui::icon("icons/search.svg"))
-                        .cleanable(true)
-                        .aria_label(tr("search"))
-                        .bg(rgb(p.bg))
-                        .h(px(28.))
-                        .text_size(px(ui::body())),
-                ),
+                div()
+                    .mx(px(8.))
+                    .mt(px(10.))
+                    .mb(px(9.))
+                    .h(px(m::FIELD.max(ui::body() + 10.)))
+                    .flex_none()
+                    .child(ui::field(
+                        Input::new(&search.state).prefix(history).cleanable(true).aria_label(tr("search")),
+                        m::FIELD,
+                    )),
             );
         }
         let mut tree = column()
@@ -880,9 +941,9 @@ impl Dialog {
             tree = tree.child(
                 row()
                     .id(SharedString::from(format!("settings-page-{}", key)))
-                    .h(px((ui::body() + 10.).max(25.)))
+                    .h(px(ui::settings_row()))
                     .pl(px(10. + level as f32 * 16.))
-                    .pr(px(17.))
+                    .pr(px(9.))
                     .when(selected, |el| el.bg(rgb(p.selection)))
                     .when(!selected, |el| el.hover(move |s| s.bg(rgb(p.hover))))
                     .child(arrow)
@@ -919,7 +980,7 @@ impl Dialog {
     }
 
     fn breadcrumb(&self, cx: &Context<RootView>) -> AnyElement {
-        let mut title = row().h(px(35.)).px(px(15.)).gap(px(6.)).overflow_hidden();
+        let mut title = row().h(px(36.)).pl(px(16.)).pr(px(9.)).gap(px(5.)).overflow_hidden();
         let mut keys = vec![self.page];
         while let Some(name) = parent(keys.last().unwrap()) {
             keys.push(name);
@@ -941,7 +1002,9 @@ impl Dialog {
                     el.child(ui::tinted_icon("icons/chevronRight.svg", 12., ui::fg()))
                 });
         }
-        title = title.when(project_page(self.page), |el| el.child(project_mark())).child(spacer());
+        title = title
+            .when(project_page(self.page), |el| el.child(project_mark().ml(px(14.))))
+            .child(spacer());
         for (key, path, enabled) in [
             ("back", "icons/arrowLeft.svg", !self.back.is_empty()),
             ("forward", "icons/arrowRight.svg", !self.forward.is_empty()),
@@ -1500,7 +1563,7 @@ impl Dialog {
     }
     fn preview_location(&self, cx: &Context<RootView>) -> Div {
         let o = &self.draft.preferences;
-        let mut group = row().ml(px(24.)).h(px(23.)).gap(px(16.)).child(label("previewLocation"));
+        let mut group = row().ml(px(24.)).h(px(ui::form_row())).gap(px(16.)).child(label("previewLocation"));
         for (right, key) in [(false, "previewBottom"), (true, "previewRight")] {
             let selected = right == o.log_preview_right;
             let button = row()
@@ -1511,12 +1574,18 @@ impl Dialog {
                         .size(px(16.))
                         .rounded_full()
                         .border_1()
-                        .border_color(rgb(ui::secondary()))
+                        .border_color(rgb(if o.log_preview { ui::secondary() } else { ui::palette().disabled }))
+                        .when(!o.log_preview, |el| el.bg(rgb(ui::palette().inactive)))
                         .flex()
                         .items_center()
                         .justify_center()
                         .when(selected, |el| {
-                            el.bg(rgb(ui::accent())).child(div().size(px(6.)).rounded_full().bg(rgb(0xffffff)))
+                            el.when(o.log_preview, |el| el.bg(rgb(ui::accent()))).child(
+                                div()
+                                    .size(px(6.))
+                                    .rounded_full()
+                                    .bg(rgb(if o.log_preview { 0xffffff } else { ui::palette().disabled })),
+                            )
                         }),
                 )
                 .child(label(key));
@@ -1530,17 +1599,18 @@ impl Dialog {
                 }))
             }));
         }
-        group.when(!o.log_preview, |el| el.opacity(0.45))
+        group.when(!o.log_preview, |el| el.text_color(rgb(ui::palette().disabled)))
     }
 
     fn log(&self, cx: &Context<RootView>) -> Div {
         let s = &self.draft;
         let o = &s.preferences;
         column()
-            .px(px(16.))
+            .pl(px(16.))
+            .pr(px(30.))
             .pt(px(9.))
             .pb(px(16.))
-            .gap(px(6.))
+            .gap(px(m::SETTINGS_GAP))
             .child(heading("location"))
             .child(
                 row()
@@ -1560,7 +1630,7 @@ impl Dialog {
             .child(
                 column()
                     .ml(px(24.))
-                    .gap(px(6.))
+                    .gap(px(m::SETTINGS_GAP))
                     .child(check("firstRef", o.log_first_ref, |s, v| s.preferences.log_first_ref = v, cx))
                     .child(check("tagNames", o.log_tag_names, |s, v| s.preferences.log_tag_names = v, cx))
                     .child(check(
@@ -1579,28 +1649,24 @@ impl Dialog {
                     .child(
                         row()
                             .gap(px(16.))
-                            .h(px(28.))
+                            .h(px(m::FIELD + m::SETTINGS_GAP))
                             .child(check("issueHover", o.log_issue_hover, |s, v| s.preferences.log_issue_hover = v, cx))
                             .when_some(self.issue_delay.as_ref(), |row, field| {
                                 row.child(
-                                    div().w(px(66.)).child(
-                                        Input::new(&field.state)
-                                            .aria_label(tr("delayLabel"))
-                                            .bg(rgb(ui::palette().bg))
-                                            .h(px(28.))
-                                            .text_size(px(ui::body())),
-                                    ),
+                                    div()
+                                        .w(px(66.))
+                                        .child(ui::field(Input::new(&field.state).aria_label(tr("delayLabel")), m::FIELD)),
                                 )
                             })
                             .child(label("ms")),
                     )
                     .child(check("logPreview", o.log_preview, |s, v| s.preferences.log_preview = v, cx))
                     .child(self.preview_location(cx))
-                    .child(heading("columns").mt(px(20.)))
+                    .child(heading("columns").mt(px(22.)))
                     .child(
                         column()
                             .ml(px(24.))
-                            .gap(px(6.))
+                            .gap(px(m::SETTINGS_GAP))
                             .child(check("author", o.log_author, |s, v| s.preferences.log_author = v, cx))
                             .child(check("hash", o.log_hash, |s, v| s.preferences.log_hash = v, cx))
                             .child(check("date", o.log_date, |s, v| s.preferences.log_date = v, cx))
@@ -1680,6 +1746,54 @@ impl Dialog {
         let mut body = column().px(px(16.)).pt(px(10.)).gap(px(7.)).pb_4();
         match self.page {
             "appearance" => self.appearance(cx),
+            "live" => body
+                .child(check("liveEnabled", o.live_enabled, |s, v| s.preferences.live_enabled = v, cx))
+                .child(self.field("liveKey"))
+                .child(self.field("liveBody"))
+                .child(note("liveHelp"))
+                .child(self.field("liveFiles"))
+                .child(note("maskSyntax"))
+                .child(row().child(visit("inlay", "inlay", cx))),
+            "emmet" => body
+                .child(check("emmetEnabled", o.emmet_enabled, |s, v| s.preferences.emmet_enabled = v, cx))
+                .child(self.field("emmetFiles"))
+                .child(note("emmetScope"))
+                .child(check(
+                    "emmetClose",
+                    o.emmet_self_close,
+                    |s, v| s.preferences.emmet_self_close = v,
+                    cx,
+                ))
+                .child(note("emmetHint"))
+                .child(row().child(visit("inlay", "inlay", cx))),
+            "inlay" => body
+                .child(check(
+                    "inlayTemplates",
+                    o.inlay_templates,
+                    |s, v| s.preferences.inlay_templates = v,
+                    cx,
+                ))
+                .child(check("inlayTypes", o.inlay_types, |s, v| s.preferences.inlay_types = v, cx))
+                .child(note("inlayNote"))
+                .child(row().child(visit("live", "live", cx)))
+                .child(row().child(visit("emmet", "emmet", cx))),
+            "intentions" => body
+                .child(heading("intentTitle"))
+                .child(check("intentCase", o.intent_case, |s, v| s.preferences.intent_case = v, cx))
+                .child(check("intentQuote", o.intent_quote, |s, v| s.preferences.intent_quote = v, cx))
+                .child(check(
+                    "intentComment",
+                    o.intent_comment,
+                    |s, v| s.preferences.intent_comment = v,
+                    cx,
+                ))
+                .child(check(
+                    "intentDuplicate",
+                    o.intent_duplicate,
+                    |s, v| s.preferences.intent_duplicate = v,
+                    cx,
+                ))
+                .child(note("intentHint")),
             "fileTypes" => body
                 .child(heading("fileTypeRules"))
                 .child(self.field("ignoredNames"))
@@ -1957,7 +2071,8 @@ impl RootView {
             .unwrap_or_else(|| "Rivet".into());
         let title = row()
             .h(px(40.))
-            .px(px(12.))
+            .pl(px(12.))
+            .pr(px(4.))
             .gap(px(12.))
             .child(ui::logo(16.))
             .child(
@@ -2021,7 +2136,7 @@ impl RootView {
         let mut bottom = row()
             .w_full()
             .flex_none()
-            .h(px(51.))
+            .h(px(52.))
             .px(px(15.))
             .gap(px(12.))
             .border_t_1()
@@ -2052,20 +2167,20 @@ impl RootView {
                 bottom = bottom.child(
                     row()
                         .w(px(72.))
-                        .h(px(28.))
+                        .h(px(m::FIELD))
                         .border_1()
                         .border_color(rgb(p.outline))
-                        .rounded(px(4.))
+                        .rounded(px(m::FIELD_RADIUS))
                         .justify_center()
-                        .opacity(0.43)
+                        .text_color(rgb(p.disabled))
                         .child(label(key)),
                 );
             } else {
                 bottom = bottom.child(
                     ui::button(key, tr(key), key == "ok")
                         .w(px(72.))
-                        .h(px(28.))
-                        .rounded(px(4.))
+                        .h(px(m::FIELD))
+                        .rounded(px(m::FIELD_RADIUS))
                         .when(key == "ok", |el| el.font_weight(FontWeight::BOLD))
                         .when(key != "ok", |el| el.bg(rgb(p.bg)))
                         .on_click(cx.listener(move |this, _, window, cx| {
@@ -2082,8 +2197,8 @@ impl RootView {
             .relative()
             .left(px(d.offset.0))
             .top(px(d.offset.1))
-            .w(px(888.))
-            .h(px(694.))
+            .w(px(m::SETTINGS_WIDTH))
+            .h(px(m::SETTINGS_HEIGHT))
             .max_w(gpui::relative(0.98))
             .max_h(gpui::relative(0.98))
             .rounded(px(8.))
@@ -2113,7 +2228,8 @@ impl RootView {
             .left_0()
             .size_full()
             .occlude()
-            .bg(gpui::rgba(0x00000055))
+            .bg(gpui::rgba(0x00000033))
+            .pb(px(2. * m::SETTINGS_LIFT))
             .flex()
             .justify_center()
             .items_center()
@@ -2132,8 +2248,8 @@ impl RootView {
                     }
                     if let Some((sx, sy, ox, oy)) = d.drag {
                         let size = window.viewport_size();
-                        let max_x = (f32::from(size.width) - 888.).max(0.) / 2.;
-                        let max_y = (f32::from(size.height) - 694.).max(0.) / 2.;
+                        let max_x = (f32::from(size.width) - m::SETTINGS_WIDTH).max(0.) / 2.;
+                        let max_y = (f32::from(size.height) - m::SETTINGS_HEIGHT - m::SETTINGS_LIFT * 2.).max(0.) / 2.;
                         d.offset = ((ox + x - sx).clamp(-max_x, max_x), (oy + y - sy).clamp(-max_y, max_y));
                         cx.notify();
                     }
@@ -2155,6 +2271,17 @@ impl RootView {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn m5_recent_settings_pages_include_back_and_forward_once() {
+        let mut dialog = Dialog::new(&Settings::default(), "appearance");
+        for page in ["log", "commit", "log", "appearance", "terminal"] {
+            dialog.visit(page);
+        }
+        dialog.history(true);
+        assert_eq!(dialog.recent_pages(), ["appearance", "log", "commit", "terminal"]);
+        assert_eq!(dialog.page, "appearance");
+    }
+
     #[test]
     fn m5_settings_search_prefers_an_exact_page_to_a_longer_title() {
         let mut dialog = Dialog::new(&Settings::default(), "appearance");

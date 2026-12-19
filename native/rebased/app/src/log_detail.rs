@@ -448,18 +448,24 @@ impl RootView {
 
     pub(super) fn log_details(&self, ui: &LogUi, cx: &mut Context<Self>) -> AnyElement {
         let splitter = self.pane_split("log-summary-split", ui::SplitHandle::Summary, cx);
+        let extents = ui.extents.clone();
         div()
+            .on_children_prepainted(move |bounds, _, _| {
+                if let Some(summary) = bounds.last() {
+                    extents.summary.set(summary.size.height.into());
+                }
+            })
             .flex()
             .flex_col()
             .flex_none()
-            .w(px(self.log_detail_width))
-            .max_w(gpui::relative(
-                if self.panel_visible(WorkspacePanelKind::Commit, cx) || self.panel_visible(WorkspacePanelKind::Project, cx) {
-                    0.286
-                } else {
-                    0.39
-                },
-            ))
+            .w(px(self.log_detail_width.unwrap_or(394.)))
+            .max_w(gpui::relative(if self.log_detail_width.is_some() {
+                0.55
+            } else if self.panel_visible(WorkspacePanelKind::Commit, cx) || self.panel_visible(WorkspacePanelKind::Project, cx) {
+                0.284
+            } else {
+                0.39
+            }))
             .h_full()
             .min_h_0()
             .min_w_0()

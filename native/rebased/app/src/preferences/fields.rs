@@ -21,6 +21,10 @@ macro_rules! field {
 }
 
 const FIELDS: &[Field] = &[
+    field!("live", "liveKey", live_key),
+    field!("live", "liveBody", live_body),
+    field!("live", "liveFiles", live_files),
+    field!("emmet", "emmetFiles", emmet_files),
     field!("fileTypes", "ignoredNames", ignored_names),
     field!("scopes", "searchScope", search_scope),
     field!("templates", "templateFiles", template_files),
@@ -60,13 +64,7 @@ impl Dialog {
             .gap(px(5.))
             .child(label(key))
             .when_some(self.fields.get(key), |col, field| {
-                col.child(
-                    Input::new(&field.state)
-                        .aria_label(tr(key))
-                        .bg(rgb(ui::palette().bg))
-                        .h(px(28.))
-                        .text_size(px(ui::body())),
-                )
+                col.child(ui::field(Input::new(&field.state).aria_label(tr(key)), m::FIELD))
             })
     }
 }

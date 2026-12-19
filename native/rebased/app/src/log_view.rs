@@ -3,7 +3,7 @@ use super::*;
 use gpui::{
     component::{
         input::{Input, InputEvent, InputState},
-        menu::{ContextMenuExt, DropdownMenu, PopupMenuItem as Item},
+        menu::{ContextMenuExt, DropdownMenu, PopupMenu, PopupMenuItem as Item},
         tooltip::Tooltip,
     },
     AnyElement, Entity, Subscription,
@@ -12,7 +12,17 @@ use rebased_core::repo::LogTarget;
 use rebased_core::{LogReference, ReferenceKind};
 use ui::{message as tr, metrics as m};
 
+#[derive(Default)]
+pub(super) struct PaneExtents {
+    pub(super) branches: std::cell::Cell<f32>,
+    pub(super) details: std::cell::Cell<f32>,
+    pub(super) summary: std::cell::Cell<f32>,
+    pub(super) preview: std::cell::Cell<f32>,
+}
+
 pub(super) struct LogUi {
+    pub(super) extents: Rc<PaneExtents>,
+    compact_filters: bool,
     text: Entity<InputState>,
     branches: Entity<InputState>,
     jump: Entity<InputState>,
@@ -78,6 +88,8 @@ impl Filter {
         })
     }
 }
+
+const FILTERS: [Filter; 4] = [Filter::Branch, Filter::User, Filter::Date, Filter::Paths];
 
 const DATES: [(&str, Option<u32>); 5] = [
     ("any", None),
@@ -163,6 +175,7 @@ impl RootView {
                 }
             });
             self.log_ui = Some(LogUi {
+                compact_filters: false,
                 text,
                 branches,
                 jump,
@@ -174,7 +187,8 @@ impl RootView {
                 closed_groups: HashSet::new(),
                 tree: true,
                 files_open: true,
-                summary_height: 220.0,
+                extents: Default::default(),
+                summary_height: 218.0,
                 preview_height: 240.0,
                 preview_width: 420.0,
                 containing: Vec::new(),
@@ -369,54 +383,111 @@ impl RootView {
                     .child(div().max_w(px(100.0)).truncate().child(text))
                     .child(ui::tinted_icon("icons/chevronDown.svg", 12.0, ui::palette().icon)),
             )
-            .dropdown_menu(move |menu, _, cx| {
-                let Some(root) = owner.upgrade() else {
-                    return menu;
-                };
-                let git = &root.read(cx).git;
-                let mut menu = menu.min_w(px(192.0));
-                if filter == Filter::Date {
-                    for (key, days) in DATES {
-                        let apply = owner.clone();
-                        menu = menu.item(Item::new(tr(key)).checked(git.log_since_days == days).on_click(move |_, _, cx| {
-                            let _ = apply.update(cx, |this, cx| {
-                                this.git.log_since_days = days;
-                                this.git.reload_log_query();
+            .dropdown_menu(move |menu, _, cx| Self::filter_items(menu, &owner, filter, cx))
+            .into_any_element()
+    }
+
+    fn filter_items(menu: PopupMenu, owner: &WeakEntity<Self>, filter: Filter, cx: &App) -> PopupMenu {
+        let Some(root) = owner.upgrade() else {
+            return menu;
+        };
+        let git = &root.read(cx).git;
+        let mut menu = menu.min_w(px(192.0));
+        if filter == Filter::Date {
+            for (key, days) in DATES {
+                let apply = owner.clone();
+                menu = menu.item(Item::new(tr(key)).checked(git.log_since_days == days).on_click(move |_, _, cx| {
+                    let _ = apply.update(cx, |this, cx| {
+                        this.git.log_since_days = days;
+                        this.git.reload_log_query();
+                        cx.notify();
+                    });
+                }));
+            }
+        } else {
+            let reset = owner.clone();
+            menu = menu
+                .item(
+                    Item::new(tr("any"))
+                        .checked(filter.selected(git).is_empty())
+                        .on_click(move |_, _, cx| {
+                            let _ = reset.update(cx, |this, cx| {
+                                filter.set(&mut this.git, None);
                                 cx.notify();
                             });
-                        }));
-                    }
-                } else {
-                    let reset = owner.clone();
-                    menu = menu
-                        .item(
-                            Item::new(tr("any"))
-                                .checked(filter.selected(git).is_empty())
-                                .on_click(move |_, _, cx| {
-                                    let _ = reset.update(cx, |this, cx| {
-                                        filter.set(&mut this.git, None);
-                                        cx.notify();
-                                    });
-                                }),
-                        )
-                        .separator();
-                    for value in filter_options(git, filter) {
-                        let apply = owner.clone();
-                        menu = menu.item(
-                            Item::new(strip_ref(&value).to_string())
-                                .checked(filter.selected(git).contains(&value))
-                                .on_click(move |_, _, cx| {
-                                    let _ = apply.update(cx, |this, cx| {
-                                        filter.set(&mut this.git, Some(value.clone()));
-                                        cx.notify();
-                                    });
-                                }),
-                        );
-                    }
+                        }),
+                )
+                .separator();
+            for value in filter_options(git, filter) {
+                let apply = owner.clone();
+                menu = menu.item(
+                    Item::new(strip_ref(&value).to_string())
+                        .checked(filter.selected(git).contains(&value))
+                        .on_click(move |_, _, cx| {
+                            let _ = apply.update(cx, |this, cx| {
+                                filter.set(&mut this.git, Some(value.clone()));
+                                cx.notify();
+                            });
+                        }),
+                );
+            }
+        }
+        menu
+    }
+
+    fn clear_filters(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.git.clear_log_filter();
+        if let Some(ui) = &self.log_ui {
+            ui.text.update(cx, |s, cx| s.set_value("", window, cx));
+        }
+        cx.notify();
+    }
+
+    fn compact_filter_menu(&self, clear: bool, cx: &Context<Self>) -> AnyElement {
+        let owner = cx.weak_entity();
+        let regex = self.git.log_regex;
+        let case = self.git.log_match_case;
+        shell::trigger("log-filters", tr("log.filters"))
+            .size(px(26.))
+            .px_0()
+            .child(ui::tinted_icon(
+                "icons/filter.svg",
+                16.,
+                if clear { ui::accent() } else { ui::palette().icon },
+            ))
+            .dropdown_menu(move |mut menu, window, cx| {
+                for filter in FILTERS {
+                    let root = owner.clone();
+                    menu = menu.submenu(filter.title(), window, cx, move |menu, _, cx| {
+                        Self::filter_items(menu, &root, filter, cx)
+                    });
                 }
-                menu
+                let reset = owner.clone();
+                menu = menu.separator();
+                for (key, on) in [("regex", regex), ("case", case)] {
+                    let root = owner.clone();
+                    menu = menu.item(Item::new(tr(key)).checked(on).on_click(move |_, _, cx| {
+                        let _ = root.update(cx, |this, cx| {
+                            this.toggle_match_mode(key, cx);
+                        });
+                    }));
+                }
+                menu.separator()
+                    .item(Item::new(tr("clear.filters")).disabled(!clear).on_click(move |_, window, cx| {
+                        let _ = reset.update(cx, |this, cx| this.clear_filters(window, cx));
+                    }))
             })
             .into_any_element()
+    }
+
+    fn toggle_match_mode(&mut self, key: &str, cx: &mut Context<Self>) {
+        if key == "regex" {
+            self.git.log_regex = !self.git.log_regex;
+        } else {
+            self.git.log_match_case = !self.git.log_match_case;
+        }
+        self.git.reload_log_query();
+        cx.notify();
     }
 
     fn log_toolbar(&self, ui: &LogUi, cx: &mut Context<Self>) -> AnyElement {
@@ -429,9 +500,7 @@ impl RootView {
                     .px(px(3.0))
                     .tooltip(|w, cx| Tooltip::new(tr("regex")).build(w, cx))
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.git.log_regex = !this.git.log_regex;
-                        this.git.reload_log_query();
-                        cx.notify();
+                        this.toggle_match_mode("regex", cx);
                     })),
             )
             .child(
@@ -439,9 +508,7 @@ impl RootView {
                     .px(px(3.0))
                     .tooltip(|w, cx| Tooltip::new(tr("case")).build(w, cx))
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.git.log_match_case = !this.git.log_match_case;
-                        this.git.reload_log_query();
-                        cx.notify();
+                        this.toggle_match_mode("case", cx);
                     })),
             );
         let owner = cx.weak_entity();
@@ -453,36 +520,71 @@ impl RootView {
             || !self.git.log_paths_filter.is_empty()
             || self.git.log_filter.is_some()
             || self.git.log_since_days.is_some();
+        let preview = self.settings.preferences.log_preview;
+        let right = self.settings.preferences.log_preview_right;
         let view_options = shell::trigger("log-view", tr("view.options"))
             .px_1()
-            .child(ui::icon("icons/moreHorizontal.svg"))
+            .child(ui::icon("icons/show.svg"))
             .dropdown_menu_with_anchor(gpui::Anchor::TopRight, move |menu, _, _| {
                 let labels = owner.clone();
                 let tree = owner.clone();
                 let show = owner.clone();
-                menu.item(Item::new(tr("show.refs")).checked(refs).on_click(move |_, _, cx| {
-                    let _ = labels.update(cx, |this, cx| {
-                        this.change_log_options(|s| s.preferences.log_refs = !s.preferences.log_refs, cx);
-                    });
-                }))
-                .item(Item::new(tr("show.branches")).checked(branches).on_click(move |_, _, cx| {
-                    let _ = tree.update(cx, |this, cx| this.switch_branches(cx));
-                }))
-                .item(Item::new(tr("show.details")).checked(details).on_click(move |_, _, cx| {
-                    let _ = show.update(cx, |this, cx| {
-                        this.change_log_options(|s| s.preferences.log_details = !s.preferences.log_details, cx);
-                    });
+                let toggle = owner.clone();
+                let settings = owner.clone();
+                let mut menu = menu
+                    .item(Item::new(tr("show.refs")).checked(refs).on_click(move |_, _, cx| {
+                        let _ = labels.update(cx, |this, cx| {
+                            this.change_log_options(|s| s.preferences.log_refs = !s.preferences.log_refs, cx);
+                        });
+                    }))
+                    .item(Item::new(tr("show.branches")).checked(branches).on_click(move |_, _, cx| {
+                        let _ = tree.update(cx, |this, cx| this.switch_branches(cx));
+                    }))
+                    .item(Item::new(tr("show.details")).checked(details).on_click(move |_, _, cx| {
+                        let _ = show.update(cx, |this, cx| {
+                            this.change_log_options(|s| s.preferences.log_details = !s.preferences.log_details, cx);
+                        });
+                    }))
+                    .separator()
+                    .item(Item::new(preferences::tr("logPreview")).checked(preview).on_click(move |_, _, cx| {
+                        let _ = toggle.update(cx, |this, cx| {
+                            this.change_log_options(|s| s.preferences.log_preview = !s.preferences.log_preview, cx);
+                        });
+                    }));
+                for (side, key) in [(false, "previewBottom"), (true, "previewRight")] {
+                    let dock = owner.clone();
+                    menu = menu.item(
+                        Item::new(preferences::tr(key))
+                            .checked(preview && right == side)
+                            .on_click(move |_, _, cx| {
+                                let _ = dock.update(cx, |this, cx| {
+                                    this.change_log_options(
+                                        |s| {
+                                            s.preferences.log_preview = true;
+                                            s.preferences.log_preview_right = side;
+                                        },
+                                        cx,
+                                    );
+                                });
+                            }),
+                    );
+                }
+                menu.separator().item(Item::new(tr("settings")).on_click(move |_, _, cx| {
+                    let _ = settings.update(cx, |this, cx| this.open_settings("log", cx));
                 }))
             });
-        let field = div().w(px(219.0)).min_w(px(92.0)).max_w(gpui::relative(0.4)).child(
-            Input::new(&ui.text)
-                .prefix(ui::icon("icons/search.svg"))
-                .suffix(suffix)
-                .cleanable(true)
-                .h(px(m::CONTROL))
-                .text_size(px(ui::body()))
-                .bg(rgb(ui::panel())),
-        );
+        let compact = ui.compact_filters;
+        let field = div()
+            .w(px(217.0))
+            .min_w(px(if compact { 36. } else { 92. }))
+            .max_w(gpui::relative(0.4))
+            .child(ui::field(
+                Input::new(&ui.text)
+                    .prefix(ui::icon("icons/search.svg"))
+                    .when(!compact, |field| field.suffix(suffix))
+                    .cleanable(true),
+                m::CONTROL,
+            ));
         let mut bar = div()
             .flex()
             .items_center()
@@ -490,22 +592,22 @@ impl RootView {
             .h(px(m::ACTION_BAR))
             .flex_none()
             .min_w_0()
-            .pl(px(4.0))
+            .pl(px(3.0))
             .pr(px(6.0))
-            .gap(px(3.0))
+            .gap(px(5.0))
             .overflow_hidden()
             .child(field);
-        for filter in [Filter::Branch, Filter::User, Filter::Date, Filter::Paths] {
-            bar = bar.child(self.log_filter_menu(filter, cx));
+        if compact {
+            bar = bar.child(self.compact_filter_menu(clear, cx));
+        } else {
+            for filter in FILTERS {
+                bar = bar.child(self.log_filter_menu(filter, cx));
+            }
         }
-        bar.when(clear, |el| {
+        bar.when(clear && !compact, |el| {
             el.child(
                 ui::action("log-clear", "icons/close.svg", tr("clear.filters"), false).on_click(cx.listener(|this, _, window, cx| {
-                    this.git.clear_log_filter();
-                    if let Some(ui) = &this.log_ui {
-                        ui.text.update(cx, |s, cx| s.set_value("", window, cx));
-                    }
-                    cx.notify();
+                    this.clear_filters(window, cx);
                 })),
             )
         })
@@ -567,7 +669,7 @@ impl RootView {
             .flex_col()
             .h_full()
             .flex_none()
-            .w(px(38.0))
+            .w(px(37.0))
             .items_center()
             .border_r_1()
             .border_color(rgb(ui::border()))
@@ -728,12 +830,10 @@ impl RootView {
                     .items_center()
                     .h(px(m::ACTION_BAR))
                     .px_1()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(Input::new(&ui.branches).prefix(ui::icon("icons/search.svg")).cleanable(true)),
-                    )
+                    .child(div().flex_1().min_w_0().child(ui::field(
+                        Input::new(&ui.branches).prefix(ui::icon("icons/search.svg")).cleanable(true),
+                        m::FIELD,
+                    )))
                     .child(
                         ui::action("collapse-branches", "icons/chevronLeft.svg", tr("hide.branches"), false)
                             .on_click(cx.listener(|this, _, _, cx| this.switch_branches(cx))),
@@ -750,7 +850,25 @@ impl RootView {
         let Some(table) = &self.log_table else {
             return div().into_any_element();
         };
+        let compact = ui.compact_filters;
+        let owner = cx.weak_entity();
+        let threshold = 500. + (ui::body() - 12.).max(0.) * 16.;
         let rows = div()
+            .on_children_prepainted(move |children, window, _| {
+                let Some(toolbar) = children.first() else { return };
+                let narrow = f32::from(toolbar.size.width) < threshold;
+                if narrow != compact {
+                    let owner = owner.clone();
+                    window.on_next_frame(move |_, cx| {
+                        let _ = owner.update(cx, |root, cx| {
+                            if let Some(ui) = &mut root.log_ui {
+                                ui.compact_filters = narrow;
+                                cx.notify();
+                            }
+                        });
+                    });
+                }
+            })
             .flex()
             .flex_col()
             .relative()
@@ -801,7 +919,22 @@ impl RootView {
                         .child(self.log_speed_search.clone()),
                 )
             });
+        let extents = ui.extents.clone();
+        let branches = self.log_branches_visible();
+        let details = self.settings.preferences.log_details;
         let log = div()
+            .on_children_prepainted(move |bounds, _, _| {
+                if branches {
+                    if let Some(branch) = bounds.first() {
+                        extents.branches.set(branch.size.width.into());
+                    }
+                }
+                if details {
+                    if let Some(detail) = bounds.last() {
+                        extents.details.set(detail.size.width.into());
+                    }
+                }
+            })
             .flex()
             .flex_1()
             .min_h_0()
@@ -809,11 +942,11 @@ impl RootView {
             .overflow_hidden()
             .bg(rgb(ui::panel()))
             .child(self.branch_column(ui, cx))
-            .when(self.log_branches_visible(), |panel| {
+            .when(branches, |panel| {
                 panel.child(self.pane_split("split-branches", ui::SplitHandle::Branches, cx))
             })
             .child(rows)
-            .when(self.settings.preferences.log_details, |pane| {
+            .when(details, |pane| {
                 pane.child(self.pane_split("split-log-detail", ui::SplitHandle::Details, cx))
                     .child(self.log_details(ui, cx))
             });
@@ -845,7 +978,14 @@ impl RootView {
                 .text_color(rgb(ui::muted()))
                 .child(ui::message("log.select.one"))
         };
+        let extents = ui.extents.clone();
         div()
+            .on_children_prepainted(move |bounds, _, _| {
+                if let Some(preview) = bounds.last() {
+                    let extent = if right { preview.size.width } else { preview.size.height };
+                    extents.preview.set(extent.into());
+                }
+            })
             .flex()
             .when(!right, |el| el.flex_col())
             .size_full()

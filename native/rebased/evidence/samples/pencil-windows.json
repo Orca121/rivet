@@ -1,0 +1,40 @@
+{
+  "release_sha256": "6e1fb093b061334700b9c9f1c94470844e17b4cbc97eb100ed53a8f33470ef7b",
+  "fixture": "project-tabs/project-sample.manifest.json",
+  "layout": {
+    "head": "0a869c11dc6659158f5f2f99063fa72efcb576f0",
+    "dpi": 192,
+    "client": [
+      2880,
+      1704
+    ],
+    "detail_drag": -48,
+    "summary_drag": -60,
+    "settings_history": true,
+    "preview_bottom": true,
+    "preview_right": true,
+    "compact_restore": true,
+    "unchanged": true
+  },
+  "editor": {
+    "head": "d7c0638a563e6d723aad1cdb356ddfe6956700fc",
+    "dpi": 192,
+    "client": [
+      2880,
+      1704
+    ],
+    "restart": true,
+    "options": {
+      "live_files": "*.rs",
+      "emmet_self_close": "true",
+      "inlay_types": "true",
+      "intent_quote": "false",
+      "live_body": "TODO: $END$"
+    },
+    "emmet": true,
+    "uppercase": true,
+    "live": true,
+    "undo": true,
+    "tracked_and_index_unchanged": true
+  }
+}

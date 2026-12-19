@@ -25,6 +25,11 @@ def exercise(exe, out, root, mode):
                  "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"):
         env.pop(name, None)
     repo, state, head = setup(root, env)
+    if mode == "--layout":
+        for number in range(1970, 2000):
+            subprocess.run(["git", "commit", "--quiet", "--allow-empty", "-m", f"commit {number:06}"],
+                           cwd=repo, env=env, check=True)
+        head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, env=env).decode().strip()
     signed = mode == "--log-signed"
     if signed or mode == "--log":
         def git(*args):
@@ -63,7 +68,7 @@ def exercise(exe, out, root, mode):
     def settings():
         return dict(line.split("=", 1) for line in config.read_text(encoding="utf-8").splitlines() if "=" in line)
 
-    for iteration in range(2):
+    for iteration in range(1 if mode == "--layout" else 2):
         process = subprocess.Popen([exe, repo], env=env)
         hwnd = None
         try:
@@ -88,6 +93,9 @@ def exercise(exe, out, root, mode):
                     except (subprocess.CalledProcessError, RuntimeError):
                         if attempt == 3 or window_for(process.pid) != hwnd:
                             raise
+                        if user.IsIconic(hwnd):
+                            user.ShowWindow(hwnd, 4)
+                        user.InvalidateRect(hwnd, None, False)
                         time.sleep(0.4)
                 with Image.open(out / (name + ".png")) as im:
                     if im.size != (1440 * scale, 852 * scale):
@@ -119,6 +127,156 @@ def exercise(exe, out, root, mode):
                 else:
                     raise RuntimeError(f"Settings search did not take focus before opening {page}")
                 type_text(page)
+
+            if mode == "--layout":
+                pick(21, 99)
+                pick(21, 199)
+                pick(58, 374)
+                time.sleep(0.7)
+                frame("settings")
+                pick(26, 61)
+                frame("recent")
+                click(hwnd, 338, 207)
+                frame("revisit")
+                with Image.open(out / "revisit.png") as page:
+                    if page.getpixel((round(478*scale), round(200*scale)))[:3] != (42, 67, 113):
+                        raise RuntimeError("Settings history did not reopen Appearance")
+                pick(754, 669)
+                time.sleep(0.8)
+                frame("commit")
+
+                def divider(name, expected, vertical):
+                    with Image.open(out / (name + ".png")) as shot:
+                        def color(i, j):
+                            a, b = (i, j) if vertical else (j, i)
+                            return shot.getpixel((round(a*scale)+1, round(b*scale)+1))[:3]
+
+                        offsets = (235, 310, 420) if vertical else (1190, 1260, 1320)
+                        for point in range(expected-3, expected+4):
+                            if all(color(point, j) != color(point-4, j) and color(point, j) != color(point+4, j)
+                                   for j in offsets):
+                                return point
+                    raise RuntimeError(f"Missing divider near {expected} in {name}")
+
+                x = divider("commit", 1113, True)
+                y = divider("commit", 600, False)
+                drag(hwnd, (x, 310), (x-48, 310))
+                frame("details-wide")
+                left = divider("details-wide", x-48, True)
+                drag(hwnd, (left, 310), (left+48, 310))
+                frame("details-restored")
+                divider("details-restored", x, True)
+                drag(hwnd, (1210, y), (1210, y-60))
+                frame("summary-tall")
+                top = divider("summary-tall", y-60, False)
+                drag(hwnd, (1210, top), (1210, top+60))
+                frame("summary-restored")
+                divider("summary-restored", y, False)
+                report.update(detail_drag=left-x, summary_drag=top-y, settings_history=True)
+                for label, menu_y in [("bottom", 223), ("right", 244)]:
+                    click(hwnd, 1061, 102)
+                    frame("view-" + label)
+                    click(hwnd, 942, menu_y)
+                    time.sleep(0.5)
+                    frame("preview-" + label)
+                    current = settings()
+                    if current.get("log_preview") != "true" or current.get("log_preview_right") != str(label == "right").lower():
+                        raise RuntimeError(f"Log view menu did not switch to {label} preview")
+                    report["preview_" + label] = True
+                click(hwnd, 559, 102)
+                frame("compact-filters")
+                key(hwnd, 0x1B)
+                click(hwnd, 641, 102)
+                frame("compact-view")
+                click(hwnd, 535, 223)
+                time.sleep(0.5)
+                frame("preview-restored")
+                if settings().get("log_preview_right") != "false":
+                    raise RuntimeError("The compact Log toolbar could not restore the bottom preview")
+                report["compact_restore"] = True
+                continue
+
+            if mode == "--assists":
+                pages = ["live templates", "emmet", "inlay hints", "intentions"]
+                expected = dict(live_files="*.rs", emmet_self_close="true", inlay_types="true",
+                                intent_quote="false", live_body="TODO: $END$")
+                for i, page in enumerate(pages):
+                    select_page(page, i > 0)
+                    if not iteration:
+                        if i == 0:
+                            pick(386, 284)
+                            time.sleep(0.35)
+                            type_text("*.rs")
+                        else:
+                            pick(268, (0, 204, 127, 155)[i])
+                    frame(page.replace(" ", "-") + f"-{iteration}")
+                pick(669, 669)
+                time.sleep(0.6)
+                current = settings()
+                diff = {k: current.get(k) for k, v in expected.items() if current.get(k) != v}
+                if diff:
+                    raise RuntimeError(f"Editor actions lost settings on pass {iteration}: {diff}")
+                if not iteration:
+                    continue
+
+                def new_file(name):
+                    frame(name + "-project")
+                    click(hwnd, 224, 62)
+                    time.sleep(0.35)
+                    click(hwnd, 257, 91)
+                    time.sleep(0.55)
+                    type_text(name)
+                    frame(name + "-name")
+                    key(hwnd, 0x0D)
+                    for _ in range(50):
+                        if (repo / name).is_file():
+                            break
+                        time.sleep(0.1)
+                    time.sleep(0.8)
+                    frame(name + "-editor")
+                    if not (repo / name).is_file():
+                        raise RuntimeError(f"Expected new project file {name}")
+
+                def save(name, contents):
+                    click(hwnd, 1375, 839)
+                    time.sleep(0.7)
+                    actual = (repo / name).read_text(encoding="utf-8")
+                    if actual != contents:
+                        frame("save-error")
+                        raise RuntimeError(f"Unexpected text in {name}: {actual!a}")
+
+                report.update(restart=True, options=expected)
+                click(hwnd, 20, 112)
+                time.sleep(0.7)
+                new_file("index.html")
+                type_text("ul>li.item$*2")
+                frame("preview")
+                key(hwnd, 0x09)
+                frame("expanded")
+                type_text("红")
+                frame("typed")
+                save("index.html", '<ul>\n    <li class="item1">红</li>\n    <li class="item2"></li>\n</ul>')
+                report["emmet"] = True
+                new_file("notes.rs")
+                type_text("todo")
+                frame("live")
+                key(hwnd, 0x09)
+                type_text("demo")
+                frame("status")
+                click(hwnd, 1231, 839)
+                frame("actions")
+                key(hwnd, 0x0D)
+                frame("uppercase")
+                save("notes.rs", "TODO: DEMO")
+                report["uppercase"] = True
+                click(hwnd, 59, 21)
+                click(hwnd, 90, 137)
+                frame("edit-menu")
+                key(hwnd, 0x0D)
+                frame("undo")
+                save("notes.rs", "TODO: demo")
+                report.update(live=True, undo=True)
+                continue
 
             if mode == "--files":
                 pages = ["file types", "scopes", "encodings", "file and code", "issue navigation"]
@@ -468,7 +626,7 @@ def exercise(exe, out, root, mode):
         if process.returncode:
             raise RuntimeError("Test window exited with an error")
     after = state()
-    if mode == "--files":
+    if mode in ("--files", "--assists"):
         if after[:2] != before[:2] or after[3] != before[3]:
             raise RuntimeError("Creating the new file modified existing files or the index")
         report["tracked_and_index_unchanged"] = True

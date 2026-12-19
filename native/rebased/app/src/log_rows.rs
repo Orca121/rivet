@@ -71,13 +71,13 @@ fn graph_canvas(row: GraphRow, head: bool, continuation: bool) -> impl IntoEleme
     canvas(
         |_, _, _| (),
         move |bounds, _, window, _| {
-            let x = |lane: usize| f32::from(bounds.origin.x) + 9.0 + 14.0 * lane as f32;
+            let x = |lane: usize| f32::from(bounds.origin.x) + 11.25 + 14.0 * lane as f32;
             let top = f32::from(bounds.origin.y);
             let bottom = top + f32::from(bounds.size.height);
             let middle = (top + bottom) * 0.5;
             let color = |lane: usize| colors[lane % colors.len()];
             let mut stroke = |start: usize, from: f32, end: usize, to: f32, ink: u32| {
-                let mut path = PathBuilder::stroke(px(1.8));
+                let mut path = PathBuilder::stroke(px(1.5));
                 path.move_to(point(px(x(start)), px(from)));
                 if start == end {
                     path.line_to(point(px(x(end)), px(to)));
@@ -114,7 +114,7 @@ fn graph_canvas(row: GraphRow, head: bool, continuation: bool) -> impl IntoEleme
                 circle(4.5, palette.log);
                 circle(2.5, color(row.color));
             } else {
-                circle(4.0, color(row.color));
+                circle(4.25, color(row.color));
             }
         },
     )
@@ -198,7 +198,7 @@ impl LogTable {
             .overflow_hidden()
             .flex()
             .items_center()
-            .pl(px(5.0))
+            .pl(px(6.0))
             .pr(px(5.0))
             .text_size(px(ui::body()))
             .text_color(rgb(p.fg))
