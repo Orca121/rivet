@@ -1,4 +1,5 @@
 //! Settings dialog with a draft, searchable tree, navigation history and live appearance.
+mod fields;
 use super::*;
 use rebased_core::settings::{MainMenu, ReviewState};
 
@@ -171,6 +172,11 @@ fn matches_query(key: &'static str, query: &str) -> bool {
         return true;
     }
     let tokens = match key {
+        "fileTypes" => tr("searchTypes"),
+        "scopes" => tr("searchScopes"),
+        "templates" => tr("searchTemplates"),
+        "encodings" => tr("searchEncoding"),
+        "issue" => tr("searchIssue"),
         "terminal" => tr("searchTerminal"),
         "confirmation" => tr("searchConfirm"),
         "notifications" => tr("searchNotices"),
@@ -202,6 +208,7 @@ pub(super) struct Dialog {
     pinned: bool,
     query: String,
     search: Option<Search>,
+    pub(super) fields: BTreeMap<&'static str, Search>,
     pub(super) issue_delay: Option<Search>,
     fonts: Vec<String>,
     fixed_fonts: Option<Vec<String>>,
@@ -228,6 +235,7 @@ impl Dialog {
             pinned: false,
             query: String::new(),
             search: None,
+            fields: BTreeMap::new(),
             issue_delay: None,
             fonts: Vec::new(),
             fixed_fonts: None,
@@ -312,8 +320,19 @@ impl Dialog {
         if !self.query.is_empty() {
             if let Some(&(page, _)) = rows
                 .iter()
-                .find(|(k, _)| tr(k).to_lowercase().contains(&self.query))
-                .or_else(|| rows.iter().find(|(k, _)| matches_query(k, &self.query)))
+                .filter(|(key, _)| matches_query(key, &self.query))
+                .min_by_key(|(key, _)| {
+                    let label = tr(key).to_lowercase();
+                    if label == self.query {
+                        0
+                    } else if label.starts_with(&self.query) {
+                        1
+                    } else if label.contains(&self.query) {
+                        2
+                    } else {
+                        3
+                    }
+                })
             {
                 self.visit(page);
             }
@@ -355,6 +374,11 @@ impl RootView {
                 cx.notify();
                 return;
             }
+        }
+        if let Some(key) = dialog.invalid_field() {
+            self.settings_note = Some(format!("{} {}", tr(key), tr("invalidField")));
+            cx.notify();
+            return;
         }
         let mut draft = dialog.draft.clone();
         draft.recent.clone_from(&self.settings.recent);
@@ -418,7 +442,8 @@ impl RootView {
         if let Some(terminal) = &self.terminal {
             terminal.update(cx, |terminal, cx| terminal.apply_preferences(&settings.preferences, cx));
         }
-        let refresh = self.settings.preferences.show_hidden != settings.preferences.show_hidden;
+        let refresh = self.settings.preferences.show_hidden != settings.preferences.show_hidden
+            || self.settings.preferences.ignored_names != settings.preferences.ignored_names;
         self.settings = settings;
         if refresh {
             self.refresh_project(cx);
@@ -447,6 +472,7 @@ impl RootView {
     pub(super) fn sync_preferences(&mut self, os_dark: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(d) = self.preferences.as_mut() else { return };
         d.os_dark = os_dark;
+        d.sync_fields(window, cx);
         if d.fonts.is_empty() {
             d.fonts = cx.text_system().all_font_names();
             d.fonts.extend([ui::FONT_UI.to_string(), ui::FONT_MONO.to_string()]);
@@ -509,6 +535,15 @@ impl RootView {
         let key = event.keystroke.key.as_str();
         let m = event.keystroke.modifiers;
         let state = d.search.as_ref().map(|s| s.state.clone());
+        if d.fields
+            .values()
+            .any(|field| field.state.read(cx).focus_handle(cx).is_focused(window))
+            && !matches!(key, "tab" | "escape" | "enter")
+            && !(key == "f" && m.secondary(cx))
+            && !m.alt
+        {
+            return;
+        }
         let in_search = state.as_ref().is_some_and(|s| s.read(cx).focus_handle(cx).is_focused(window));
         if let Some(input) = d
             .issue_delay
@@ -1645,6 +1680,69 @@ impl Dialog {
         let mut body = column().px(px(16.)).pt(px(10.)).gap(px(7.)).pb_4();
         match self.page {
             "appearance" => self.appearance(cx),
+            "fileTypes" => body
+                .child(heading("fileTypeRules"))
+                .child(self.field("ignoredNames"))
+                .child(note("ignoredHint"))
+                .child(note("maskSyntax"))
+                .child(note("ignoredNote"))
+                .child(row().child(visit("scopes", "scopes", cx))),
+            "scopes" => body
+                .child(heading("scopeHeading"))
+                .child(self.field("searchScope"))
+                .child(note("scopeHint"))
+                .child(note("maskSyntax"))
+                .child(row().child(visit("fileTypes", "fileTypes", cx))),
+            "encodings" => body
+                .child(heading("encodingHeading"))
+                .child(row().gap_2().child(label("encodingName")).child(label("encodingFormat")))
+                .child(check("encodingBom", o.new_utf8_bom, |s, v| s.preferences.new_utf8_bom = v, cx))
+                .child(note("encodingNote"))
+                .child(row().child(visit("templates", "templates", cx))),
+            "templates" => {
+                let mut preview = o.clone();
+                preview.template_enabled = true;
+                let name = o
+                    .template_files
+                    .split(';')
+                    .map(str::trim)
+                    .find(|s| !s.is_empty())
+                    .unwrap_or("*.md")
+                    .replace('*', "README")
+                    .replace('?', "1");
+                let bytes = rebased_core::project::initial_bytes(&name, &preview);
+                body.child(check(
+                    "templateEnable",
+                    o.template_enabled,
+                    |s, v| s.preferences.template_enabled = v,
+                    cx,
+                ))
+                .child(self.field("templateFiles"))
+                .child(self.field("templateBody"))
+                .child(note("templateHelp"))
+                .child(check("templateCRLF", o.template_crlf, |s, v| s.preferences.template_crlf = v, cx))
+                .child(heading("preview").mt(px(10.)))
+                .child(div().truncate().text_color(rgb(ui::secondary())).child(name))
+                .child(
+                    div()
+                        .max_h(px(210.))
+                        .overflow_hidden()
+                        .p_2()
+                        .rounded(px(4.))
+                        .bg(rgb(ui::panel()))
+                        .font_family(ui::FONT_MONO)
+                        .child(String::from_utf8_lossy(&bytes).into_owned()),
+                )
+                .child(row().child(visit("encodings", "encodings", cx)))
+            }
+            "issue" => body
+                .child(heading("issueTypes"))
+                .child(check("issueHash", o.issue_hash, |s, v| s.preferences.issue_hash = v, cx))
+                .child(check("issueMr", o.issue_mr, |s, v| s.preferences.issue_mr = v, cx))
+                .child(check("issueKeys", o.issue_keys, |s, v| s.preferences.issue_keys = v, cx))
+                .child(check("issueOpen", o.issue_open, |s, v| s.preferences.issue_open = v, cx))
+                .child(note("issueNote"))
+                .child(row().child(visit("log", "log", cx))),
             "github" | "gitlab" => self.review_page(root, body, cx),
             "terminal" => {
                 #[cfg(windows)]
@@ -2057,6 +2155,22 @@ impl RootView {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn m5_settings_search_prefers_an_exact_page_to_a_longer_title() {
+        let mut dialog = Dialog::new(&Settings::default(), "appearance");
+        for (term, page) in [
+            ("File Types", "fileTypes"),
+            ("Commit", "commit"),
+            ("issue navigation", "issue"),
+            ("scopes", "scopes"),
+            ("File and Code", "templates"),
+            ("file encodings", "encodings"),
+        ] {
+            dialog.filter(term.into());
+            assert_eq!(dialog.page, page, "{term}");
+        }
+    }
+
     #[test]
     fn m5_issue_delay_requires_an_integer_in_the_original_range() {
         assert_eq!(parse_delay("0"), Some(0));

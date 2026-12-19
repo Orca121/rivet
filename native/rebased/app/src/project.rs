@@ -135,6 +135,7 @@ impl RootView {
         let expanded = self.project.expanded.clone();
         let all = std::mem::take(&mut self.project.expand_all);
         let show_hidden = self.settings.preferences.show_hidden;
+        let masks = self.settings.preferences.file_masks();
         let scratch = project_new::scratch_root(&self.settings_path);
         self.project.scratch_root = scratch.clone();
         let cache = if fresh {
@@ -146,7 +147,7 @@ impl RootView {
             let tree = cx
                 .background_executor()
                 .spawn(async move {
-                    let mut tree = ProjectTree::read(&repo, &expanded, cache, show_hidden, all);
+                    let mut tree = ProjectTree::read_filtered(&repo, &expanded, cache, show_hidden, all, &masks);
                     let open = all || expanded.contains(&scratch);
                     project_new::append_scratches(&mut tree, scratch, open);
                     tree

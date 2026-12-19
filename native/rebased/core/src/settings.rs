@@ -179,6 +179,17 @@ pub struct Preferences {
     pub github_limit: u8,
     pub gitlab_limit: u8,
     pub github_diff: bool,
+    pub ignored_names: String,
+    pub search_scope: String,
+    pub new_utf8_bom: bool,
+    pub template_enabled: bool,
+    pub template_crlf: bool,
+    pub template_files: String,
+    pub template_body: String,
+    pub issue_hash: bool,
+    pub issue_mr: bool,
+    pub issue_keys: bool,
+    pub issue_open: bool,
     pub show_file_colors: bool,
 }
 impl Default for Preferences {
@@ -258,14 +269,29 @@ impl Default for Preferences {
             github_limit: 50,
             gitlab_limit: 50,
             github_diff: false,
+            ignored_names: String::new(),
+            search_scope: String::new(),
+            new_utf8_bom: false,
+            template_enabled: false,
+            template_crlf: false,
+            template_files: "*.md".into(),
+            template_body: r"# ${NAME}\n".into(),
+            issue_hash: true,
+            issue_mr: true,
+            issue_keys: true,
+            issue_open: false,
             show_file_colors: true,
         }
     }
 }
 
 impl Preferences {
+    pub fn file_masks(&self) -> crate::file_masks::FileMasks {
+        crate::file_masks::FileMasks::new(&self.ignored_names, &self.search_scope)
+    }
+
     fn parse_field(&mut self, key: &str, value: &str) {
-        let value = value.trim();
+        let value = if key == "template_body" { value } else { value.trim() };
         match key {
             "theme_id" if valid_name(value) => self.theme_id = value.to_owned(),
             "color_scheme" if valid_name(value) => self.color_scheme = value.to_owned(),
@@ -341,6 +367,41 @@ impl Preferences {
             "github_limit" => self.github_limit = value.parse::<u8>().unwrap_or(self.github_limit).clamp(1, 100),
             "gitlab_limit" => self.gitlab_limit = value.parse::<u8>().unwrap_or(self.gitlab_limit).clamp(1, 100),
             "github_diff" => self.github_diff = value.parse().unwrap_or(self.github_diff),
+            "ignored_names" => {
+                self.ignored_names = if valid_input(value) {
+                    value.to_owned()
+                } else {
+                    self.ignored_names.clone()
+                }
+            }
+            "search_scope" => {
+                self.search_scope = if valid_input(value) {
+                    value.to_owned()
+                } else {
+                    self.search_scope.clone()
+                }
+            }
+            "new_utf8_bom" => self.new_utf8_bom = value.parse().unwrap_or(self.new_utf8_bom),
+            "template_enabled" => self.template_enabled = value.parse().unwrap_or(self.template_enabled),
+            "template_crlf" => self.template_crlf = value.parse().unwrap_or(self.template_crlf),
+            "template_files" => {
+                self.template_files = if valid_input(value) {
+                    value.to_owned()
+                } else {
+                    self.template_files.clone()
+                }
+            }
+            "template_body" => {
+                self.template_body = if valid_input(value) {
+                    value.to_owned()
+                } else {
+                    self.template_body.clone()
+                }
+            }
+            "issue_hash" => self.issue_hash = value.parse().unwrap_or(self.issue_hash),
+            "issue_mr" => self.issue_mr = value.parse().unwrap_or(self.issue_mr),
+            "issue_keys" => self.issue_keys = value.parse().unwrap_or(self.issue_keys),
+            "issue_open" => self.issue_open = value.parse().unwrap_or(self.issue_open),
             "show_file_colors" => self.show_file_colors = value.parse().unwrap_or(self.show_file_colors),
             _ => {}
         }
@@ -422,6 +483,17 @@ impl Preferences {
         let _ = writeln!(text, "github_limit={}", self.github_limit);
         let _ = writeln!(text, "gitlab_limit={}", self.gitlab_limit);
         let _ = writeln!(text, "github_diff={}", self.github_diff);
+        let _ = writeln!(text, "ignored_names={}", self.ignored_names);
+        let _ = writeln!(text, "search_scope={}", self.search_scope);
+        let _ = writeln!(text, "new_utf8_bom={}", self.new_utf8_bom);
+        let _ = writeln!(text, "template_enabled={}", self.template_enabled);
+        let _ = writeln!(text, "template_crlf={}", self.template_crlf);
+        let _ = writeln!(text, "template_files={}", self.template_files);
+        let _ = writeln!(text, "template_body={}", self.template_body);
+        let _ = writeln!(text, "issue_hash={}", self.issue_hash);
+        let _ = writeln!(text, "issue_mr={}", self.issue_mr);
+        let _ = writeln!(text, "issue_keys={}", self.issue_keys);
+        let _ = writeln!(text, "issue_open={}", self.issue_open);
         let _ = writeln!(text, "show_file_colors={}", self.show_file_colors);
     }
 
@@ -429,7 +501,14 @@ impl Preferences {
         [&self.theme_id, &self.color_scheme, &self.ui_font, &self.editor_font]
             .iter()
             .all(|s| valid_name(s))
+            && [&self.ignored_names, &self.search_scope, &self.template_files, &self.template_body]
+                .iter()
+                .all(|s| valid_input(s))
     }
+}
+
+fn valid_input(value: &str) -> bool {
+    value.len() <= 1024 && !value.chars().any(char::is_control)
 }
 
 fn valid_name(value: &str) -> bool {
@@ -518,7 +597,7 @@ impl Settings {
         let mut settings = Self::default();
         let mut recent: Vec<PathBuf> = Vec::new();
         for line in text.lines() {
-            let line = line.trim();
+            let line = line.trim_start();
             if line.is_empty() || line.starts_with('#') {
                 continue;
             }
@@ -680,6 +759,18 @@ mod tests {
         let path = std::env::temp_dir().join(format!("rebased_settings_{label}_{}_{count}_{nanos}", std::process::id()));
         fs::create_dir_all(&path).unwrap();
         path
+    }
+
+    #[test]
+    fn m5_template_and_mask_settings_preserve_whitespace_and_reject_multiline_data() {
+        let mut settings = Settings::default();
+        settings.preferences.template_body = "  header = title   ".into();
+        settings.preferences.template_files = "*.txt;*.md".into();
+        settings.preferences.ignored_names = "*.bak;target".into();
+        settings.preferences.search_scope = "src/*;*.md".into();
+        assert_eq!(Settings::parse(&settings.render()), settings);
+        settings.preferences.template_body = "\nignore=true".into();
+        assert!(!settings.preferences.valid());
     }
 
     #[test]

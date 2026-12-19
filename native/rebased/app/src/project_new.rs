@@ -2,7 +2,7 @@
 use super::*;
 use gpui::component::input::{Input, InputEvent, InputState};
 use gpui::{AnyElement, Entity, Subscription};
-use rebased_core::project::{create_entry, EntryKind, ProjectEntry, ProjectTree};
+use rebased_core::project::{create_entry, create_with_content, initial_bytes, EntryKind, ProjectEntry, ProjectTree};
 use std::sync::Arc;
 use ui::message as tr;
 
@@ -129,7 +129,12 @@ impl RootView {
                 create_entry(root, Path::new(""), &name, false).map(|file| root.join(file))
             })
         } else {
-            create_entry(&self.git.repo_path, &prompt.parent, &name, folder)
+            let bytes = if folder {
+                Vec::new()
+            } else {
+                initial_bytes(&name, &self.settings.preferences)
+            };
+            create_with_content(&self.git.repo_path, &prompt.parent, &name, folder, &bytes)
         };
         match result {
             Err(e) => {

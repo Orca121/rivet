@@ -120,6 +120,53 @@ def exercise(exe, out, root, mode):
                     raise RuntimeError(f"Settings search did not take focus before opening {page}")
                 type_text(page)
 
+            if mode == "--files":
+                pages = ["file types", "scopes", "encodings", "file and code", "issue navigation"]
+                expected = dict(ignored_names="*.dat;*.bak", search_scope="src/*;*.md",
+                                new_utf8_bom="true", template_enabled="true", template_crlf="true",
+                                issue_hash="false", issue_mr="false", issue_keys="false")
+                for i, page in enumerate(pages):
+                    select_page(page, i > 0)
+                    if not iteration:
+                        if i <= 1:
+                            pick(386, 150)
+                            time.sleep(0.25)
+                            type_text(expected["ignored_names" if not i else "search_scope"])
+                        elif i == 2:
+                            pick(268, 152)
+                        elif i == 3:
+                            pick(268, 97)
+                            pick(268, 259)
+                        else:
+                            for y in (125, 155, 185):
+                                pick(268, y)
+                    frame(page.replace(" ", "-") + f"-{iteration}")
+                pick(669, 669)
+                time.sleep(0.7)
+                current = settings()
+                diff = {k: current.get(k) for k, v in expected.items() if current.get(k) != v}
+                if diff:
+                    raise RuntimeError(f"File options did not round-trip on pass {iteration}: {diff}")
+                if iteration:
+                    report.update(restart=True, options=expected)
+                    click(hwnd, 20, 112)
+                    time.sleep(0.7)
+                    frame("project")
+                    click(hwnd, 224, 62)
+                    time.sleep(0.4)
+                    click(hwnd, 257, 91)
+                    time.sleep(0.55)
+                    type_text("Example.md")
+                    frame("name")
+                    key(hwnd, 0x0D)
+                    time.sleep(0.8)
+                    frame("created")
+                    example = repo / "Example.md"
+                    if example.read_bytes() != b"\xef\xbb\xbf# Example\r\n":
+                        raise RuntimeError("Incorrect new file encoding, template or line endings")
+                    report["utf8_bom_and_crlf"] = True
+                continue
+
             if mode == "--workspace":
                 pages = {
                     "terminal": [125, 241, 271],
@@ -420,9 +467,15 @@ def exercise(exe, out, root, mode):
                 raise
         if process.returncode:
             raise RuntimeError("Test window exited with an error")
-    if state() != before:
+    after = state()
+    if mode == "--files":
+        if after[:2] != before[:2] or after[3] != before[3]:
+            raise RuntimeError("Creating the new file modified existing files or the index")
+        report["tracked_and_index_unchanged"] = True
+    elif after != before:
         raise RuntimeError("Settings test changed the repository")
-    report["unchanged"] = True
+    else:
+        report["unchanged"] = True
     return report
 
 

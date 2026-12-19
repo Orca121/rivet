@@ -1,12 +1,14 @@
 //! On-demand work tree directories, previews and text documents.
 
 mod document;
+mod templates;
 pub use document::{Document, SaveError};
+pub use templates::initial_bytes;
 
 use crate::LargeFile;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
@@ -98,6 +100,11 @@ fn checked(root: &Path, path: &Path) -> io::Result<(PathBuf, fs::Metadata)> {
 
 /// Create one new entry in an existing work tree directory. Never replace a file.
 pub fn create_entry(root: &Path, parent: &Path, name: &str, folder: bool) -> io::Result<PathBuf> {
+    create_with_content(root, parent, name, folder, &[])
+}
+
+/// Create a file or directory with the same path checks as an empty entry.
+pub fn create_with_content(root: &Path, parent: &Path, name: &str, folder: bool, initial: &[u8]) -> io::Result<PathBuf> {
     let name = name.trim();
     if name.is_empty()
         || name.contains(['/', '\\', ':', '\0', '\n', '\r'])
@@ -125,7 +132,11 @@ pub fn create_entry(root: &Path, parent: &Path, name: &str, folder: bool) -> io:
     if folder {
         fs::create_dir(&file)?;
     } else {
-        fs::File::create_new(&file)?;
+        let mut created = fs::File::create_new(&file)?;
+        if !initial.is_empty() {
+            created.write_all(initial)?;
+            created.sync_all()?;
+        }
     }
     Ok(parent.join(name))
 }
@@ -206,7 +217,18 @@ impl ProjectTree {
         Self::read(root, expanded, cache, false, false)
     }
 
-    pub fn read(root: &Path, expanded: &BTreeSet<PathBuf>, mut cache: DirectoryCache, show_hidden: bool, expand_all: bool) -> Self {
+    pub fn read(root: &Path, expanded: &BTreeSet<PathBuf>, cache: DirectoryCache, show_hidden: bool, expand_all: bool) -> Self {
+        Self::read_filtered(root, expanded, cache, show_hidden, expand_all, &Default::default())
+    }
+
+    pub fn read_filtered(
+        root: &Path,
+        expanded: &BTreeSet<PathBuf>,
+        mut cache: DirectoryCache,
+        show_hidden: bool,
+        expand_all: bool,
+        masks: &crate::file_masks::FileMasks,
+    ) -> Self {
         let mut tree = Self::default();
         tree.cache.root = root.to_path_buf();
         let mut pending = vec![Arc::new(ProjectEntry {
@@ -215,6 +237,9 @@ impl ProjectTree {
         })];
         while let Some(entry) = pending.pop() {
             let path = &entry.path;
+            if path.file_name().is_some_and(|name| masks.ignores_name(&name.to_string_lossy())) {
+                continue;
+            }
             if !show_hidden
                 && path
                     .file_name()
@@ -280,6 +305,22 @@ mod tests {
         let path = Path::new("示例.txt");
         fs::write(root.0.join(path), data).unwrap();
         Document::from_preview(&root.0, path, &preview(&root.0, path).unwrap())
+    }
+
+    #[test]
+    fn m5_tree_filter_keeps_cached_children_and_does_not_modify_files() {
+        let root = TempDir::new();
+        fs::create_dir(root.0.join("out")).unwrap();
+        fs::write(root.0.join("out/build.rs"), b"").unwrap();
+        fs::write(root.0.join("readme.md"), b"ok").unwrap();
+        fs::write(root.0.join("backup.bak"), b"secret").unwrap();
+        let masks = crate::file_masks::FileMasks::new("out;*.bak", "");
+        let hidden = ProjectTree::read_filtered(&root.0, &Default::default(), Default::default(), true, true, &masks);
+        assert_eq!(hidden.rows.len(), 2);
+        assert_eq!(hidden.rows[1].path, Path::new("readme.md"));
+        let full = ProjectTree::read(&root.0, &Default::default(), hidden.cache, true, true);
+        assert_eq!(full.rows.len(), 5);
+        assert_eq!(fs::read(root.0.join("backup.bak")).unwrap(), b"secret");
     }
 
     #[test]

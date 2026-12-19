@@ -265,6 +265,17 @@ pub fn search_scoped(
     case_sensitive: bool,
     scope: SearchScope,
 ) -> Result<IndexSearch, String> {
+    search_filtered(index_path, needle, limit, case_sensitive, scope, &Default::default())
+}
+
+pub fn search_filtered(
+    index_path: &Path,
+    needle: &str,
+    limit: usize,
+    case_sensitive: bool,
+    scope: SearchScope,
+    masks: &crate::file_masks::FileMasks,
+) -> Result<IndexSearch, String> {
     let want_files = matches!(scope, SearchScope::All | SearchScope::Names | SearchScope::Files);
     let want_symbols = matches!(scope, SearchScope::All | SearchScope::Names | SearchScope::Symbols);
     let want_text = matches!(scope, SearchScope::All | SearchScope::Text);
@@ -286,6 +297,9 @@ pub fn search_scoped(
             Some("F") if want_files || want_text => {
                 let Some(path) = parts.next() else { continue };
                 let path = unescape(path);
+                if !masks.includes(&path) {
+                    continue;
+                }
                 if want_files && files.len() < collection_cap {
                     let name = path.rsplit(['/', '\\']).next().unwrap_or(&path);
                     if let Some(rank) = score(name, &terms, case_sensitive).or_else(|| score(&path, &terms, case_sensitive)) {
@@ -320,6 +334,10 @@ pub fn search_scoped(
                 let Ok(number) = number.parse::<usize>() else {
                     continue;
                 };
+                let path = unescape(path);
+                if !masks.includes(&path) {
+                    continue;
+                }
                 let kind = unescape(kind);
                 let name = unescape(name);
                 if let Some(score) = score(&name, &terms, case_sensitive) {
@@ -329,7 +347,7 @@ pub fn search_scoped(
                             SymbolHit {
                                 kind,
                                 name,
-                                path: unescape(path),
+                                path,
                                 line: number,
                             },
                         ));
@@ -363,12 +381,23 @@ pub fn search_scoped(
 
 /// Rank tracked paths without creating or reading a text index.
 pub fn search_tracked_paths(repo: &Path, query: &str, limit: usize, case_sensitive: bool) -> Result<Vec<String>, String> {
+    search_tracked_filtered(repo, query, limit, case_sensitive, &Default::default())
+}
+
+pub fn search_tracked_filtered(
+    repo: &Path,
+    query: &str,
+    limit: usize,
+    case_sensitive: bool,
+    masks: &crate::file_masks::FileMasks,
+) -> Result<Vec<String>, String> {
     let terms: Vec<_> = query.split_whitespace().map(str::to_owned).collect();
     if terms.is_empty() || limit == 0 {
         return Ok(Vec::new());
     }
     let mut hits: Vec<_> = crate::git_compat::ls_files(repo)?
         .into_iter()
+        .filter(|path| masks.includes(path))
         .filter_map(|path| {
             let name = path.rsplit('/').next().unwrap_or(&path);
             score(name, &terms, case_sensitive)

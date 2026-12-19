@@ -79,6 +79,7 @@ impl Hit {
 }
 
 struct Query {
+    masks: rebased_core::file_masks::FileMasks,
     repo: PathBuf,
     index: Option<PathBuf>,
     tab: Tab,
@@ -97,14 +98,14 @@ impl Query {
         }
         if !query.is_empty() && tab != Tab::Actions {
             if let Some(index) = &self.index {
-                use rebased_core::text_index::{search_scoped, SearchScope};
+                use rebased_core::text_index::{search_filtered, SearchScope};
                 let scope = match tab {
                     Tab::Files => SearchScope::Files,
                     Tab::Symbols => SearchScope::Symbols,
                     Tab::Text => SearchScope::Text,
                     Tab::All | Tab::Actions => SearchScope::Names,
                 };
-                let matched = search_scoped(index, query, 200, self.case, scope)?;
+                let matched = search_filtered(index, query, 200, self.case, scope, &self.masks)?;
                 hits.extend(matched.files.into_iter().map(Hit::file));
                 hits.extend(
                     matched
@@ -114,10 +115,10 @@ impl Query {
                 );
                 hits.extend(matched.text.into_iter().map(|t| Hit::line(t.path, t.line, t.text)));
             } else if tab == Tab::Text {
-                let lines = rebased_core::write_ops::search_text_case(&self.repo, query, 200, self.case)?;
+                let lines = rebased_core::write_ops::search_text_filtered(&self.repo, query, 200, self.case, &self.masks)?;
                 hits.extend(lines.into_iter().map(|t| Hit::line(t.path, t.line, t.text)));
             } else if matches!(tab, Tab::All | Tab::Files) {
-                let files = rebased_core::text_index::search_tracked_paths(&self.repo, query, 200, self.case)?;
+                let files = rebased_core::text_index::search_tracked_filtered(&self.repo, query, 200, self.case, &self.masks)?;
                 hits.extend(files.into_iter().map(Hit::file));
             }
         }
@@ -239,6 +240,7 @@ impl RootView {
         f.generation += 1;
         let generation = f.generation;
         let request = Query {
+            masks: self.settings.preferences.file_masks(),
             repo: self.git.repo_path.clone(),
             index: self.git.text_index.clone().filter(|_| self.git.text_index_ready),
             tab,
@@ -645,6 +647,7 @@ mod tests {
 
     fn query(root: &Path, tab: Tab, term: &str, case: bool, index: Option<PathBuf>) -> Vec<Hit> {
         Query {
+            masks: Default::default(),
             repo: root.into(),
             tab,
             term: term.to_string(),
@@ -677,6 +680,27 @@ mod tests {
         let index = repo.join(".git/test-index.txt");
         build_text_index(&repo, &index, None).unwrap();
         for source in [None, Some(index.clone())] {
+            for (tab, term) in [
+                (Tab::Files, "Main.rs"),
+                (Tab::Text, "sample_target"),
+                (Tab::Symbols, "sample_target"),
+            ] {
+                for masks in [
+                    rebased_core::file_masks::FileMasks::new("目录", ""),
+                    rebased_core::file_masks::FileMasks::new("*.rs", ""),
+                    rebased_core::file_masks::FileMasks::new("", "docs/*"),
+                ] {
+                    let filtered = Query {
+                        masks,
+                        repo: repo.clone(),
+                        tab,
+                        term: term.into(),
+                        case: false,
+                        index: source.clone(),
+                    };
+                    assert!(filtered.run().unwrap().is_empty());
+                }
+            }
             let paths = query(&repo, Tab::Files, "目录 main", false, source.clone());
             assert!(matches!(&paths[0].target,Target::File(path,None) if path==file));
             assert!(query(&repo, Tab::Files, "目录 main", true, source.clone()).is_empty());

@@ -22,6 +22,7 @@ struct LogDisplay {
     commit_time: bool,
     signature: bool,
     hover_ms: Option<u16>,
+    issues: issues::Options,
     columns: [bool; 3],
 }
 
@@ -385,6 +386,12 @@ impl RootView {
             commit_time: o.log_committer_time,
             signature: o.log_signature,
             hover_ms: o.log_issue_hover.then_some(o.log_issue_delay),
+            issues: issues::Options {
+                hash: o.issue_hash,
+                merge: o.issue_mr,
+                key: o.issue_keys,
+                open: o.issue_open,
+            },
             columns: [o.log_author, o.log_date, o.log_hash],
         };
         if let Some(table) = &self.log_table {
@@ -478,6 +485,7 @@ mod tests {
             commit_time: false,
             signature: false,
             hover_ms: Some(500),
+            issues: Default::default(),
             columns: [true; 3],
         };
         let refs = [("main", Local), ("origin/main", Remote), ("rc1", Tag)];

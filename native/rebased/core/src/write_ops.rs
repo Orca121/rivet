@@ -902,6 +902,16 @@ pub fn search_text(repo: &Path, needle: &str, limit: usize) -> Result<Vec<Search
 
 /// Match a literal string in tracked files without reading the persistent index.
 pub fn search_text_case(repo: &Path, needle: &str, limit: usize, case_sensitive: bool) -> Result<Vec<SearchHit>, String> {
+    search_text_filtered(repo, needle, limit, case_sensitive, &Default::default())
+}
+
+pub fn search_text_filtered(
+    repo: &Path,
+    needle: &str,
+    limit: usize,
+    case_sensitive: bool,
+    masks: &crate::file_masks::FileMasks,
+) -> Result<Vec<SearchHit>, String> {
     if needle.is_empty() || limit == 0 {
         return Ok(Vec::new());
     }
@@ -928,6 +938,9 @@ pub fn search_text_case(repo: &Path, needle: &str, limit: usize, case_sensitive:
         let Some((number, body)) = rest.split_once('\0') else { break };
         let (content, tail) = body.split_once('\n').unwrap_or((body, ""));
         remaining = tail;
+        if !masks.includes(path) {
+            continue;
+        }
         let content = content.strip_suffix('\r').unwrap_or(content);
         let Ok(number) = number.parse::<usize>() else {
             continue;

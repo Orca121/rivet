@@ -322,6 +322,7 @@ impl RootView {
                 if let Some(dialog) = &mut self.preferences {
                     dialog.draft = self.settings.clone();
                     dialog.issue_delay = None;
+                    dialog.fields.clear();
                 }
                 note
             }

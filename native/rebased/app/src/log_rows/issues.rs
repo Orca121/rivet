@@ -2,6 +2,39 @@
 use super::*;
 use std::ops::Range;
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(super) struct Options {
+    pub hash: bool,
+    pub merge: bool,
+    pub key: bool,
+    pub open: bool,
+}
+
+impl Options {
+    fn accepts(self, token: &str) -> bool {
+        match token.as_bytes().first() {
+            Some(b'#') => self.hash,
+            Some(b'!') => self.merge,
+            _ => self.key,
+        }
+    }
+}
+
+fn issue_url(token: &str, github: Option<&str>, gitlab: Option<&str>) -> Option<String> {
+    let number = token.strip_prefix(['#', '!'])?;
+    if number.is_empty() || number.len() > 12 || !number.bytes().all(|ch| ch.is_ascii_digit()) {
+        return None;
+    }
+    if token.starts_with('!') {
+        return Some(format!("https://gitlab.com/{}/-/merge_requests/{number}", gitlab?));
+    }
+    if let Some(repo) = github {
+        Some(format!("https://github.com/{repo}/issues/{number}"))
+    } else {
+        Some(format!("https://gitlab.com/{}/-/issues/{number}", gitlab?))
+    }
+}
+
 pub(super) struct Preview {
     row: usize,
     offset: usize,
@@ -40,9 +73,22 @@ fn references(text: &str) -> impl Iterator<Item = Range<usize>> + '_ {
 impl LogTable {
     pub(super) fn subject(&self, commit: &CommitSummary, global: usize, cx: &Context<Self>) -> AnyElement {
         let text = &commit.subject;
-        let mut matches = references(text).take(12).peekable();
+        let options = self.display.issues;
+        let delay = self.display.hover_ms;
+        let owner = options.open.then(|| self.root.upgrade()).flatten();
+        let mut matches = references(text)
+            .filter(|r| options.accepts(&text[r.clone()]))
+            .filter_map(|range| {
+                let url = owner.as_ref().and_then(|owner| {
+                    let git = &owner.read(cx).git;
+                    issue_url(&text[range.clone()], git.github_repo.as_deref(), git.gitlab_project.as_deref())
+                });
+                (delay.is_some() || url.is_some()).then_some((range, url))
+            })
+            .take(12)
+            .peekable();
         let base = div().id(("subject", global)).flex_1().min_w_0();
-        let Some(delay) = self.display.hover_ms.filter(|_| matches.peek().is_some()) else {
+        if matches.peek().is_none() {
             let tip = text.clone();
             return base
                 .truncate()
@@ -60,7 +106,7 @@ impl LogTable {
                 .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
         };
         let mut from = 0;
-        for span in matches {
+        for (span, url) in matches {
             let offset = span.start;
             if from < offset {
                 content = content.child(plain(from, &text[from..offset]));
@@ -74,7 +120,14 @@ impl LogTable {
                     .text_color(rgb(ui::link()))
                     .child(div().hover(|el| el.underline()).child(token.clone()))
                     .children(self.issue_preview(global, offset, cx))
+                    .when_some(url, |el, url| {
+                        el.cursor_pointer().on_click(move |_, _, cx| {
+                            cx.stop_propagation();
+                            cx.open_url(&url);
+                        })
+                    })
                     .on_hover(cx.listener(move |this, inside: &bool, window, cx| {
+                        let Some(delay) = delay else { return };
                         if !inside {
                             if this.hover.as_ref().is_some_and(|h| (h.row, h.offset) == (global, offset)) {
                                 this.hover = None;
@@ -189,6 +242,32 @@ impl LogTable {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn m5_issue_options_limit_browser_targets_to_supported_remote_numbers() {
+        let flags = Options {
+            hash: true,
+            ..Default::default()
+        };
+        assert!(flags.accepts("#34"));
+        assert!(!flags.accepts("!34") && !flags.accepts("XX-34"));
+        assert_eq!(
+            issue_url("#34", Some("org/repo"), None).as_deref(),
+            Some("https://github.com/org/repo/issues/34")
+        );
+        assert_eq!(
+            issue_url("!21", None, Some("group/project")).as_deref(),
+            Some("https://gitlab.com/group/project/-/merge_requests/21")
+        );
+        assert_eq!(
+            issue_url("#21", None, Some("group/project")).as_deref(),
+            Some("https://gitlab.com/group/project/-/issues/21")
+        );
+        assert!(issue_url("!21", Some("org/repo"), None).is_none());
+        for token in ["AA-91", "#", "#3/4", "#3?title", "#12a"] {
+            assert!(issue_url(token, Some("org/repo"), None).is_none());
+        }
+    }
 
     #[test]
     fn m5_local_issue_links_respect_utf8_and_project_scope() {

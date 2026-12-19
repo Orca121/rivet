@@ -12,6 +12,7 @@ pub mod commit_graph;
 pub mod diff;
 mod escaped;
 pub mod file;
+pub mod file_masks;
 pub mod git_compat;
 pub mod graph_lanes;
 pub mod index;
