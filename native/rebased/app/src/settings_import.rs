@@ -15,15 +15,14 @@ fn options_dir() -> Option<PathBuf> {
         .or_else(|| std::env::var_os("APPDATA").map(|path| PathBuf::from(path).join("detachhead/IdeaIC1.1/options")))
 }
 
-fn recent_path(raw: &str) -> Option<PathBuf> {
+fn recent_path(raw: &str, vars: &rebased_core::locations::Locations) -> Option<PathBuf> {
     if raw.contains(['\r', '\n', '\0']) || raw.starts_with("//") || raw.starts_with(r"\\") {
         return None;
     }
-    let path = if let Some(relative) = raw.strip_prefix("$USER_HOME$/") {
-        PathBuf::from(std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"))?).join(relative)
-    } else {
-        PathBuf::from(raw)
-    };
+    let path = vars.expand(raw, None)?;
+    if path.to_str()?.starts_with("//") || path.to_str()?.starts_with(r"\\") {
+        return None;
+    }
     (path.is_absolute() && rebased_core::settings::is_repository(&path)).then_some(path)
 }
 
@@ -171,6 +170,7 @@ fn read_options(dir: &Path, current: &Settings) -> Result<(Settings, usize), &'s
         ("editor-font.xml", "DefaultFont"),
         ("editor.xml", "EditorSettings"),
         ("ui.lnf.xml", "UISettings"),
+        ("path.macros.xml", "PathMacrosImpl"),
         ("recentProjects.xml", "RecentProjectsManager"),
     ] {
         let xml = match fs::read_to_string(dir.join(file)) {
@@ -187,6 +187,20 @@ fn read_options(dir: &Path, current: &Settings) -> Result<(Settings, usize), &'s
             continue;
         };
         match file {
+            "path.macros.xml" => {
+                use rebased_core::locations::{valid_folder, valid_variable};
+                for entry in node.children().filter(|n| n.has_tag_name("macro")) {
+                    let (Some(name), Some(value)) = (entry.attribute("name"), entry.attribute("value")) else {
+                        continue;
+                    };
+                    let locations = &mut next.preferences.locations;
+                    let Some(path) = locations.expand(value, None) else { continue };
+                    if valid_variable(name) && valid_folder(&path) && !value.starts_with(r"\\") && !value.starts_with("//") {
+                        locations.variables.insert(name.into(), path);
+                        changed += 1;
+                    }
+                }
+            }
             "vcs.xml" => changed += log_options(node, &mut next)?,
             "laf.xml" => {
                 let laf = node.children().find(|n| n.has_tag_name("laf"));
@@ -237,7 +251,7 @@ fn read_options(dir: &Path, current: &Settings) -> Result<(Settings, usize), &'s
                     .flat_map(|n| n.children())
                     .filter(|n| n.has_tag_name("entry"))
                 {
-                    let Some(path) = entry.attribute("key").and_then(recent_path) else {
+                    let Some(path) = entry.attribute("key").and_then(|s| recent_path(s, &next.preferences.locations)) else {
                         continue;
                     };
                     let time = entry
@@ -348,6 +362,30 @@ mod tests {
         ));
         fs::create_dir(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn m5_import_path_variables_before_recent_projects_without_importing_trust() {
+        let dir = fixture();
+        let path = dir.join("工作 space");
+        fs::create_dir_all(path.join(".git")).unwrap();
+        let base = dir.display().to_string().replace('&', "&amp;");
+        let macros = format!(
+            r#"<application><component name="PathMacrosImpl"><macro name="WORK" value="{base}"/><macro name="USER_HOME" value="{base}"/></component></application>"#
+        );
+        fs::write(dir.join("path.macros.xml"), &macros).unwrap();
+        fs::write(
+            dir.join("trusted-paths.xml"),
+            r#"<application><component name="Trusted.Paths.Settings"/></application>"#,
+        )
+        .unwrap();
+        fs::write(dir.join("recentProjects.xml"),r#"<application><component name="RecentProjectsManager"><option name="additionalInfo"><map><entry key="$WORK$/工作 space"/></map></option></component></application>"#).unwrap();
+        let (settings, count) = read_options(&dir, &Settings::default()).unwrap();
+        assert_eq!(count, 2);
+        assert_eq!(settings.recent, [path]);
+        assert!(settings.preferences.locations.trusted.is_empty());
+        assert_eq!(fs::read_to_string(dir.join("path.macros.xml")).unwrap(), macros);
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

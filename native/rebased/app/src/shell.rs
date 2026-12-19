@@ -9,7 +9,7 @@ use gpui::{
 };
 use ui::{message as tr, metrics as m};
 
-fn project_initials(name: &str) -> String {
+pub(super) fn project_initials(name: &str) -> String {
     let mut parts = name.split(|c: char| !c.is_alphanumeric()).filter(|s| !s.is_empty());
     let first = parts.next().unwrap_or("R");
     let next = parts.next().and_then(|s| s.chars().next()).or_else(|| first.chars().nth(1));
@@ -70,7 +70,7 @@ pub(super) const TOOLS: &[(&str, Surface)] = &[
 ];
 
 #[cfg(target_os = "windows")]
-fn caption_controls(zoomed: bool) -> impl IntoElement {
+pub(super) fn caption_controls(zoomed: bool) -> impl IntoElement {
     use gpui::WindowControlArea;
     let p = ui::palette();
     let base = |id: &'static str, kind, close| {
@@ -152,7 +152,7 @@ impl RootView {
                             .checked(*path == selected)
                             .on_click(move |_, window, cx| {
                                 let _ = owner.update(cx, |this, cx| {
-                                    this.open_repository(open.clone(), cx);
+                                    this.request_project(open.clone(), cx);
                                     window.focus(&this.focus_handle, cx);
                                 });
                             }),

@@ -1,0 +1,42 @@
+{
+  "fixture": "project-tabs/project-sample.manifest.json",
+  "welcome": {
+    "head": "d7c0638a563e6d723aad1cdb356ddfe6956700fc",
+    "layout": [
+      "title",
+      "rail",
+      "projects",
+      "divider",
+      "buttons",
+      "open"
+    ],
+    "dpi": 192,
+    "client": [
+      2880,
+      1704
+    ],
+    "filtered": true,
+    "trust_cancel": true,
+    "trusted_restart": true,
+    "macro_open": true,
+    "new_project": true,
+    "local_clone": true,
+    "unchanged": true,
+    "release_sha256": "e9b10fdef4e96bb2416ce66613869b2227023d096060b71ef1bd8a31d8ae6ef2"
+  },
+  "locations": {
+    "head": "d7c0638a563e6d723aad1cdb356ddfe6956700fc",
+    "dpi": 192,
+    "client": [
+      2880,
+      1704
+    ],
+    "cancel": true,
+    "applied": true,
+    "restart": true,
+    "variable": "WORK",
+    "start_directory": "$WORK$/project-sample/src",
+    "terminal_cwd": "project-sample/src",
+    "unchanged": true
+  }
+}

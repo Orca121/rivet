@@ -196,6 +196,55 @@ def exercise(exe, out, root, mode):
                 report["compact_restore"] = True
                 continue
 
+            if mode == "--locations":
+                original = config.read_bytes()
+                pages = ["path variables", "trusted locations", "terminal"]
+                for i, page in enumerate(pages):
+                    select_page(page, i > 0)
+                    frame(f"location-{i}-{iteration}")
+                    if not iteration:
+                        if i == 0:
+                            pick(277, 123)
+                            frame("path-new")
+                            type_text("WORK")
+                            click(hwnd, 689, 441)
+                            type_text(str(root))
+                            frame("path-values")
+                            key(hwnd, 0x0D)
+                            frame("path-ready")
+                        elif i == 1:
+                            pick(277, 123)
+                            frame("trust-new")
+                            type_text(str(repo))
+                            key(hwnd, 0x0D)
+                            frame("trust-ready")
+                        else:
+                            pick(410, 340)
+                            type_text("$WORK$/project-sample/src")
+                            frame("terminal-ready")
+                if config.read_bytes() != original:
+                    raise RuntimeError("A location changed settings before Apply")
+                if iteration:
+                    select_page("trusted locations", True)
+                    pick(850, 151)
+                    frame("trust-removed")
+                    pick(753, 669)
+                else:
+                    pick(669, 669)
+                time.sleep(0.6)
+                expected = dict(path_variable=f"WORK={root}", trusted_location=str(repo),
+                                terminal_directory="$WORK$/project-sample/src")
+                current = settings()
+                diff = {k: current.get(k) for k, v in expected.items() if current.get(k) != v}
+                if diff:
+                    raise RuntimeError(f"Unexpected location values on pass {iteration}: {diff}")
+                if iteration:
+                    if config.read_bytes() != original:
+                        raise RuntimeError("Cancel changed the trusted list")
+                    report.update(cancel=True, applied=True, restart=True, variable="WORK",
+                                  start_directory=expected["terminal_directory"])
+                continue
+
             if mode == "--shortcuts":
                 select_page("presentation assistant", False)
                 if not iteration:
@@ -683,6 +732,33 @@ def exercise(exe, out, root, mode):
                 raise
         if process.returncode:
             raise RuntimeError("Test window exited with an error")
+    if mode == "--locations":
+        output = root / "working-dir.txt"
+        env.pop("REBASED_START", None)
+        env["REBASED_TERMINAL_COMMAND"] = f'cd > "{output}"'
+        process = subprocess.Popen([exe, repo], env=env)
+        try:
+            for _ in range(300):
+                if output.is_file() and output.stat().st_size:
+                    break
+                if process.poll() is not None:
+                    break
+                time.sleep(0.1)
+            if not output.exists() or Path(output.read_text().strip()) != repo / "src":
+                raise RuntimeError("Terminal did not resolve the named location")
+            report["terminal_cwd"] = "project-sample/src"
+        finally:
+            hwnd = window_for(process.pid)
+            if hwnd:
+                user.PostMessageW(hwnd, 0x10, 0, 0)
+            try:
+                process.wait(timeout=15)
+            except subprocess.TimeoutExpired:
+                process.terminate()
+                process.wait()
+                raise
+        if process.returncode:
+            raise RuntimeError("Terminal window exited with an error")
     after = state()
     if mode in ("--files", "--assists"):
         if after[:2] != before[:2] or after[3] != before[3]:

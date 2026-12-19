@@ -47,6 +47,7 @@ use log_selection::Rows;
 mod log_view;
 mod log_viewport;
 use log_rows::LogTable;
+mod directory;
 mod preferences;
 mod presentation;
 mod preview;
@@ -60,8 +61,10 @@ mod shell_menu;
 mod skin;
 mod terminal;
 mod ui;
+mod welcome;
 mod wheel;
 mod workspace;
+use directory::directory_input;
 mod workspace_skin;
 
 use gpui::{
@@ -141,9 +144,6 @@ enum InputKind {
     ShelfName,
     DeleteShelf(usize),
     DropStash(usize),
-    OpenPath,
-    CloneUrl,
-    CloneDestination,
     TagName,
     GitHubComment,
     GitHubTitle,
@@ -663,10 +663,7 @@ struct RootView {
     console_tab: usize,
     terminal: Option<gpui::Entity<terminal::Terminal>>,
     indexing: Option<rebased_core::CancelToken>,
-    welcome_selected: usize,
-    welcome_note: Option<String>,
-    clone_pending_url: Option<String>,
-    clone_pending_destination: Option<PathBuf>,
+    welcome: welcome::Welcome,
     input: Option<InputKind>,
     input_text: String,
     frame_log: Option<PathBuf>,
@@ -2496,7 +2493,14 @@ fn fixture_git(dir: &Path, args: &[&str]) -> Result<(), String> {
 impl RootView {
     fn ensure_terminal(&mut self, cx: &mut Context<Self>) -> gpui::Entity<terminal::Terminal> {
         if self.terminal.as_ref().is_none_or(|terminal| terminal.read(cx).exited()) {
-            let path = self.git.repo_path.clone();
+            let options = &self.settings.preferences;
+            let path = options
+                .locations
+                .terminal_directory(&options.terminal_directory, &self.git.repo_path)
+                .unwrap_or_else(|| {
+                    self.git.last_write_note = Some(ui::message("terminal.bad.start").into());
+                    self.git.repo_path.clone()
+                });
             self.terminal = Some(cx.new(|cx| terminal::Terminal::new(path, &self.settings.preferences, cx)));
         }
         self.terminal.clone().expect("terminal initialized")
@@ -2521,14 +2525,19 @@ impl RootView {
         let cli = std::env::args().nth(1);
         let env_repo = std::env::var("REBASED_REPO").ok();
         let cwd = std::env::current_dir().ok();
-        let mut resolved = resolve_repository(cli.as_deref(), env_repo.as_deref(), cwd.as_deref());
-        if resolved.is_none() && restore_recent {
+        let welcome = cli.as_deref() == Some("--welcome");
+        let mut resolved = if welcome {
+            None
+        } else {
+            resolve_repository(cli.as_deref(), env_repo.as_deref(), cwd.as_deref())
+        };
+        if !welcome && resolved.is_none() && restore_recent {
             resolved = settings
                 .recent
                 .first()
                 .and_then(|path| resolve_repository(None, Some(&path.to_string_lossy()), None));
         }
-        if resolved.is_none() && std::env::var_os("REBASED_FIXTURE").is_some() {
+        if !welcome && resolved.is_none() && std::env::var_os("REBASED_FIXTURE").is_some() {
             resolved = create_fixture().ok();
         }
         let (mut git, surface) = match resolved {
@@ -2618,10 +2627,7 @@ impl RootView {
             console_tab: 1,
             terminal: None,
             indexing: None,
-            welcome_selected: 0,
-            welcome_note: None,
-            clone_pending_url: None,
-            clone_pending_destination: None,
+            welcome: welcome::Welcome::default(),
             input: None,
             input_text: String::new(),
             frame_log: std::env::var_os("REBASED_FRAME_LOG").map(PathBuf::from),
@@ -2908,6 +2914,9 @@ impl RootView {
             self.settings_key(event, window, cx);
             return;
         }
+        if self.surface == Surface::Welcome || self.welcome.pending() {
+            return;
+        }
         if event.keystroke.modifiers.alt && event.keystroke.modifiers.control && event.keystroke.key == "s" {
             self.open_settings("appearance", cx);
             self.present("settings", "Ctrl+Alt+S", cx);
@@ -3066,18 +3075,9 @@ impl RootView {
             "9" => self.set_surface(Surface::Settings, cx),
             "0" => self.set_surface(Surface::Log, cx),
             "e" => self.set_surface(Surface::Editor, cx),
-            "c" if self.surface == Surface::Welcome => {
-                self.input = Some(InputKind::CloneUrl);
-                self.input_text.clear();
-                cx.notify();
-            }
             "o" => {
                 if self.surface == Surface::GitHub {
                     self.git.checkout_selected_pr();
-                    cx.notify();
-                } else if self.surface == Surface::Welcome {
-                    self.input = Some(InputKind::OpenPath);
-                    self.input_text.clear();
                     cx.notify();
                 } else {
                     self.set_surface(Surface::Diff, cx);
@@ -3161,7 +3161,7 @@ impl RootView {
                 }
             }
             "enter" => match self.surface {
-                Surface::Welcome => self.open_selected_recent(cx),
+                Surface::Welcome => {}
                 Surface::CommitLog | Surface::Status if log_active => {
                     if let Some(index) = self.git.selected {
                         self.git.load_commit(index);
@@ -3450,11 +3450,6 @@ impl RootView {
                         }
                         self.set_surface(Surface::Shelf, cx);
                     }
-                    Some(InputKind::OpenPath) => {
-                        if !text.is_empty() {
-                            self.open_repository(PathBuf::from(text), cx);
-                        }
-                    }
                     Some(InputKind::GitHubComment) => {
                         if !text.is_empty() {
                             self.git.comment_selected_pr(&text);
@@ -3515,27 +3510,6 @@ impl RootView {
                         }
                         cx.notify();
                     }
-                    Some(InputKind::CloneUrl) => {
-                        if !text.is_empty() {
-                            let destination = Self::default_clone_destination(&text);
-                            self.clone_pending_url = Some(text);
-                            self.clone_pending_destination = Some(destination.clone());
-                            self.input = Some(InputKind::CloneDestination);
-                            self.input_text = destination.display().to_string();
-                            cx.notify();
-                        }
-                    }
-                    Some(InputKind::CloneDestination) => {
-                        let url = self.clone_pending_url.take().unwrap_or_default();
-                        let destination = if text.is_empty() {
-                            self.clone_pending_destination.take()
-                        } else {
-                            Some(PathBuf::from(text))
-                        };
-                        if let (false, Some(destination)) = (url.is_empty(), destination) {
-                            self.clone_to(&url, &destination, cx);
-                        }
-                    }
                     Some(InputKind::TagName) => {
                         if !text.is_empty() {
                             self.git.create_tag_from_input(&text);
@@ -3560,51 +3534,40 @@ impl RootView {
         cx.notify();
     }
 
-    /// Default destination for a clone URL: `<settings dir>/clones/<name>`, with a
-    /// numeric suffix when that directory already exists.
-    fn default_clone_destination(url: &str) -> PathBuf {
-        let base = default_path().parent().unwrap_or(Path::new(".")).join("clones");
-        let raw_name = url.trim_end_matches('/').rsplit(['/', ':']).next().unwrap_or("repository");
-        let name = raw_name.trim_end_matches(".git");
-        let name = if name.is_empty() { "repository" } else { name };
-        let mut destination = base.join(name);
-        let mut counter = 2usize;
-        while destination.exists() {
-            destination = base.join(format!("{name}-{counter}"));
-            counter += 1;
-        }
-        destination
-    }
-
-    /// Open the selected recent repository from the Welcome surface.
-    fn open_selected_recent(&mut self, cx: &mut Context<Self>) {
-        let Some(path) = self.settings.recent.get(self.welcome_selected).cloned() else {
-            return;
-        };
-        self.open_repository(path, cx);
-    }
-
-    fn clone_to(&mut self, url: &str, destination: &Path, cx: &mut Context<Self>) {
-        match clone_repository(url, destination) {
-            Ok(()) => {
-                self.welcome_note = None;
-                self.open_repository(destination.to_path_buf(), cx);
-            }
-            Err(error) => self.welcome_note = Some(format!("clone: {error}")),
-        }
-    }
-
     /// Open a repository path and remember it in the recent list.
     fn open_repository(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         if self.protect_editor(project_editor::Leave::Repository(path.clone()), cx) {
             return;
         }
+        self.welcome.opening = Some((
+            path.clone(),
+            cx.spawn(async move |owner, cx| {
+                let git = cx.background_executor().spawn(async move { GitPanel::open(&path, "recent") }).await;
+                let _ = owner.update(cx, |this, cx| this.finish_opening(git, cx));
+            }),
+        ));
+        cx.notify();
+    }
+
+    fn finish_opening(&mut self, git: GitPanel, cx: &mut Context<Self>) {
+        let path = git.repo_path.clone();
+        self.welcome.opening = None;
+        if git.session.is_none() {
+            self.welcome.error = git.error;
+            self.set_surface(Surface::Welcome, cx);
+            for tab in self.project.all_tabs_mut() {
+                tab.confirmed = false;
+            }
+            cx.notify();
+            return;
+        }
+        self.welcome = welcome::Welcome::default();
         self.terminal = None;
         self.console_tab = 1;
         self.cancel_indexing();
         self.project = project::ProjectView::default();
         self.finder = search::Finder::default();
-        self.git = GitPanel::open(&path, "recent");
+        self.git = git;
         self.git.apply_review_preferences(&self.settings.preferences);
         if self.log_layout == LogLayout::EditorArea {
             self.git.clear_commit_selection();
@@ -3829,14 +3792,7 @@ impl RootView {
                 self.git.merge_selected = Some(next);
                 cx.notify();
             }
-            Surface::Welcome => {
-                if self.settings.recent.is_empty() {
-                    return;
-                }
-                let current = self.welcome_selected as isize;
-                self.welcome_selected = (current + delta).clamp(0, self.settings.recent.len() as isize - 1) as usize;
-                cx.notify();
-            }
+            Surface::Welcome => {}
             Surface::Stash => {
                 if self.git.stashes.is_empty() {
                     return;
@@ -3957,13 +3913,7 @@ impl RootView {
                 self.git.merge_selected = Some(if to_end { self.git.branches.len() - 1 } else { 0 });
                 cx.notify();
             }
-            Surface::Welcome => {
-                if self.settings.recent.is_empty() {
-                    return;
-                }
-                self.welcome_selected = if to_end { self.settings.recent.len() - 1 } else { 0 };
-                cx.notify();
-            }
+            Surface::Welcome => {}
             Surface::Stash => {
                 if self.git.stashes.is_empty() {
                     return;
@@ -4373,9 +4323,7 @@ impl RootView {
                         );
                 }
             },
-            Surface::Welcome => {
-                container = container.child(self.welcome_panel(cx));
-            }
+            Surface::Welcome => {}
             Surface::Branches => {
                 container = container.child(self.branches_panel(cx));
             }
@@ -4431,80 +4379,6 @@ impl RootView {
             }
         }
         container
-    }
-
-    fn welcome_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut list = div().flex().flex_col().gap_1();
-        if self.settings.recent.is_empty() {
-            list = list.child(
-                div()
-                    .text_sm()
-                    .text_color(rgb(ui::muted()))
-                    .child("No recent repository. Pass a repository path on the command line."),
-            );
-        } else {
-            for (index, path) in self.settings.recent.iter().enumerate() {
-                let selected = index == self.welcome_selected;
-                list = list.child(
-                    div()
-                        .id(index)
-                        .px_2()
-                        .py_1()
-                        .rounded_sm()
-                        .bg(if selected { rgb(ui::selection()) } else { rgb(ui::panel()) })
-                        .text_sm()
-                        .child(path.display().to_string())
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.welcome_selected = index;
-                            this.open_selected_recent(cx);
-                        })),
-                );
-            }
-        }
-        let mut panel =
-            div()
-                .flex()
-                .flex_col()
-                .gap_3()
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .child(ui::logo(32.0))
-                        .child(div().text_lg().child("Rivet")),
-                )
-                .child(div().text_sm().text_color(rgb(ui::fg())).child(
-                    "Open a recent repository. Up/Down selects, Enter opens. o opens a path. c clones a URL into a chosen directory.",
-                ))
-                .child(list);
-        if matches!(
-            self.input,
-            Some(InputKind::OpenPath) | Some(InputKind::CloneUrl) | Some(InputKind::CloneDestination)
-        ) {
-            let message = if self.input_text.is_empty() {
-                match self.input {
-                    Some(InputKind::CloneUrl) => "Type a repository URL, then press Enter".to_string(),
-                    Some(InputKind::CloneDestination) => "Type a destination directory, then press Enter".to_string(),
-                    _ => "Type a repository path, then press Enter".to_string(),
-                }
-            } else {
-                self.input_text.clone()
-            };
-            panel = panel.child(
-                div()
-                    .px_2()
-                    .py_2()
-                    .border_1()
-                    .border_color(rgb(ui::accent()))
-                    .text_sm()
-                    .child(message),
-            );
-        }
-        if let Some(note) = &self.welcome_note {
-            panel = panel.child(div().text_xs().text_color(rgb(ui::muted())).child(note.clone()));
-        }
-        panel
     }
 
     fn branches_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -5743,6 +5617,7 @@ impl Render for RootView {
         self.sync_new_entry(window, cx);
         self.sync_project_editor(window, cx);
         self.sync_search(window, cx);
+        self.sync_welcome(window, cx);
         if self.frame_log.is_some() && !self.frame_started {
             self.frame_started = true;
             self.schedule_frame(window, cx);
@@ -5768,30 +5643,37 @@ impl Render for RootView {
                 cx.notify();
             }))
             .capture_key_down(cx.listener(|this, event, window, cx| {
+                if this.welcome_key(event, window, cx) {
+                    return;
+                }
                 if !this.intentions_key(event, window, cx) && !this.search_key(event, window, cx) {
                     this.menu_key(event, window, cx);
                 }
             }))
             .on_key_down(cx.listener(|this, event, window, cx| this.handle_key(event, window, cx)))
-            .child(self.shell_top_bar(window, cx))
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .flex_1()
-                    .w_full()
-                    .h_full()
-                    .min_w_0()
-                    .min_h_0()
-                    .overflow_hidden()
-                    .child(self.shell_stripe(cx))
-                    .child(self.content(cx))
-                    .child(self.shell_right_stripe(cx)),
-            )
-            .when(self.settings.preferences.show_status_bar, |root| {
-                root.child(self.shell_status_bar(cx))
+            .when(self.surface == Surface::Welcome, |root| root.child(self.welcome_panel(window, cx)))
+            .when(self.surface != Surface::Welcome, |root| {
+                root.child(self.shell_top_bar(window, cx))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .flex_1()
+                            .w_full()
+                            .h_full()
+                            .min_w_0()
+                            .min_h_0()
+                            .overflow_hidden()
+                            .child(self.shell_stripe(cx))
+                            .child(self.content(cx))
+                            .child(self.shell_right_stripe(cx)),
+                    )
+                    .when(self.settings.preferences.show_status_bar, |root| {
+                        root.child(self.shell_status_bar(cx))
+                    })
             })
             .children(self.quick_overlay(cx))
+            .children(self.welcome_overlay(cx))
             .when_some(self.intentions.as_ref(), |root, menu| root.child(self.intentions_popup(menu, cx)))
             .when(self.finder.visible(), |root| root.child(self.search_overlay(cx)))
             .when_some(self.preferences.as_ref(), |root, p| root.child(self.settings_overlay(p, cx)))

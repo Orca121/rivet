@@ -170,6 +170,8 @@ pub struct Preferences {
     pub log_tool_branches: bool,
     pub show_status_bar: bool,
     pub show_toolbars: bool,
+    pub locations: crate::locations::Locations,
+    pub terminal_directory: String,
     pub terminal_scrollback: u16,
     pub terminal_scroll_on_input: bool,
     pub terminal_block_cursor: bool,
@@ -281,6 +283,8 @@ impl Default for Preferences {
             log_tool_branches: true,
             show_status_bar: true,
             show_toolbars: true,
+            locations: Default::default(),
+            terminal_directory: String::new(),
             terminal_scrollback: 2000,
             terminal_scroll_on_input: true,
             terminal_block_cursor: false,
@@ -415,6 +419,17 @@ impl Preferences {
             "log_tool_branches" => self.log_tool_branches = value.parse().unwrap_or(self.log_tool_branches),
             "show_status_bar" => self.show_status_bar = value.parse().unwrap_or(self.show_status_bar),
             "show_toolbars" => self.show_toolbars = value.parse().unwrap_or(self.show_toolbars),
+            "path_variable" => {
+                if let Some((name, path)) = value.split_once('=') {
+                    if crate::locations::valid_variable(name) && crate::locations::valid_folder(Path::new(path)) {
+                        self.locations.variables.insert(name.to_owned(), path.into());
+                    }
+                }
+            }
+            "trusted_location" if crate::locations::valid_folder(Path::new(value)) => {
+                self.locations.trusted.insert(value.into());
+            }
+            "terminal_directory" if valid_input(value) => self.terminal_directory = value.to_owned(),
             "terminal_scrollback" => self.terminal_scrollback = value.parse::<u16>().unwrap_or(self.terminal_scrollback).clamp(100, 10000),
             "terminal_scroll_on_input" => self.terminal_scroll_on_input = value.parse().unwrap_or(self.terminal_scroll_on_input),
             "terminal_block_cursor" => self.terminal_block_cursor = value.parse().unwrap_or(self.terminal_block_cursor),
@@ -574,6 +589,13 @@ impl Preferences {
         let _ = writeln!(text, "log_tool_branches={}", self.log_tool_branches);
         let _ = writeln!(text, "show_status_bar={}", self.show_status_bar);
         let _ = writeln!(text, "show_toolbars={}", self.show_toolbars);
+        for (key, path) in &self.locations.variables {
+            let _ = writeln!(text, "path_variable={key}={}", path.display());
+        }
+        for path in &self.locations.trusted {
+            let _ = writeln!(text, "trusted_location={}", path.display());
+        }
+        let _ = writeln!(text, "terminal_directory={}", self.terminal_directory);
         let _ = writeln!(text, "terminal_scrollback={}", self.terminal_scrollback);
         let _ = writeln!(text, "terminal_scroll_on_input={}", self.terminal_scroll_on_input);
         let _ = writeln!(text, "terminal_block_cursor={}", self.terminal_block_cursor);
@@ -624,6 +646,7 @@ impl Preferences {
                 &self.ignored_names,
                 &self.search_scope,
                 &self.template_files,
+                &self.terminal_directory,
                 &self.quick_name,
                 &self.live_key,
                 &self.live_body,
@@ -633,6 +656,7 @@ impl Preferences {
             ]
             .iter()
             .all(|s| valid_input(s))
+            && self.locations.valid()
             && self.quick_actions.len() <= 12
             && self.quick_actions.iter().all(|id| valid_action(id))
     }

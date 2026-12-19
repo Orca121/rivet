@@ -1,5 +1,6 @@
 //! Settings dialog with a draft, searchable tree, navigation history and live appearance.
 mod fields;
+mod locations;
 mod shortcuts;
 use super::*;
 use rebased_core::settings::{MainMenu, ReviewState};
@@ -178,6 +179,8 @@ fn matches_query(key: &'static str, query: &str) -> bool {
         return true;
     }
     let tokens = match key {
+        "paths" => tr("searchPaths"),
+        "trusted" => tr("searchTrusted"),
         "presentation" => tr("searchPresentation"),
         "quickLists" => tr("searchQuick"),
         "live" => tr("searchLive"),
@@ -220,6 +223,7 @@ pub(super) struct Dialog {
     pinned: bool,
     query: String,
     search: Option<Search>,
+    directory: Option<locations::Editor>,
     pub(super) fields: BTreeMap<&'static str, Search>,
     pub(super) issue_delay: Option<Search>,
     fonts: Vec<String>,
@@ -247,6 +251,7 @@ impl Dialog {
             pinned: false,
             query: String::new(),
             search: None,
+            directory: None,
             fields: BTreeMap::new(),
             issue_delay: None,
             fonts: Vec::new(),
@@ -393,6 +398,9 @@ impl RootView {
     }
     fn apply_settings(&mut self, close: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(dialog) = &self.preferences else { return };
+        if dialog.directory.is_some() {
+            return;
+        }
         if let Some(delay) = &dialog.issue_delay {
             if parse_delay(&delay.state.read(cx).value()).is_none() {
                 self.settings_note = Some(tr("invalidDelay").into());
@@ -572,6 +580,15 @@ impl RootView {
             return;
         }
         let key = event.keystroke.key.as_str();
+        if d.directory.is_some() {
+            match key {
+                "escape" => self.finish_location(false, window, cx),
+                "enter" => self.finish_location(true, window, cx),
+                _ => return,
+            }
+            cx.stop_propagation();
+            return;
+        }
         let m = event.keystroke.modifiers;
         let state = d.search.as_ref().map(|s| s.state.clone());
         if d.fields
@@ -1867,6 +1884,7 @@ impl Dialog {
                 .child(note("issueNote"))
                 .child(row().child(visit("log", "log", cx))),
             "github" | "gitlab" => self.review_page(root, body, cx),
+            "paths" | "trusted" => self.locations_page(body, cx),
             "terminal" => {
                 #[cfg(windows)]
                 {
@@ -1903,6 +1921,9 @@ impl Dialog {
                         |s, v| s.preferences.terminal_block_cursor = v,
                         cx,
                     ))
+                    .child(self.field("terminalDirectory"))
+                    .child(note("terminalDirectoryHint"))
+                    .child(row().child(visit("paths", "paths", cx)))
             }
             "notifications" => body
                 .child(check(
@@ -2246,6 +2267,7 @@ impl RootView {
             .justify_center()
             .items_center()
             .child(dialog)
+            .when_some(d.directory.as_ref(), |el, editor| el.child(editor.overlay(cx)))
             .on_mouse_move(cx.listener(|this, ev: &gpui::MouseMoveEvent, window, cx| {
                 if let Some(d) = &mut this.preferences {
                     if ev.pressed_button != Some(MouseButton::Left) {

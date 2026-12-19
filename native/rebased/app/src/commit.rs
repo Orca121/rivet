@@ -2,6 +2,7 @@ use super::*;
 use gpui::component::input::{InputEvent, Textarea, TextareaState};
 use gpui::{Entity, Subscription};
 use rebased_core::write_ops::{amend_commit, amend_source, push_reviewed};
+use std::sync::Arc;
 
 pub(super) fn label(key: &'static str) -> &'static str {
     include_str!("../assets/commit.properties")
@@ -14,7 +15,7 @@ pub(super) fn label(key: &'static str) -> &'static str {
 #[derive(Default)]
 pub(super) struct RecentMessages {
     path: Option<PathBuf>,
-    pub(super) entries: Rc<Vec<String>>,
+    pub(super) entries: Arc<Vec<String>>,
 }
 
 impl RecentMessages {
@@ -26,7 +27,7 @@ impl RecentMessages {
             .unwrap_or_default();
         Self {
             path: Some(path),
-            entries: Rc::new(entries),
+            entries: Arc::new(entries),
         }
     }
 
@@ -34,7 +35,7 @@ impl RecentMessages {
         if message.trim().is_empty() {
             return Ok(());
         }
-        let entries = Rc::make_mut(&mut self.entries);
+        let entries = Arc::make_mut(&mut self.entries);
         entries.retain(|old| old != message);
         entries.insert(0, message.to_owned());
         entries.truncate(25);

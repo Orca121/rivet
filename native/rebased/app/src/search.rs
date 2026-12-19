@@ -286,6 +286,8 @@ impl RootView {
 
     fn search_allowed(&self) -> bool {
         self.git.session.is_some()
+            && self.surface != Surface::Welcome
+            && !self.welcome.pending()
             && self.preferences.is_none()
             && self.new_entry.is_none()
             && self.project.leave.is_none()
