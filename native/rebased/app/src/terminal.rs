@@ -12,12 +12,12 @@ use gpui::{
 use portable_pty::{native_pty_system, CommandBuilder, PtySize};
 
 use crate::ui;
+use rebased_core::settings::Preferences;
 
 const ROWS: u16 = 6;
 const COLS: u16 = 100;
 const LINE: f32 = 16.;
 const CELL: f32 = 7.2;
-const SCROLLBACK: usize = 2000;
 
 enum Input {
     Bytes(Vec<u8>),
@@ -38,13 +38,20 @@ fn dimensions(rows: u16, cols: u16) -> PtySize {
     }
 }
 
-fn shell(path: &Path) -> CommandBuilder {
+fn shell(path: &Path, powershell: bool) -> CommandBuilder {
     #[cfg(windows)]
-    let mut command = {
+    let mut command = if powershell {
+        let root = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
+        let mut command = CommandBuilder::new(PathBuf::from(root).join(r"System32\WindowsPowerShell\v1.0\powershell.exe"));
+        command.arg("-NoLogo");
+        command
+    } else {
         let mut command = CommandBuilder::new(std::env::var_os("COMSPEC").unwrap_or_else(|| "cmd.exe".into()));
         command.arg("/D");
         command
     };
+    #[cfg(unix)]
+    let _ = powershell;
     #[cfg(unix)]
     let mut command = CommandBuilder::new(std::env::var_os("SHELL").unwrap_or_else(|| "/bin/sh".into()));
     command.cwd(path);
@@ -53,22 +60,22 @@ fn shell(path: &Path) -> CommandBuilder {
     command
 }
 
-fn start(path: PathBuf) -> (SyncSender<Input>, Receiver<Output>) {
+fn start(path: PathBuf, powershell: bool) -> (SyncSender<Input>, Receiver<Output>) {
     let (input, commands) = mpsc::sync_channel(128);
     let (events, output) = async_channel::bounded(16);
     std::thread::spawn(move || {
-        let result = run(&path, commands, &events);
+        let result = run(&path, powershell, commands, &events);
         let message = result.unwrap_or_else(|e| format!("Terminal: {e}"));
         let _ = events.send_blocking(Output::Closed(message));
     });
     (input, output)
 }
 
-fn run(path: &Path, commands: mpsc::Receiver<Input>, events: &Sender<Output>) -> Result<String, String> {
+fn run(path: &Path, powershell: bool, commands: mpsc::Receiver<Input>, events: &Sender<Output>) -> Result<String, String> {
     let pair = native_pty_system().openpty(dimensions(ROWS, COLS)).map_err(|e| e.to_string())?;
     let mut reader = pair.master.try_clone_reader().map_err(|e| e.to_string())?;
     let mut writer = pair.master.take_writer().map_err(|e| e.to_string())?;
-    let mut child = pair.slave.spawn_command(shell(path)).map_err(|e| e.to_string())?;
+    let mut child = pair.slave.spawn_command(shell(path, powershell)).map_err(|e| e.to_string())?;
     drop(pair.slave);
     let sink = events.clone();
     #[cfg(windows)]
@@ -142,6 +149,8 @@ pub(super) struct Terminal {
     focus: FocusHandle,
     input: SyncSender<Input>,
     parser: vt100::Parser,
+    scroll_on_input: bool,
+    block_cursor: bool,
     note: Option<String>,
     marked: String,
     selection: Range<usize>,
@@ -155,8 +164,8 @@ impl Focusable for Terminal {
 }
 
 impl Terminal {
-    pub(super) fn new(path: PathBuf, cx: &mut Context<Self>) -> Self {
-        let (input, events) = start(path);
+    pub(super) fn new(path: PathBuf, settings: &Preferences, cx: &mut Context<Self>) -> Self {
+        let (input, events) = start(path, settings.terminal_powershell);
         let reader = cx.spawn(async move |this, cx| {
             while let Ok(first) = events.recv().await {
                 let Some(view) = this.upgrade() else { break };
@@ -176,12 +185,20 @@ impl Terminal {
         Self {
             focus: cx.focus_handle(),
             input,
-            parser: vt100::Parser::new(ROWS, COLS, SCROLLBACK),
+            parser: vt100::Parser::new(ROWS, COLS, usize::from(settings.terminal_scrollback)),
+            scroll_on_input: settings.terminal_scroll_on_input,
+            block_cursor: settings.terminal_block_cursor,
             note: None,
             marked: String::new(),
             selection: 0..0,
             _reader: reader,
         }
+    }
+
+    pub(super) fn apply_preferences(&mut self, settings: &Preferences, cx: &mut Context<Self>) {
+        self.scroll_on_input = settings.terminal_scroll_on_input;
+        self.block_cursor = settings.terminal_block_cursor;
+        cx.notify();
     }
 
     pub(super) fn exited(&self) -> bool {
@@ -190,7 +207,9 @@ impl Terminal {
 
     pub(super) fn write(&mut self, bytes: &[u8], cx: &mut Context<Self>) {
         if !bytes.is_empty() && self.input.try_send(Input::Bytes(bytes.to_vec())).is_ok() {
-            self.parser.screen_mut().set_scrollback(0);
+            if self.scroll_on_input {
+                self.parser.screen_mut().set_scrollback(0);
+            }
             cx.notify();
         }
     }
@@ -396,8 +415,12 @@ impl Render for Terminal {
                             .left(px(col as f32 * CELL))
                             .top(px(row as f32 * LINE))
                             .h(px(LINE))
-                            .border_l_1()
-                            .border_color(rgb(ui::fg()))
+                            .when(self.block_cursor && self.marked.is_empty(), |cursor| {
+                                cursor.w(px(CELL)).bg(gpui::rgba((ui::fg() << 8) | 0x88))
+                            })
+                            .when(!self.block_cursor || !self.marked.is_empty(), |cursor| {
+                                cursor.border_l_1().border_color(rgb(ui::fg()))
+                            })
                             .when(!self.marked.is_empty(), |v| v.bg(rgb(ui::selection())).child(self.marked.clone())),
                     )
                 },
@@ -542,7 +565,7 @@ mod tests {
 
     #[test]
     fn interactive_shell_keeps_state_and_accepts_resize() {
-        let (tx, rx) = start(std::env::temp_dir());
+        let (tx, rx) = start(std::env::temp_dir(), false);
         tx.send(Input::Resize(10, 100)).unwrap();
         #[cfg(windows)]
         let commands = ["set RIVET_PTY_TEST=kept\r", "echo result-%RIVET_PTY_TEST%\r"];

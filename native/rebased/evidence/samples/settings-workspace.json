@@ -1,0 +1,26 @@
+{
+  "head": "d7c0638a563e6d723aad1cdb356ddfe6956700fc",
+  "dpi": 192,
+  "client": [
+    2880,
+    1704
+  ],
+  "apply": true,
+  "cancel": true,
+  "restart": true,
+  "options": {
+    "terminal_powershell": "true",
+    "terminal_scroll_on_input": "false",
+    "terminal_block_cursor": "true",
+    "notification_badge": "false",
+    "notify_vcs_status": "false",
+    "confirm_stash_drop": "false",
+    "confirm_shelf_delete": "false",
+    "shelf_keep_changes": "true",
+    "shelf_stage": "false",
+    "github_diff": "true",
+    "github_state": "open",
+    "gitlab_state": "closed"
+  },
+  "unchanged": true
+}

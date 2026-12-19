@@ -2,6 +2,7 @@
 //!
 //! GitLab tokens travel through a pipe to curl. Only public reads can omit authentication.
 
+use rebased_core::settings::ReviewState;
 use serde_json::Value;
 use std::io::Write;
 use std::process::{Command, Stdio};
@@ -138,11 +139,17 @@ fn merge_request_row(item: &Value) -> Option<MergeRequest> {
     })
 }
 
-pub fn list_merge_requests(project: &str) -> Result<Vec<MergeRequest>, String> {
-    let url = format!(
-        "https://gitlab.com/api/v4/projects/{}/merge_requests?state=all&per_page=50&order_by=updated_at",
+fn list_url(project: &str, filter: ReviewState, limit: u8) -> Result<String, String> {
+    let state = if filter == ReviewState::Open { "opened" } else { filter.name() };
+    let limit = limit.clamp(1, 100);
+    Ok(format!(
+        "https://gitlab.com/api/v4/projects/{}/merge_requests?state={state}&per_page={limit}&order_by=updated_at",
         encoded(project)?
-    );
+    ))
+}
+
+pub fn list_merge_requests(project: &str, filter: ReviewState, limit: u8) -> Result<Vec<MergeRequest>, String> {
+    let url = list_url(project, filter, limit)?;
     let json = request("GET", &url, &[])?;
     json.as_array()
         .ok_or("Invalid merge request list")?
@@ -255,6 +262,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn m5_gitlab_filters_use_the_service_state_and_a_bounded_limit() {
+        for (filter, state) in [
+            (ReviewState::Open, "opened"),
+            (ReviewState::Closed, "closed"),
+            (ReviewState::All, "all"),
+            (ReviewState::Merged, "merged"),
+        ] {
+            let url = list_url("org/repo", filter, 20).unwrap();
+            assert!(url.contains(&format!("?state={state}&per_page=20&")));
+        }
+        assert!(list_url("org/repo", ReviewState::All, 255).unwrap().contains("&per_page=100&"));
+    }
+
+    #[test]
     fn parses_gitlab_remote_urls() {
         assert_eq!(
             project_from_remote("git@gitlab.com:gitlab-org/gitlab.git"),
@@ -307,7 +328,7 @@ mod tests {
     #[test]
     #[ignore = "network: reads a public GitLab project"]
     fn lists_public_merge_requests() {
-        let rows = list_merge_requests("gitlab-org/gitlab").expect("list merge requests");
+        let rows = list_merge_requests("gitlab-org/gitlab", ReviewState::All, 50).expect("list merge requests");
         assert!(!rows.is_empty());
     }
 }

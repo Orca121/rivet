@@ -1,6 +1,22 @@
 //! Settings dialog with a draft, searchable tree, navigation history and live appearance.
 use super::*;
-use rebased_core::settings::MainMenu;
+use rebased_core::settings::{MainMenu, ReviewState};
+
+fn review_name(state: ReviewState) -> &'static str {
+    tr(match state {
+        ReviewState::All => "reviewAll",
+        ReviewState::Open => "reviewOpen",
+        ReviewState::Closed => "reviewClosed",
+        ReviewState::Merged => "reviewMerged",
+    })
+}
+
+fn selected_review(name: &str) -> ReviewState {
+    ReviewState::ALL
+        .into_iter()
+        .find(|state| review_name(*state) == name)
+        .unwrap_or_default()
+}
 
 fn menu_name(mode: MainMenu) -> &'static str {
     tr(match mode {
@@ -155,6 +171,12 @@ fn matches_query(key: &'static str, query: &str) -> bool {
         return true;
     }
     let tokens = match key {
+        "terminal" => tr("searchTerminal"),
+        "confirmation" => tr("searchConfirm"),
+        "notifications" => tr("searchNotices"),
+        "shelf" => tr("searchShelf"),
+        "github" => tr("searchGithub"),
+        "gitlab" => tr("searchGitlab"),
         "appearance" => tr("searchTheme"),
         "general" => tr("searchEditor"),
         "font" => tr("searchFont"),
@@ -375,6 +397,26 @@ impl RootView {
                 panel.changes.show_unversioned = settings.preferences.show_unversioned;
                 panel.rebuild_change_tree();
             });
+        }
+        let old = &self.settings.preferences;
+        let new = &settings.preferences;
+        if (old.github_state, old.github_limit, old.github_diff) != (new.github_state, new.github_limit, new.github_diff) {
+            self.git.github_state = new.github_state.name().into();
+            self.git.github_limit = new.github_limit;
+            self.git.github_show_diff = new.github_diff;
+            if self.surface == Surface::GitHub {
+                self.git.load_github();
+            }
+        }
+        if (old.gitlab_state, old.gitlab_limit) != (new.gitlab_state, new.gitlab_limit) {
+            self.git.gitlab_state = new.gitlab_state;
+            self.git.gitlab_limit = new.gitlab_limit;
+            if self.surface == Surface::GitLab {
+                self.git.load_gitlab();
+            }
+        }
+        if let Some(terminal) = &self.terminal {
+            terminal.update(cx, |terminal, cx| terminal.apply_preferences(&settings.preferences, cx));
         }
         let refresh = self.settings.preferences.show_hidden != settings.preferences.show_hidden;
         self.settings = settings;
@@ -1552,11 +1594,136 @@ impl Dialog {
                     .child(check("details", o.log_details, |s, v| s.preferences.log_details = v, cx)),
             )
     }
+    fn review_page(&self, root: &RootView, mut body: Div, cx: &Context<RootView>) -> Div {
+        let o = &self.draft.preferences;
+        let github = self.page == "github";
+        let (remote, state, limit) = if github {
+            (root.git.github_repo.as_deref(), o.github_state, o.github_limit)
+        } else {
+            (root.git.gitlab_project.as_deref(), o.gitlab_state, o.gitlab_limit)
+        };
+        let set_state: SetChoice = if github {
+            |s, v| s.preferences.github_state = selected_review(v)
+        } else {
+            |s, v| s.preferences.gitlab_state = selected_review(v)
+        };
+        let set_limit: SetChoice = if github {
+            |s, v| s.preferences.github_limit = v.parse().unwrap_or(50)
+        } else {
+            |s, v| s.preferences.gitlab_limit = v.parse().unwrap_or(50)
+        };
+        body = body
+            .child(heading("reviewRepo"))
+            .child(div().truncate().child(remote.unwrap_or(tr("reviewNoRemote")).to_owned()))
+            .child(note(if github { "githubAuth" } else { "gitlabAuth" }))
+            .child(heading(if github { "reviewPull" } else { "reviewMerge" }).mt(px(10.)))
+            .child(
+                row().child(label("reviewState").w(px(166.))).child(
+                    Choice::new(
+                        "reviewState",
+                        review_name(state),
+                        144.,
+                        ReviewState::ALL.map(review_name),
+                        set_state,
+                    )
+                    .render(cx),
+                ),
+            )
+            .child(
+                row()
+                    .child(label("reviewLimit").w(px(166.)))
+                    .child(Choice::new("reviewLimit", limit, 90., [10, 20, 50, 100], set_limit).render(cx)),
+            );
+        if github {
+            body = body.child(check("reviewDiff", o.github_diff, |s, v| s.preferences.github_diff = v, cx));
+        }
+        body
+    }
+
     fn page(&self, root: &RootView, cx: &Context<RootView>) -> Div {
         let o = &self.draft.preferences;
         let mut body = column().px(px(16.)).pt(px(10.)).gap(px(7.)).pb_4();
         match self.page {
             "appearance" => self.appearance(cx),
+            "github" | "gitlab" => self.review_page(root, body, cx),
+            "terminal" => {
+                #[cfg(windows)]
+                {
+                    body = body.child(heading("terminalShell")).child(check(
+                        "terminalPowerShell",
+                        o.terminal_powershell,
+                        |s, v| s.preferences.terminal_powershell = v,
+                        cx,
+                    ));
+                }
+                body.child(heading("terminalSession"))
+                    .child(
+                        row().gap_2().child(label("terminalScrollback")).child(
+                            Choice::new(
+                                "terminalScrollback",
+                                o.terminal_scrollback,
+                                110.,
+                                [100, 500, 1000, 2000, 5000, 10000],
+                                |s, v| s.preferences.terminal_scrollback = v.parse().unwrap_or(2000),
+                            )
+                            .render(cx),
+                        ),
+                    )
+                    .child(note("terminalRestart"))
+                    .child(check(
+                        "terminalOnInput",
+                        o.terminal_scroll_on_input,
+                        |s, v| s.preferences.terminal_scroll_on_input = v,
+                        cx,
+                    ))
+                    .child(check(
+                        "terminalBlock",
+                        o.terminal_block_cursor,
+                        |s, v| s.preferences.terminal_block_cursor = v,
+                        cx,
+                    ))
+            }
+            "notifications" => body
+                .child(check(
+                    "notificationBadge",
+                    o.notification_badge,
+                    |s, v| s.preferences.notification_badge = v,
+                    cx,
+                ))
+                .child(check(
+                    "notifyVcsStatus",
+                    o.notify_vcs_status,
+                    |s, v| s.preferences.notify_vcs_status = v,
+                    cx,
+                ))
+                .child(note("notificationNote")),
+            "confirmation" => body
+                .child(heading("confirmRemoval"))
+                .child(check(
+                    "confirmStashDrop",
+                    o.confirm_stash_drop,
+                    |s, v| s.preferences.confirm_stash_drop = v,
+                    cx,
+                ))
+                .child(check(
+                    "confirmShelfDelete",
+                    o.confirm_shelf_delete,
+                    |s, v| s.preferences.confirm_shelf_delete = v,
+                    cx,
+                )),
+            "shelf" => body
+                .child(heading("shelfDirectory"))
+                .child(div().truncate().child(root.git.shelf_dir.display().to_string()))
+                .child(heading("shelfBehavior").mt(px(10.)))
+                .child(check(
+                    "shelfKeep",
+                    o.shelf_keep_changes,
+                    |s, v| s.preferences.shelf_keep_changes = v,
+                    cx,
+                ))
+                .child(check("shelfStage", o.shelf_stage, |s, v| s.preferences.shelf_stage = v, cx))
+                .child(note("shelfNote"))
+                .child(row().child(visit("confirmation", "confirmation", cx))),
             "commit" | "inspections" => self.commit(cx),
             "log" => self.log(cx),
             "font" | "schemeFont" | "consoleFont" => self.font_page(cx),

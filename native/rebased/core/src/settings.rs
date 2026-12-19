@@ -76,6 +76,32 @@ impl MainMenu {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ReviewState {
+    #[default]
+    All,
+    Open,
+    Closed,
+    Merged,
+}
+
+impl ReviewState {
+    pub const ALL: [Self; 4] = [Self::All, Self::Open, Self::Closed, Self::Merged];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::All => "all",
+            Self::Open => "open",
+            Self::Closed => "closed",
+            Self::Merged => "merged",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|v| value == v.name())
+    }
+}
+
 /// Display and workspace preferences. Empty names select the current theme defaults.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Preferences {
@@ -138,6 +164,21 @@ pub struct Preferences {
     pub log_tool_branches: bool,
     pub show_status_bar: bool,
     pub show_toolbars: bool,
+    pub terminal_scrollback: u16,
+    pub terminal_scroll_on_input: bool,
+    pub terminal_block_cursor: bool,
+    pub terminal_powershell: bool,
+    pub notification_badge: bool,
+    pub notify_vcs_status: bool,
+    pub confirm_stash_drop: bool,
+    pub confirm_shelf_delete: bool,
+    pub shelf_keep_changes: bool,
+    pub shelf_stage: bool,
+    pub github_state: ReviewState,
+    pub gitlab_state: ReviewState,
+    pub github_limit: u8,
+    pub gitlab_limit: u8,
+    pub github_diff: bool,
     pub show_file_colors: bool,
 }
 impl Default for Preferences {
@@ -202,6 +243,21 @@ impl Default for Preferences {
             log_tool_branches: true,
             show_status_bar: true,
             show_toolbars: true,
+            terminal_scrollback: 2000,
+            terminal_scroll_on_input: true,
+            terminal_block_cursor: false,
+            terminal_powershell: false,
+            notification_badge: true,
+            notify_vcs_status: true,
+            confirm_stash_drop: true,
+            confirm_shelf_delete: true,
+            shelf_keep_changes: false,
+            shelf_stage: true,
+            github_state: ReviewState::All,
+            gitlab_state: ReviewState::All,
+            github_limit: 50,
+            gitlab_limit: 50,
+            github_diff: false,
             show_file_colors: true,
         }
     }
@@ -270,6 +326,21 @@ impl Preferences {
             "log_tool_branches" => self.log_tool_branches = value.parse().unwrap_or(self.log_tool_branches),
             "show_status_bar" => self.show_status_bar = value.parse().unwrap_or(self.show_status_bar),
             "show_toolbars" => self.show_toolbars = value.parse().unwrap_or(self.show_toolbars),
+            "terminal_scrollback" => self.terminal_scrollback = value.parse::<u16>().unwrap_or(self.terminal_scrollback).clamp(100, 10000),
+            "terminal_scroll_on_input" => self.terminal_scroll_on_input = value.parse().unwrap_or(self.terminal_scroll_on_input),
+            "terminal_block_cursor" => self.terminal_block_cursor = value.parse().unwrap_or(self.terminal_block_cursor),
+            "terminal_powershell" => self.terminal_powershell = value.parse().unwrap_or(self.terminal_powershell),
+            "notification_badge" => self.notification_badge = value.parse().unwrap_or(self.notification_badge),
+            "notify_vcs_status" => self.notify_vcs_status = value.parse().unwrap_or(self.notify_vcs_status),
+            "confirm_stash_drop" => self.confirm_stash_drop = value.parse().unwrap_or(self.confirm_stash_drop),
+            "confirm_shelf_delete" => self.confirm_shelf_delete = value.parse().unwrap_or(self.confirm_shelf_delete),
+            "shelf_keep_changes" => self.shelf_keep_changes = value.parse().unwrap_or(self.shelf_keep_changes),
+            "shelf_stage" => self.shelf_stage = value.parse().unwrap_or(self.shelf_stage),
+            "github_state" => self.github_state = ReviewState::parse(value).unwrap_or(self.github_state),
+            "gitlab_state" => self.gitlab_state = ReviewState::parse(value).unwrap_or(self.gitlab_state),
+            "github_limit" => self.github_limit = value.parse::<u8>().unwrap_or(self.github_limit).clamp(1, 100),
+            "gitlab_limit" => self.gitlab_limit = value.parse::<u8>().unwrap_or(self.gitlab_limit).clamp(1, 100),
+            "github_diff" => self.github_diff = value.parse().unwrap_or(self.github_diff),
             "show_file_colors" => self.show_file_colors = value.parse().unwrap_or(self.show_file_colors),
             _ => {}
         }
@@ -336,6 +407,21 @@ impl Preferences {
         let _ = writeln!(text, "log_tool_branches={}", self.log_tool_branches);
         let _ = writeln!(text, "show_status_bar={}", self.show_status_bar);
         let _ = writeln!(text, "show_toolbars={}", self.show_toolbars);
+        let _ = writeln!(text, "terminal_scrollback={}", self.terminal_scrollback);
+        let _ = writeln!(text, "terminal_scroll_on_input={}", self.terminal_scroll_on_input);
+        let _ = writeln!(text, "terminal_block_cursor={}", self.terminal_block_cursor);
+        let _ = writeln!(text, "terminal_powershell={}", self.terminal_powershell);
+        let _ = writeln!(text, "notification_badge={}", self.notification_badge);
+        let _ = writeln!(text, "notify_vcs_status={}", self.notify_vcs_status);
+        let _ = writeln!(text, "confirm_stash_drop={}", self.confirm_stash_drop);
+        let _ = writeln!(text, "confirm_shelf_delete={}", self.confirm_shelf_delete);
+        let _ = writeln!(text, "shelf_keep_changes={}", self.shelf_keep_changes);
+        let _ = writeln!(text, "shelf_stage={}", self.shelf_stage);
+        let _ = writeln!(text, "github_state={}", self.github_state.name());
+        let _ = writeln!(text, "gitlab_state={}", self.gitlab_state.name());
+        let _ = writeln!(text, "github_limit={}", self.github_limit);
+        let _ = writeln!(text, "gitlab_limit={}", self.gitlab_limit);
+        let _ = writeln!(text, "github_diff={}", self.github_diff);
         let _ = writeln!(text, "show_file_colors={}", self.show_file_colors);
     }
 
@@ -594,6 +680,28 @@ mod tests {
         let path = std::env::temp_dir().join(format!("rebased_settings_{label}_{}_{count}_{nanos}", std::process::id()));
         fs::create_dir_all(&path).unwrap();
         path
+    }
+
+    #[test]
+    fn m5_workspace_options_round_trip_and_reject_unknown_review_filters() {
+        let raw = "terminal_scrollback=5000\nterminal_scroll_on_input=false\nterminal_block_cursor=true\nterminal_powershell=true\nnotification_badge=false\nnotify_vcs_status=false\nconfirm_stash_drop=false\nconfirm_shelf_delete=false\nshelf_keep_changes=true\nshelf_stage=false\ngithub_state=open\ngitlab_state=merged\ngithub_limit=20\ngitlab_limit=100\ngithub_diff=true\n";
+        let settings = Settings::parse(raw);
+        let rendered = settings.render();
+        for line in raw.lines() {
+            assert!(rendered.lines().any(|stored| stored == line), "{line}");
+        }
+        assert_eq!(Settings::parse(&rendered), settings);
+        let defaults = Settings::default().preferences;
+        assert!(defaults.confirm_stash_drop && defaults.confirm_shelf_delete);
+        let invalid =
+            Settings::parse("github_state=bad\ngitlab_state=all&extra=true\ngithub_limit=250\ngitlab_limit=0\nterminal_scrollback=60000")
+                .preferences;
+        assert_eq!(invalid.github_state, ReviewState::All);
+        assert_eq!(invalid.gitlab_state, ReviewState::All);
+        assert_eq!(
+            (invalid.github_limit, invalid.gitlab_limit, invalid.terminal_scrollback),
+            (100, 1, 10000)
+        );
     }
 
     #[test]

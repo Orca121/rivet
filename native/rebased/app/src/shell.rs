@@ -360,7 +360,7 @@ impl RootView {
         .flatten()
         .cloned()
         .collect::<Vec<_>>();
-        let important = self.git.error.is_some() || self.startup_note.is_some();
+        let important = self.settings.preferences.notification_badge && (self.git.error.is_some() || self.startup_note.is_some());
         div()
             .flex()
             .flex_col()
@@ -411,7 +411,11 @@ impl RootView {
             .git
             .error
             .as_ref()
-            .or(self.git.last_write_note.as_ref())
+            .or(self
+                .git
+                .last_write_note
+                .as_ref()
+                .filter(|_| self.settings.preferences.notify_vcs_status))
             .or(self.startup_note.as_ref())
             .map(|note| note.lines().next().unwrap_or_default().to_string());
         let path = if matches!(self.surface, Surface::Project | Surface::ProjectFile) {

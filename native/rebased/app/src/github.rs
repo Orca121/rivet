@@ -95,7 +95,7 @@ fn pull_request_rows(text: &str) -> Vec<PullRequest> {
 }
 
 /// List pull requests with `gh pr list`.
-pub fn list_pull_requests(repository: &str, state: &str) -> Result<Vec<PullRequest>, String> {
+pub fn list_pull_requests(repository: &str, state: &str, limit: u8) -> Result<Vec<PullRequest>, String> {
     if !matches!(state, "open" | "closed" | "merged" | "all") {
         return Err(format!("invalid pull request state: {state}"));
     }
@@ -109,7 +109,7 @@ pub fn list_pull_requests(repository: &str, state: &str) -> Result<Vec<PullReque
             "--state",
             state,
             "--limit",
-            "50",
+            &limit.clamp(1, 100).to_string(),
             "--json",
             "number,title,author,state,url,isDraft,headRefName,baseRefName,reviewDecision",
             "--jq",
@@ -331,7 +331,7 @@ mod tests {
 
     #[test]
     fn rejects_unknown_pull_request_states() {
-        let error = list_pull_requests("Orca121/test", "draft").expect_err("unknown state must fail");
+        let error = list_pull_requests("Orca121/test", "draft", 50).expect_err("unknown state must fail");
         assert!(error.contains("invalid pull request state"));
     }
 

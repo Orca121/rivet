@@ -74,12 +74,11 @@ use gpui::{
 };
 use rebased_core::{
     blame_file, build_text_index, cherry_pick, clone_repository, combined_log, create_tag, default_path, delete_tag, diff_lines, init_repo,
-    interactive_rebase, layout_graph_lanes, list_remotes, list_tags, merge, paged_hunks, paged_rows, reset_hard, resolve_inside,
-    resolve_repository, revert_commit, shelf_apply, shelf_delete, shelf_list, shelf_save, stash_drop, stash_list, stash_pop, stash_push,
-    BlameLine, Bookmarks, BranchInfo, CombinedCommit, CommitDetail, CommitSummary, CredentialSshFacts, DiffLine, FileRevision, GraphRow,
-    IntelliJHistory, LargeFile, LocalHistory, LogQuery, MergeHunk, MergeResult, MergeStatus, RebaseAction, RebaseStep, RepositorySession,
-    Resolution, SampleFile, Settings, ShelfEntry, StashEntry, StatusEntry, TagInfo, ThemeMode, VirtualLog, WriteMergeResult,
-    DEFAULT_LOG_LINES,
+    interactive_rebase, layout_graph_lanes, list_remotes, list_tags, merge, paged_hunks, paged_rows, resolve_inside, resolve_repository,
+    revert_commit, shelf_apply, shelf_delete, shelf_list, shelf_save, stash_drop, stash_list, stash_pop, stash_push, BlameLine, Bookmarks,
+    BranchInfo, CombinedCommit, CommitDetail, CommitSummary, CredentialSshFacts, DiffLine, FileRevision, GraphRow, IntelliJHistory,
+    LargeFile, LocalHistory, LogQuery, MergeHunk, MergeResult, MergeStatus, RebaseAction, RebaseStep, RepositorySession, Resolution,
+    SampleFile, Settings, ShelfEntry, StashEntry, StatusEntry, TagInfo, ThemeMode, VirtualLog, WriteMergeResult, DEFAULT_LOG_LINES,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -139,6 +138,8 @@ struct ChangeTree {
 enum InputKind {
     BranchName,
     ShelfName,
+    DeleteShelf(usize),
+    DropStash(usize),
     OpenPath,
     CloneUrl,
     CloneDestination,
@@ -789,6 +790,9 @@ struct GitPanel {
     github_pending_title: Option<String>,
     github_show_diff: bool,
     github_state: String,
+    github_limit: u8,
+    gitlab_state: rebased_core::settings::ReviewState,
+    gitlab_limit: u8,
     gitlab_project: Option<String>,
     gitlab_mrs: Vec<gitlab::MergeRequest>,
     gitlab_selected: Option<usize>,
@@ -895,6 +899,9 @@ impl GitPanel {
             github_pending_title: None,
             github_show_diff: false,
             github_state: "all".to_string(),
+            github_limit: 50,
+            gitlab_state: rebased_core::settings::ReviewState::All,
+            gitlab_limit: 50,
             gitlab_project: None,
             gitlab_mrs: Vec::new(),
             gitlab_selected: None,
@@ -1133,26 +1140,38 @@ impl GitPanel {
         }
     }
 
-    fn save_shelf(&mut self, name: &str) {
+    fn save_shelf(&mut self, name: &str, keep_changes: bool) {
         self.last_write_note = Some(match shelf_save(&self.repo_path, &self.shelf_dir, name) {
             Ok(entry) => {
-                let _ = reset_hard(&self.repo_path);
+                let result = if keep_changes {
+                    Ok(())
+                } else {
+                    rebased_core::write_ops::shelf_clear_saved(&self.repo_path, &entry.path)
+                };
                 self.refresh();
-                format!("shelf saved {} ({} bytes)", entry.name, entry.bytes)
+                match result {
+                    Ok(()) => format!("shelf saved {} ({} bytes)", entry.name, entry.bytes),
+                    Err(error) => format!("{} {} · {error}", ui::message("shelf.kept"), entry.name),
+                }
             }
             Err(error) => format!("shelf save: {error}"),
         });
         self.load_shelf();
     }
 
-    fn apply_selected_shelf(&mut self) {
+    fn apply_selected_shelf(&mut self, stage: bool) {
         let Some(index) = self.shelf_selected else {
             return;
         };
         let Some(entry) = self.shelf.get(index).cloned() else {
             return;
         };
-        self.last_write_note = Some(match shelf_apply(&self.repo_path, &entry.path) {
+        let result = if stage {
+            shelf_apply(&self.repo_path, &entry.path)
+        } else {
+            rebased_core::write_ops::shelf_apply_unstaged(&self.repo_path, &entry.path)
+        };
+        self.last_write_note = Some(match result {
             Ok(()) => format!("shelf applied {}", entry.name),
             Err(error) => format!("shelf apply: {error}"),
         });
@@ -1243,6 +1262,14 @@ impl GitPanel {
         self.load_tags();
     }
 
+    fn apply_review_preferences(&mut self, prefs: &rebased_core::settings::Preferences) {
+        self.github_state = prefs.github_state.name().into();
+        self.github_limit = prefs.github_limit;
+        self.github_show_diff = prefs.github_diff;
+        self.gitlab_state = prefs.gitlab_state;
+        self.gitlab_limit = prefs.gitlab_limit;
+    }
+
     fn load_github(&mut self) {
         let Some(repository) = self.github_repo.clone() else {
             self.github_prs.clear();
@@ -1251,7 +1278,7 @@ impl GitPanel {
             self.github_note = Some("No GitHub remote in this repository.".to_string());
             return;
         };
-        match github::list_pull_requests(&repository, &self.github_state) {
+        match github::list_pull_requests(&repository, &self.github_state, self.github_limit) {
             Ok(requests) => {
                 self.github_prs = requests;
                 self.github_selected = if self.github_prs.is_empty() { None } else { Some(0) };
@@ -1366,7 +1393,7 @@ impl GitPanel {
             self.gitlab_note = Some("No gitlab.com remote in this repository.".to_string());
             return;
         };
-        match gitlab::list_merge_requests(&project) {
+        match gitlab::list_merge_requests(&project, self.gitlab_state, self.gitlab_limit) {
             Ok(requests) => {
                 self.gitlab_mrs = requests;
                 self.gitlab_selected = if self.gitlab_mrs.is_empty() { None } else { Some(0) };
@@ -2467,7 +2494,7 @@ impl RootView {
     fn ensure_terminal(&mut self, cx: &mut Context<Self>) -> gpui::Entity<terminal::Terminal> {
         if self.terminal.as_ref().is_none_or(|terminal| terminal.read(cx).exited()) {
             let path = self.git.repo_path.clone();
-            self.terminal = Some(cx.new(|cx| terminal::Terminal::new(path, cx)));
+            self.terminal = Some(cx.new(|cx| terminal::Terminal::new(path, &self.settings.preferences, cx)));
         }
         self.terminal.clone().expect("terminal initialized")
     }
@@ -2510,6 +2537,7 @@ impl RootView {
             None => (GitPanel::empty(), Surface::Welcome),
         };
         git.set_indexing(settings.enable_indexing);
+        git.apply_review_preferences(&settings.preferences);
         let log_layout = if settings.log_in_editor {
             LogLayout::EditorArea
         } else {
@@ -3145,7 +3173,7 @@ impl RootView {
                     cx.notify();
                 }
                 Surface::Shelf => {
-                    self.git.apply_selected_shelf();
+                    self.git.apply_selected_shelf(self.settings.preferences.shelf_stage);
                     cx.notify();
                 }
                 Surface::LocalHistory => {
@@ -3176,7 +3204,14 @@ impl RootView {
                 cx.notify();
             }
             "d" if self.surface == Surface::Stash => {
-                self.git.drop_selected_stash();
+                if let Some(index) = self.git.stash_selected {
+                    if self.settings.preferences.confirm_stash_drop {
+                        self.input = Some(InputKind::DropStash(index));
+                        self.input_text.clear();
+                    } else {
+                        self.git.drop_selected_stash();
+                    }
+                }
                 cx.notify();
             }
             "p" if self.surface == Surface::CommitLog => {
@@ -3189,11 +3224,18 @@ impl RootView {
                 cx.notify();
             }
             "a" if self.surface == Surface::Shelf => {
-                self.git.apply_selected_shelf();
+                self.git.apply_selected_shelf(self.settings.preferences.shelf_stage);
                 cx.notify();
             }
             "d" if self.surface == Surface::Shelf => {
-                self.git.delete_selected_shelf();
+                if let Some(index) = self.git.shelf_selected {
+                    if self.settings.preferences.confirm_shelf_delete {
+                        self.input = Some(InputKind::DeleteShelf(index));
+                        self.input_text.clear();
+                    } else {
+                        self.git.delete_selected_shelf();
+                    }
+                }
                 cx.notify();
             }
             "d" if self.surface == Surface::Rebase => {
@@ -3382,9 +3424,19 @@ impl RootView {
                         }
                         self.set_surface(Surface::Branches, cx);
                     }
+                    Some(InputKind::DropStash(index)) => {
+                        if self.git.stash_selected == Some(index) && text == "drop" {
+                            self.git.drop_selected_stash();
+                        }
+                    }
+                    Some(InputKind::DeleteShelf(index)) => {
+                        if self.git.shelf_selected == Some(index) && text == "delete" {
+                            self.git.delete_selected_shelf();
+                        }
+                    }
                     Some(InputKind::ShelfName) => {
                         if !text.is_empty() {
-                            self.git.save_shelf(&text);
+                            self.git.save_shelf(&text, self.settings.preferences.shelf_keep_changes);
                         }
                         self.set_surface(Surface::Shelf, cx);
                     }
@@ -3543,6 +3595,7 @@ impl RootView {
         self.project = project::ProjectView::default();
         self.finder = search::Finder::default();
         self.git = GitPanel::open(&path, "recent");
+        self.git.apply_review_preferences(&self.settings.preferences);
         if self.log_layout == LogLayout::EditorArea {
             self.git.clear_commit_selection();
         }
@@ -4569,8 +4622,11 @@ impl RootView {
                     ],
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
+                    if matches!(this.input, Some(InputKind::DropStash(_))) {
+                        this.input = None;
+                        this.input_text.clear();
+                    }
                     this.git.stash_selected = Some(index);
-                    this.git.pop_selected_stash();
                     cx.notify();
                 })),
             );
@@ -4586,6 +4642,14 @@ impl RootView {
                     .text_color(rgb(ui::muted()))
                     .child("Up/Down selects · p pushes the work tree · a or Enter pops · d drops · Esc back"),
             )
+            .when(matches!(self.input, Some(InputKind::DropStash(_))), |p| {
+                p.child(
+                    div()
+                        .text_sm()
+                        .text_color(rgb(ui::error()))
+                        .child(format!("{} {}", ui::message("stash.confirm"), self.input_text)),
+                )
+            })
             .child(list)
             .child(div().text_xs().child(self.git.last_write_note.clone().unwrap_or_default()))
     }
@@ -4666,6 +4730,10 @@ impl RootView {
                     .text_sm()
                     .child(format!("{}  ({} bytes)", entry.name, entry.bytes))
                     .on_click(cx.listener(move |this, _, _, cx| {
+                        if matches!(this.input, Some(InputKind::DeleteShelf(_))) {
+                            this.input = None;
+                            this.input_text.clear();
+                        }
                         this.git.shelf_selected = Some(index);
                         cx.notify();
                     })),
@@ -4682,6 +4750,17 @@ impl RootView {
                     .text_color(rgb(ui::muted()))
                     .child("Up/Down selects · p saves the current changes · a or Enter applies · d deletes · Esc back"),
             )
+            .when(self.input == Some(InputKind::ShelfName), |p| {
+                p.child(div().text_sm().child(format!("{} {}", ui::message("shelf.name"), self.input_text)))
+            })
+            .when(matches!(self.input, Some(InputKind::DeleteShelf(_))), |p| {
+                p.child(
+                    div()
+                        .text_sm()
+                        .text_color(rgb(ui::error()))
+                        .child(format!("{} {}", ui::message("shelf.confirm"), self.input_text)),
+                )
+            })
             .child(list)
             .child(div().text_xs().child(self.git.last_write_note.clone().unwrap_or_default()))
     }

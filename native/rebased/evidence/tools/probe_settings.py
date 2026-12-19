@@ -104,6 +104,72 @@ def exercise(exe, out, root, mode):
                     user.PostMessageW(hwnd, 0x102, ord(char), 1)
                 time.sleep(0.55)
 
+            def select_page(page, clear):
+                if clear:
+                    key(hwnd, 0x1B)
+                for _ in range(4):
+                    pick(78, 64)
+                    time.sleep(0.35)
+                    frame("search-focus")
+                    with Image.open(out / "search-focus.png") as shot:
+                        box = tuple(round(v * scale) for v in (280, 126, 516, 156))
+                        colors = {c: n for n, c in shot.crop(box).convert("RGB").getcolors(500000)}
+                        if colors.get((56, 113, 225), 0) > 120 * scale**2:
+                            break
+                else:
+                    raise RuntimeError(f"Settings search did not take focus before opening {page}")
+                type_text(page)
+
+            if mode == "--workspace":
+                pages = {
+                    "terminal": [125, 241, 271],
+                    "notifications": [96, 126],
+                    "confirmation": [125, 155],
+                    "shelf": [191, 221],
+                    "github": [283],
+                    "gitlab": [],
+                }
+                expected = {
+                    "terminal_powershell": "true", "terminal_scroll_on_input": "false",
+                    "terminal_block_cursor": "true", "notification_badge": "false",
+                    "notify_vcs_status": "false", "confirm_stash_drop": "false",
+                    "confirm_shelf_delete": "false", "shelf_keep_changes": "true",
+                    "shelf_stage": "false", "github_diff": "true",
+                    "github_state": "open", "gitlab_state": "closed",
+                }
+                snapshot = settings()
+                for i, (page, rows) in enumerate(pages.items()):
+                    select_page(page, i > 0)
+                    if not iteration:
+                        for y in rows:
+                            pick(268, y)
+                        if page in ("github", "gitlab"):
+                            pick(478, 215)
+                            frame(page + "-menu")
+                            pick(474, 264 if page == "github" else 285)
+                    frame(f"{page}-{iteration}")
+                if not iteration:
+                    if settings() != snapshot:
+                        raise RuntimeError("Draft controls wrote before Apply")
+                    pick(834, 669)
+                    time.sleep(0.5)
+                current = settings()
+                diff = {k: current.get(k) for k, v in expected.items() if current.get(k) != v}
+                if diff:
+                    raise RuntimeError(f"Settings did not round-trip on pass {iteration}: {diff}")
+                if iteration:
+                    report["restart"] = True
+                    report["options"] = expected
+                else:
+                    report["apply"] = True
+                    select_page("notifications", True)
+                    pick(268, 96)
+                    pick(755, 669)
+                    if settings() != current:
+                        raise RuntimeError("Cancel changed applied options")
+                    report["cancel"] = True
+                continue
+
             if signed or mode == "--log":
                 def changed(a, b, region):
                     box = tuple(round(coord * scale) for coord in region)
@@ -364,7 +430,7 @@ if __name__ == "__main__":
     ctypes.windll.user32.SetProcessDPIAware()
     dest = Path(sys.argv[2]).resolve()
     dest.mkdir(parents=True, exist_ok=False)
-    with tempfile.TemporaryDirectory() as folder:
+    with tempfile.TemporaryDirectory(dir=dest) as folder:
         result = exercise(Path(sys.argv[1]).resolve(), dest, Path(folder), sys.argv[3] if len(sys.argv) > 3 else "")
     (dest/"result.json").write_text(json.dumps(result, indent=2)+"\n", newline="\n")
     print(result)

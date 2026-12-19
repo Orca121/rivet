@@ -812,7 +812,11 @@ pub fn shelf_save(repo: &Path, dir: &Path, name: &str) -> Result<ShelfEntry, Str
     }
     fs::create_dir_all(dir).map_err(|error| format!("create {}: {error}", dir.display()))?;
     let path = dir.join(format!("{name}.patch"));
-    fs::write(&path, &output.stdout).map_err(|error| format!("write {}: {error}", path.display()))?;
+    use std::io::Write;
+    let mut file = fs::File::create_new(&path).map_err(|error| format!("create {}: {error}", path.display()))?;
+    file.write_all(&output.stdout)
+        .and_then(|_| file.sync_all())
+        .map_err(|error| format!("write {}: {error}", path.display()))?;
     Ok(ShelfEntry {
         name: name.to_string(),
         path,
@@ -845,6 +849,25 @@ pub fn shelf_list(dir: &Path) -> Result<Vec<ShelfEntry>, String> {
 pub fn shelf_apply(repo: &Path, patch: &Path) -> Result<(), String> {
     let path = patch.to_string_lossy().into_owned();
     git_ok(repo, &["apply", "--index", "--binary", &path])
+}
+
+/// Restore a patch only in the work tree.
+pub fn shelf_apply_unstaged(repo: &Path, patch: &Path) -> Result<(), String> {
+    git_ok(repo, &["apply", "--binary", "--", &patch.to_string_lossy()])
+}
+
+/// Revert only the saved patch. Keep a mixed index and work tree intact on mismatch.
+pub fn shelf_clear_saved(repo: &Path, patch: &Path) -> Result<(), String> {
+    let staged = run_git_with_env(repo, &["diff", "--cached", "--quiet", "HEAD", "--"], &[])?;
+    let mut args = vec!["apply", "--reverse", "--binary"];
+    match staged.status.code() {
+        Some(0) => {}
+        Some(1) => args.push("--index"),
+        _ => return Err(String::from_utf8_lossy(&staged.stderr).trim().to_owned()),
+    }
+    let path = patch.to_string_lossy();
+    args.extend(["--", &path]);
+    git_ok(repo, &args)
 }
 
 /// Delete one shelf patch.
@@ -2299,6 +2322,34 @@ mod tests {
         assert_eq!(log.lines().collect::<Vec<_>>(), vec!["c", "base"]);
         assert!(repo.path().join("c.txt").is_file());
         assert!(!repo.path().join("b.txt").exists());
+    }
+
+    #[test]
+    fn m5_shelf_never_overwrites_a_patch_or_resets_other_changes() {
+        let repo = TempRepo::new("safe_shelf");
+        let path = repo.path().join("draft");
+        fs::write(&path, "one\n").unwrap();
+        stage_path(repo.path(), "draft", false).unwrap();
+        create_commit(repo.path(), "base").unwrap();
+        fs::write(&path, "two\n").unwrap();
+        let dir = temp_path("safe_store");
+        let entry = shelf_save(repo.path(), &dir, "wip").unwrap();
+        fs::write(&path, "later\n").unwrap();
+        assert!(shelf_save(repo.path(), &dir, "wip").is_err());
+        assert!(shelf_clear_saved(repo.path(), &entry.path).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "later\n");
+        fs::write(&path, "two\n").unwrap();
+        shelf_clear_saved(repo.path(), &entry.path).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "one\n");
+        shelf_apply_unstaged(repo.path(), &entry.path).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "two\n");
+        assert!(git_ok(repo.path(), &["diff", "--cached", "--quiet"]).is_ok());
+        stage_path(repo.path(), "draft", false).unwrap();
+        shelf_clear_saved(repo.path(), &entry.path).unwrap();
+        assert!(git_ok(repo.path(), &["diff", "--cached", "--quiet"]).is_ok());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "one\n");
+        shelf_delete(&entry.path).unwrap();
+        let _ = fs::remove_dir(&dir);
     }
 
     #[test]
