@@ -880,10 +880,20 @@ pub fn search_files(repo: &Path, needle: &str, limit: usize) -> Result<Vec<Strin
 
 /// Search the tracked files with `git grep`.
 pub fn search_text(repo: &Path, needle: &str, limit: usize) -> Result<Vec<SearchHit>, String> {
+    search_text_case(repo, needle, limit, true)
+}
+
+/// Match a literal string in tracked files without reading the persistent index.
+pub fn search_text_case(repo: &Path, needle: &str, limit: usize, case_sensitive: bool) -> Result<Vec<SearchHit>, String> {
     if needle.is_empty() || limit == 0 {
         return Ok(Vec::new());
     }
-    let output = run_git_with_env(repo, &["grep", "-n", "-I", "-F", "-e", needle], &[("GIT_TERMINAL_PROMPT", "0")])?;
+    let mut args = vec!["grep", "--no-color", "-n", "-I", "-F", "-z"];
+    if !case_sensitive {
+        args.push("-i");
+    }
+    args.extend(["-e", needle, "--"]);
+    let output = run_git_with_env(repo, &args, &[("GIT_TERMINAL_PROMPT", "0")])?;
     if !output.status.success() {
         if output.status.code() == Some(1) {
             return Ok(Vec::new());
@@ -896,11 +906,12 @@ pub fn search_text(repo: &Path, needle: &str, limit: usize) -> Result<Vec<Search
     }
     let text = String::from_utf8_lossy(&output.stdout);
     let mut hits = Vec::new();
-    for line in text.lines() {
-        let mut parts = line.splitn(3, ':');
-        let (Some(path), Some(number), Some(content)) = (parts.next(), parts.next(), parts.next()) else {
-            continue;
-        };
+    let mut remaining = text.as_ref();
+    while let Some((path, rest)) = remaining.split_once('\0') {
+        let Some((number, body)) = rest.split_once('\0') else { break };
+        let (content, tail) = body.split_once('\n').unwrap_or((body, ""));
+        remaining = tail;
+        let content = content.strip_suffix('\r').unwrap_or(content);
         let Ok(number) = number.parse::<usize>() else {
             continue;
         };
@@ -2332,6 +2343,9 @@ mod tests {
         let files = search_files(repo.path(), "alpha", 10).unwrap();
         assert_eq!(files, vec!["alpha.txt"]);
         let hits = search_text(repo.path(), "beta", 10).unwrap();
+        assert_eq!(search_text_case(repo.path(), "BETA", 10, false).unwrap(), hits);
+        assert!(search_text_case(repo.path(), "BETA", 10, true).unwrap().is_empty());
+        assert_eq!(hits.len(), 1);
         assert!(
             hits.iter()
                 .any(|hit| hit.path == "alpha.txt" && hit.line == 2 && hit.text == "beta"),

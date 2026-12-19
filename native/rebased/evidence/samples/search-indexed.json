@@ -1,0 +1,19 @@
+{
+  "head": "d7c0638a563e6d723aad1cdb356ddfe6956700fc",
+  "events": [
+    "workspace",
+    "all",
+    "files",
+    "file-open",
+    "symbols",
+    "symbol-open",
+    "text",
+    "line-open",
+    "action",
+    "return",
+    "saved"
+  ],
+  "indexing": true,
+  "caret_restored": true,
+  "git_index_unchanged": true
+}

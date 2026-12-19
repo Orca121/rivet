@@ -130,7 +130,7 @@ impl RootView {
                 Surface::Status => "Alt+0",
                 Surface::Project => "Alt+1",
                 Surface::CommitLog => "Alt+9",
-                Surface::Search => "Ctrl+Shift+A",
+                Surface::Search => "Double Shift",
                 _ => "",
             };
             item(key, shortcut, C::Visit(page))

@@ -50,6 +50,7 @@ pub(super) struct FileTab {
     pub(crate) editor: Option<FileEditor>,
     pub(crate) pending: Option<rebased_core::project::Document>,
     line: usize,
+    pub(super) jump: Option<usize>,
 }
 
 pub(super) fn git_path(path: &Path) -> Option<String> {
@@ -292,7 +293,9 @@ impl RootView {
                 .await;
             let _ = owner.update(cx, |this, cx| {
                 if let Some(Ok(Preview::Text { file, .. })) = &data {
-                    this.project.active.line = this.project.active.line.min(file.line_count().saturating_sub(1));
+                    let tab = &mut this.project.active;
+                    tab.line = tab.jump.take().unwrap_or(tab.line).min(file.line_count().saturating_sub(1));
+                    tab.lines.scroll_to_item(tab.line, ScrollStrategy::Center);
                 }
                 this.project.active.pending = document;
                 this.project.active.content = data;

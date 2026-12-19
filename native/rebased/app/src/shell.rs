@@ -267,14 +267,9 @@ impl RootView {
                 el.window_control_area(gpui::WindowControlArea::Drag)
             }))
             .child(
-                ui::action(
-                    "search-everywhere",
-                    "icons/search.svg",
-                    tr("search"),
-                    self.surface == Surface::Search,
-                )
-                .size(px(40.))
-                .on_click(cx.listener(|this, _, _, cx| this.set_surface(Surface::Search, cx))),
+                ui::action("search-everywhere", "icons/search.svg", tr("search"), self.finder.visible())
+                    .size(px(40.))
+                    .on_click(cx.listener(|this, _, _, cx| this.set_surface(Surface::Search, cx))),
             )
             .child(
                 ui::action("open-settings", "icons/settings.svg", tr("settings"), self.preferences.is_some())
@@ -519,7 +514,7 @@ impl RootView {
             (true, false, false, "k") => self.open_commit_editor(cx),
             (true, false, true, "k") => self.review_push(cx),
             (true, true, false, "s") => self.set_surface(Surface::Settings, cx),
-            (true, false, true, "a") => self.set_surface(Surface::Search, cx),
+            (true, false, true, "a") => self.open_search(search::Tab::Actions, cx),
             (true, false, false, "t") => self.review_update(cx),
             _ => return false,
         }

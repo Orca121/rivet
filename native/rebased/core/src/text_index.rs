@@ -235,21 +235,46 @@ fn write_index(
 
 /// Search an existing index. The match is case-insensitive.
 pub fn search_text_index(index_path: &Path, needle: &str, limit: usize) -> Result<IndexSearch, String> {
-    search_impl(index_path, needle, limit, false)
+    search_scoped(index_path, needle, limit, false, SearchScope::All)
 }
 
 /// Search files, Rust symbols and text with an optional case match.
 pub fn search_everywhere(index_path: &Path, needle: &str, limit: usize, case_sensitive: bool) -> Result<IndexSearch, String> {
-    search_impl(index_path, needle, limit, case_sensitive)
+    search_scoped(index_path, needle, limit, case_sensitive, SearchScope::All)
 }
 
-fn search_impl(index_path: &Path, needle: &str, limit: usize, case_sensitive: bool) -> Result<IndexSearch, String> {
+/// Select the records to score in the shared text index.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum SearchScope {
+    /// File names, symbols and text.
+    All,
+    /// File names and symbols.
+    Names,
+    /// File names and paths.
+    Files,
+    /// Symbol names.
+    Symbols,
+    /// Text lines.
+    Text,
+}
+
+/// Avoid decoding and scoring file contents during name lookup.
+pub fn search_scoped(
+    index_path: &Path,
+    needle: &str,
+    limit: usize,
+    case_sensitive: bool,
+    scope: SearchScope,
+) -> Result<IndexSearch, String> {
+    let want_files = matches!(scope, SearchScope::All | SearchScope::Names | SearchScope::Files);
+    let want_symbols = matches!(scope, SearchScope::All | SearchScope::Names | SearchScope::Symbols);
+    let want_text = matches!(scope, SearchScope::All | SearchScope::Text);
     let mut search = IndexSearch::default();
     let terms: Vec<String> = needle.split_whitespace().map(|term| term.to_string()).collect();
     if terms.is_empty() || limit == 0 {
         return Ok(search);
     }
-    let file = File::open(index_path).map_err(|error| format!("open text index {}: {error}; press i to build it", index_path.display()))?;
+    let file = File::open(index_path).map_err(|error| format!("open text index {}: {error}", index_path.display()))?;
     let collection_cap = limit.saturating_mul(8);
     let mut files: Vec<(i32, String)> = Vec::new();
     let mut symbols: Vec<(i32, SymbolHit)> = Vec::new();
@@ -259,21 +284,19 @@ fn search_impl(index_path: &Path, needle: &str, limit: usize, case_sensitive: bo
         let line = line.map_err(|error| format!("read text index: {error}"))?;
         let mut parts = line.splitn(5, '\t');
         match parts.next() {
-            Some("F") => {
-                let (Some(path), Some(body)) = (parts.next(), parts.next()) else {
-                    continue;
-                };
+            Some("F") if want_files || want_text => {
+                let Some(path) = parts.next() else { continue };
                 let path = unescape(path);
-                let name = path.rsplit(['/', '\\']).next().unwrap_or(&path);
-                let file_score = score(name, &terms, case_sensitive).or_else(|| score(&path, &terms, case_sensitive));
-                if let Some(file_score) = file_score {
-                    if files.len() < collection_cap {
-                        files.push((file_score, path.clone()));
+                if want_files && files.len() < collection_cap {
+                    let name = path.rsplit(['/', '\\']).next().unwrap_or(&path);
+                    if let Some(rank) = score(name, &terms, case_sensitive).or_else(|| score(&path, &terms, case_sensitive)) {
+                        files.push((rank, path.clone()));
                     }
                 }
-                if text.len() >= collection_cap {
+                if !want_text || text.len() >= collection_cap {
                     continue;
                 }
+                let Some(body) = parts.next() else { continue };
                 let body = unescape(body);
                 for (number, content) in body.lines().enumerate() {
                     if text.len() >= collection_cap {
@@ -291,7 +314,7 @@ fn search_impl(index_path: &Path, needle: &str, limit: usize, case_sensitive: bo
                     }
                 }
             }
-            Some("S") => {
+            Some("S") if want_symbols => {
                 let (Some(kind), Some(name), Some(path), Some(number)) = (parts.next(), parts.next(), parts.next(), parts.next()) else {
                     continue;
                 };
@@ -337,6 +360,26 @@ fn search_impl(index_path: &Path, needle: &str, limit: usize, case_sensitive: bo
     search.symbols = symbols.into_iter().take(limit).map(|(_, symbol)| symbol).collect();
     search.text = text.into_iter().take(limit).map(|(_, hit)| hit).collect();
     Ok(search)
+}
+
+/// Rank tracked paths without creating or reading a text index.
+pub fn search_tracked_paths(repo: &Path, query: &str, limit: usize, case_sensitive: bool) -> Result<Vec<String>, String> {
+    let terms: Vec<_> = query.split_whitespace().map(str::to_owned).collect();
+    if terms.is_empty() || limit == 0 {
+        return Ok(Vec::new());
+    }
+    let mut hits: Vec<_> = crate::git_compat::ls_files(repo)?
+        .into_iter()
+        .filter_map(|path| {
+            let name = path.rsplit('/').next().unwrap_or(&path);
+            score(name, &terms, case_sensitive)
+                .or_else(|| score(&path, &terms, case_sensitive))
+                .map(|rank| (std::cmp::Reverse(rank), path))
+        })
+        .collect();
+    hits.sort_unstable();
+    hits.dedup();
+    Ok(hits.into_iter().take(limit).map(|(_, path)| path).collect())
 }
 
 /// Score a candidate for every term. The best match wins.
@@ -567,6 +610,25 @@ mod tests {
         let found = search_everywhere(&fixture.index(), "main", 10, false).unwrap();
         assert!(found.symbols.iter().any(|symbol| symbol.name == "main" && symbol.kind == "fn"));
         assert!(found.files.iter().any(|path| path == "src/main.rs"));
+    }
+
+    #[test]
+    fn m5_search_tabs_return_only_requested_records() {
+        let fixture = Fixture::new("scoped");
+        build_text_index(&fixture.repo, &fixture.index(), None).unwrap();
+        let all = search_everywhere(&fixture.index(), "main", 10, false).unwrap();
+        assert!(!all.files.is_empty() && !all.symbols.is_empty() && !all.text.is_empty());
+        for (scope, files, symbols, text) in [
+            (SearchScope::Files, true, false, false),
+            (SearchScope::Symbols, false, true, false),
+            (SearchScope::Names, true, true, false),
+            (SearchScope::Text, false, false, true),
+        ] {
+            let found = search_scoped(&fixture.index(), "main", 10, false, scope).unwrap();
+            assert_eq!(found.files.as_slice(), if files { all.files.as_slice() } else { &[] });
+            assert_eq!(found.symbols.as_slice(), if symbols { all.symbols.as_slice() } else { &[] });
+            assert_eq!(found.text.as_slice(), if text { all.text.as_slice() } else { &[] });
+        }
     }
 
     #[test]

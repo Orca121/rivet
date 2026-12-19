@@ -83,6 +83,11 @@ impl RootView {
             hard_tabs: prefs.hard_tabs,
         };
         if let Some(editor) = &mut self.project.active.editor {
+            if let Some(line) = self.project.active.jump.take() {
+                editor.field.update(cx, |state, cx| {
+                    state.set_cursor_position(gpui::component::input::Position::new(line as u32, 0), window, cx)
+                });
+            }
             if editor.options != options {
                 editor.field.update(cx, |state, cx| {
                     state.set_line_number(options.numbers, window, cx);
@@ -144,6 +149,11 @@ impl RootView {
                 }
             }
         });
+        if let Some(line) = self.project.active.jump.take() {
+            field.update(cx, |state, cx| {
+                state.set_cursor_position(gpui::component::input::Position::new(line as u32, 0), window, cx)
+            });
+        }
         self.project.active.editor = Some(FileEditor {
             position: (0, 0),
             _cursor: cursor,
@@ -155,7 +165,7 @@ impl RootView {
             options,
             _subscription: changes,
         });
-        if self.surface == Surface::ProjectFile && self.preferences.is_none() && self.new_entry.is_none() {
+        if self.surface == Surface::ProjectFile && self.preferences.is_none() && self.new_entry.is_none() && !self.finder.visible() {
             self.focus_project_editor(window, cx);
         }
     }
