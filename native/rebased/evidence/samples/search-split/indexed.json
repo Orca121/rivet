@@ -1,0 +1,29 @@
+{
+  "head": "d7c0638a563e6d723aad1cdb356ddfe6956700fc",
+  "events": [
+    "workspace",
+    "all",
+    "files",
+    "file-open",
+    "symbols",
+    "symbol-open",
+    "text",
+    "line-open",
+    "action",
+    "return",
+    "saved",
+    "split-target",
+    "right-open",
+    "right-edit",
+    "both-edited",
+    "left-saved",
+    "right-guard",
+    "right-saved",
+    "resized",
+    "right-closed"
+  ],
+  "indexing": true,
+  "split": true,
+  "caret_restored": true,
+  "git_index_unchanged": true
+}

@@ -479,7 +479,7 @@ impl RootView {
                 )
             })
             .when(
-                self.project.active.editor.is_some() && self.panel_visible(WorkspacePanelKind::File, cx),
+                self.project.active.editor.is_some() && self.panel_visible(self.project.file_panel(), cx),
                 |bar| bar.child(self.editor_status(cx)),
             )
             .child(
@@ -497,13 +497,13 @@ impl RootView {
         let mods = event.keystroke.modifiers;
         match (mods.secondary(cx), mods.alt, mods.shift, key) {
             (true, false, _, "tab") | (false, true, false, "left" | "right")
-                if !self.project.inactive.is_empty() && self.panel_visible(WorkspacePanelKind::File, cx) =>
+                if !self.project.inactive.is_empty() && self.panel_visible(self.project.file_panel(), cx) =>
             {
                 self.cycle_project_tab(key == "left" || mods.shift, window, cx);
             }
             (true, false, false, "s") if self.project.active.editor.is_some() => self.save_project_editor(window, cx),
             (false, true, false, "1") => self.toggle_project(window, cx),
-            (true, false, false, "f4") if self.panel_visible(WorkspacePanelKind::File, cx) => self.close_project_file(window, cx),
+            (true, false, false, "f4") if self.panel_visible(self.project.file_panel(), cx) => self.close_project_file(window, cx),
             (false, true, false, "0") => self.toggle_commit(window, cx),
             (false, true, false, "9") => self.toggle_git(window, cx),
             (false, true, false, "f12") => self.toggle_console(2, window, cx),

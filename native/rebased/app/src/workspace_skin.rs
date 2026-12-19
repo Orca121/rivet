@@ -88,6 +88,7 @@ impl WorkspacePanelKind {
         match name {
             "RivetProject" => Self::Project,
             "RivetFile" => Self::File,
+            "RivetRightFile" => Self::RightFile,
             "RivetCommit" => Self::Commit,
             "RivetConsole" => Self::Console,
             "RivetDiff" => Self::Diff,
@@ -97,7 +98,7 @@ impl WorkspacePanelKind {
     fn label(self) -> &'static str {
         tr(match self {
             Self::Project => "project",
-            Self::File => "file",
+            Self::File | Self::RightFile => "file",
             Self::Commit => "commit",
             Self::Console => "console",
             Self::Log => "log",
@@ -115,8 +116,14 @@ impl Tabs {
             menu::{ContextMenuExt, DropdownMenu, PopupMenuItem as Item},
             tooltip::Tooltip,
         };
-        let multiple = !project.inactive.is_empty();
-        let selected = project.tab_index;
+        let right = group.panels()[panel_ix].panel_name(cx) == "RivetRightFile";
+        let indices: Vec<_> = project
+            .tabs()
+            .enumerate()
+            .filter_map(|(i, t)| (t.right == right).then_some(i))
+            .collect();
+        let multiple = indices.len() > 1;
+        let selected = project.front_index(right).unwrap_or_default();
         let mut strip = div()
             .id("project-tabs")
             .min_w_0()
@@ -124,9 +131,9 @@ impl Tabs {
             .items_center()
             .gap(px(3.))
             .overflow_x_scroll()
-            .track_scroll(&project.tab_scroll);
+            .track_scroll(&project.tab_scroll[right as usize]);
         let mut paths = Vec::new();
-        for (index, entry) in project.tabs().enumerate() {
+        for (index, entry) in project.tabs().enumerate().filter(|(_, entry)| entry.right == right) {
             let Some(path) = entry.file.as_deref() else { continue };
             let mut full = path.to_string_lossy().into_owned();
             let mut label = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
@@ -137,13 +144,14 @@ impl Tabs {
                 label.push_str(" *");
                 full.push_str(" *");
             }
-            paths.push(full.clone());
+            paths.push((index, full.clone()));
             let owner = self.root.clone();
             let close = owner.clone();
             let middle = owner.clone();
             let reorder = owner.clone();
             let menu_owner = owner.clone();
-            let last = project.inactive.len();
+            let first = indices[0];
+            let last = indices[indices.len() - 1];
             let copy_path = path.to_string_lossy().into_owned();
             let select = group.clone();
             let active = panel_ix == group.active_ix() && index == selected;
@@ -178,14 +186,21 @@ impl Tabs {
                         select.toggle_zoom(window, cx);
                     }
                 })
-                .on_drop(move |drag: &FileDrag, _, cx| {
+                .on_drop(move |drag: &FileDrag, window, cx| {
                     cx.stop_propagation();
                     let _ = reorder.update(cx, |this, cx| {
+                        let crossing = this.project.tabs().nth(drag.0).is_some_and(|t| t.right != right);
+                        if crossing {
+                            this.project.move_to_pane(drag.0, right);
+                        }
                         this.project.move_tab(drag.0, index);
+                        if crossing {
+                            this.select_project_tab(index, window, cx);
+                        }
                         cx.notify();
                     });
                 });
-            if multiple && can_drag {
+            if (multiple || project.front_index(!right).is_some()) && can_drag {
                 tab = tab.on_drag(FileDrag(index, label), |drag, _, _, cx| {
                     cx.stop_propagation();
                     cx.new(|_| MovingTab(drag.1.clone()))
@@ -203,8 +218,8 @@ impl Tabs {
                 for (key, close, enabled) in [
                     ("close", CloseTabs::One(index), true),
                     ("project.close.others", CloseTabs::Others(index), multiple),
-                    ("project.close.all", CloseTabs::All, true),
-                    ("project.close.left", CloseTabs::Left(index), index > 0),
+                    ("project.close.all", CloseTabs::Pane(right), true),
+                    ("project.close.left", CloseTabs::Left(index), index > first),
                     ("project.close.right", CloseTabs::Right(index), index < last),
                 ] {
                     let owner = menu_owner.clone();
@@ -212,6 +227,17 @@ impl Tabs {
                         let _ = owner.update(cx, |this, cx| this.close_project_tabs(close, window, cx));
                     }));
                 }
+                let split_owner = menu_owner.clone();
+                menu = menu
+                    .separator()
+                    .item(
+                        Item::new(tr(if right { "project.unsplit" } else { "search.right" })).on_click(move |_, window, cx| {
+                            let _ = split_owner.update(cx, |this, cx| {
+                                this.project.move_to_pane(index, !right);
+                                this.select_project_tab(index, window, cx);
+                            });
+                        }),
+                    );
                 let copy = copy_path.clone();
                 let locate = menu_owner.clone();
                 menu.separator()
@@ -245,7 +271,7 @@ impl Tabs {
                         .size(px(24.))
                         .child(ui::icon("icons/chevronDown.svg"))
                         .dropdown_menu_with_anchor(gpui::Anchor::TopRight, move |mut menu, _, _| {
-                            for (index, path) in paths.iter().enumerate() {
+                            for &(index, ref path) in &paths {
                                 let owner = owner.clone();
                                 menu = menu.item(Item::new(path.clone()).checked(selected == index).on_click(move |_, window, cx| {
                                     let _ = owner.update(cx, |this, cx| this.select_project_tab(index, window, cx));
@@ -319,7 +345,7 @@ impl TabGroupRenderer for Tabs {
             }
             let shared_editor = placement == Some(DockPlacement::Center) && group.panels().len() > 1;
             let is_diff = matches!(kind, WorkspacePanelKind::Diff);
-            let is_file = matches!(kind, WorkspacePanelKind::File);
+            let is_file = matches!(kind, WorkspacePanelKind::File | WorkspacePanelKind::RightFile);
             if is_diff && shared_editor && !active && root.as_ref().is_some_and(|r| !r.read(cx).diff_open) {
                 continue;
             }
@@ -373,7 +399,7 @@ impl TabGroupRenderer for Tabs {
                 .when(!tool, |el| {
                     el.child(ui::icon(match kind {
                         WorkspacePanelKind::Project => "icons/project.svg",
-                        WorkspacePanelKind::File => "icons/file.svg",
+                        WorkspacePanelKind::File | WorkspacePanelKind::RightFile => "icons/file.svg",
                         WorkspacePanelKind::Log => "icons/vcs.svg",
                         WorkspacePanelKind::Commit => "icons/commit.svg",
                         WorkspacePanelKind::Diff => "icons/diff.svg",

@@ -122,7 +122,7 @@ impl RootView {
     fn menu_entries(&self, group: Group, cx: &App) -> Vec<Entry> {
         use MenuCommand as C;
         let item = Entry::new;
-        let file_open = self.panel_visible(WorkspacePanelKind::File, cx);
+        let file_open = self.panel_visible(self.project.file_panel(), cx);
         let editable = file_open && self.project.active.editor.is_some();
         let prefs = &self.settings.preferences;
         let visit = |&(key, page): &(&'static str, Surface)| {

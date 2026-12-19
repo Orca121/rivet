@@ -1,4 +1,4 @@
-//! File tabs share a dock panel. The active file and parked editors retain their own GPUI state.
+//! Two dock groups share file identities and keep one focused editor.
 use super::*;
 
 #[derive(Clone, Copy)]
@@ -7,6 +7,7 @@ pub(crate) enum CloseTabs {
     Others(usize),
     Right(usize),
     Left(usize),
+    Pane(bool),
     All,
 }
 
@@ -17,7 +18,7 @@ impl CloseTabs {
             Self::Others(i) => index != i,
             Self::Right(i) => index > i,
             Self::Left(i) => index < i,
-            Self::All => true,
+            Self::All | Self::Pane(_) => true,
         }
     }
 }
@@ -39,9 +40,68 @@ impl ProjectView {
             .position(|tab| tab.file.as_deref() == Some(path) && tab.change == change)
     }
 
+    pub(crate) fn file_panel(&self) -> WorkspacePanelKind {
+        if self.active.right {
+            WorkspacePanelKind::RightFile
+        } else {
+            WorkspacePanelKind::File
+        }
+    }
+
+    pub(crate) fn front_index(&self, right: bool) -> Option<usize> {
+        if self.active.file.is_some() && self.active.right == right {
+            return Some(self.tab_index);
+        }
+        self.tabs()
+            .position(|tab| tab.right == right && tab.front)
+            .or_else(|| self.tabs().position(|tab| tab.right == right))
+    }
+
+    pub(crate) fn front(&self, right: bool) -> Option<&FileTab> {
+        self.tabs().nth(self.front_index(right)?)
+    }
+
+    fn mark_active(&mut self) {
+        let side = self.active.right;
+        for tab in &mut self.inactive {
+            if tab.right == side {
+                tab.front = false;
+            }
+        }
+        self.active.front = true;
+        let pos = self.tabs().take(self.tab_index).filter(|t| t.right == side).count();
+        self.tab_scroll[side as usize].scroll_to_item(pos);
+    }
+
+    pub(crate) fn move_to_pane(&mut self, index: usize, right: bool) {
+        if index > self.inactive.len() || self.active.file.is_none() {
+            return;
+        }
+        if index == self.tab_index {
+            self.active.right = right;
+        } else {
+            let parked = index - usize::from(index > self.tab_index);
+            self.inactive[parked].right = right;
+        }
+        self.activate(index);
+    }
+
+    fn closing_indices(&self, closing: CloseTabs) -> Vec<usize> {
+        let side = match closing {
+            CloseTabs::Others(i) | CloseTabs::Left(i) | CloseTabs::Right(i) => self.tabs().nth(i).map(|tab| tab.right),
+            CloseTabs::Pane(right) => Some(right),
+            _ => None,
+        };
+        self.tabs()
+            .enumerate()
+            .filter_map(|(i, t)| (closing.contains(i) && side.is_none_or(|s| t.right == s)).then_some(i))
+            .collect()
+    }
+
     pub(crate) fn guarded_tab(&self, closing: CloseTabs, cx: &App) -> Option<usize> {
+        let indices = self.closing_indices(closing);
         let protect = |i: usize, tab: &FileTab| {
-            closing.contains(i) && !tab.confirmed && tab.editor.as_ref().is_some_and(|editor| editor.needs_guard(cx))
+            indices.binary_search(&i).is_ok() && !tab.confirmed && tab.editor.as_ref().is_some_and(|editor| editor.needs_guard(cx))
         };
         if protect(self.tab_index, &self.active) {
             return Some(self.tab_index);
@@ -50,23 +110,24 @@ impl ProjectView {
     }
 
     fn park_current(&mut self) {
-        self.read = None;
         if self.active.file.is_some() {
-            self.active.content = None;
-            self.active.diff = None;
             self.inactive.insert(self.tab_index, std::mem::take(&mut self.active));
         }
     }
 
     fn insert_tab(&mut self, path: PathBuf, change: bool) {
+        self.insert_in_pane(path, change, false);
+    }
+    fn insert_in_pane(&mut self, path: PathBuf, change: bool, right: bool) {
         self.park_current();
         self.active = FileTab {
             file: Some(path),
             change,
+            right,
             ..Default::default()
         };
         self.tab_index = self.inactive.len();
-        self.tab_scroll.scroll_to_item(self.tab_index);
+        self.mark_active();
     }
 
     pub(crate) fn activate(&mut self, index: usize) {
@@ -75,18 +136,22 @@ impl ProjectView {
             self.active = self.inactive.remove(index);
             self.tab_index = index;
         }
-        self.tab_scroll.scroll_to_item(self.tab_index);
+        self.mark_active();
     }
 
     fn remove_tab(&mut self, index: usize) {
         if index == self.tab_index {
-            self.read = None;
             if self.inactive.is_empty() {
                 self.active = FileTab::default();
                 self.tab_index = 0;
                 return;
             }
-            self.tab_index = index.min(self.inactive.len() - 1);
+            let same_side = |i: &usize| self.inactive[*i].right == self.active.right;
+            self.tab_index = (index..self.inactive.len())
+                .find(same_side)
+                .or_else(|| (0..index).rev().find(same_side))
+                .or_else(|| self.inactive.iter().position(|t| t.front))
+                .unwrap_or(0);
             self.active = self.inactive.remove(self.tab_index);
         } else if index < self.tab_index {
             self.inactive.remove(index);
@@ -94,7 +159,7 @@ impl ProjectView {
         } else if index <= self.inactive.len() {
             self.inactive.remove(index - 1);
         }
-        self.tab_scroll.scroll_to_item(self.tab_index);
+        self.mark_active();
     }
 
     pub(crate) fn move_tab(&mut self, from: usize, to: usize) {
@@ -114,18 +179,28 @@ impl ProjectView {
             self.tab_index
         };
         self.active = self.inactive.remove(self.tab_index);
-        self.tab_scroll.scroll_to_item(self.tab_index);
+        self.mark_active();
     }
 }
 
 impl RootView {
     pub(super) fn open_project_tab(&mut self, path: PathBuf, change: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.panel_visible(WorkspacePanelKind::File, cx) {
+        self.open_tab_at(path, change, false, window, cx);
+    }
+
+    pub(crate) fn open_tab_at(&mut self, path: PathBuf, change: bool, split: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.panel_visible(self.project.file_panel(), cx) {
             self.project.return_to_diff = self.panel_visible(WorkspacePanelKind::Diff, cx);
         }
         self.project.query.clear();
         if let Some(index) = self.project.index_for(&path, change) {
-            self.project.activate(index);
+            if split {
+                self.project.move_to_pane(index, true);
+            } else {
+                self.project.activate(index);
+            }
+        } else if split {
+            self.project.insert_in_pane(path, change, true);
         } else {
             self.project.insert_tab(path, change);
         }
@@ -139,10 +214,10 @@ impl RootView {
             if let Some(path) = git_path(&path) {
                 self.read_change_diff(path, cx);
             }
-        } else if tab.editor.is_none() && tab.pending.is_none() {
+        } else if tab.editor.is_none() && tab.pending.is_none() && tab.read.is_none() {
             self.read_project_file(path, cx);
         }
-        self.workspace_selected(WorkspacePanelKind::File, window, cx);
+        self.workspace_selected(self.project.file_panel(), window, cx);
     }
 
     pub(crate) fn select_project_tab(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -171,11 +246,13 @@ impl RootView {
         if self.project.active.file.is_none() || self.protect_editor(Leave::Close(closing), cx) {
             return;
         }
-        let selected = closing.contains(self.project.tab_index);
-        for i in (0..=self.project.inactive.len()).rev().filter(|&i| closing.contains(i)) {
+        let targets = self.project.closing_indices(closing);
+        let selected = targets.contains(&self.project.tab_index);
+        let visible = self.panel_visible(self.project.file_panel(), cx);
+        for i in targets.into_iter().rev() {
             self.project.remove_tab(i);
         }
-        if !selected || !self.panel_visible(WorkspacePanelKind::File, cx) {
+        if !selected || !visible {
             cx.notify();
         } else if self.project.active.file.is_some() {
             self.show_project_tab(window, cx);
@@ -196,6 +273,65 @@ mod tests {
 
     fn names(view: &ProjectView) -> Vec<&str> {
         view.tabs().map(|tab| tab.file.as_ref().unwrap().to_str().unwrap()).collect()
+    }
+
+    #[test]
+    fn m5_split_tabs_keep_pane_selection_and_close_ranges_independent() {
+        let mut view = ProjectView::default();
+        view.insert_tab("left".into(), false);
+        view.active.line = 21;
+        view.insert_in_pane("right".into(), false, true);
+        view.active.line = 93;
+        view.insert_tab("another".into(), false);
+        view.insert_in_pane("second".into(), false, true);
+        assert_eq!(view.front_index(false), Some(2));
+        assert_eq!(view.front_index(true), Some(3));
+        view.activate(0);
+        assert_eq!(view.front_index(true), Some(3));
+        view.activate(1);
+        assert_eq!(view.front(false).unwrap().line, 21);
+        assert_eq!(view.front(true).unwrap().line, 93);
+        assert_eq!(view.closing_indices(CloseTabs::Others(0)), [2]);
+        assert_eq!(view.closing_indices(CloseTabs::Right(1)), [3]);
+        assert_eq!(view.closing_indices(CloseTabs::Left(2)), [0]);
+        assert_eq!(view.closing_indices(CloseTabs::Pane(true)), [1, 3]);
+        assert_eq!(view.closing_indices(CloseTabs::All), [0, 1, 2, 3]);
+        view.remove_tab(1);
+        assert_eq!(view.active.file.as_deref(), Some(Path::new("second")));
+        view.remove_tab(2);
+        assert_eq!(view.front_index(true), None);
+        assert_eq!(view.active.line, 21);
+    }
+
+    #[test]
+    fn m5_splitting_a_background_tab_preserves_the_left_editor() {
+        let mut view = ProjectView::default();
+        for name in ["first", "other", "active"] {
+            view.insert_tab(name.into(), false);
+        }
+        view.move_to_pane(1, true);
+        assert_eq!(view.front_index(false), Some(2));
+        assert_eq!(view.front_index(true), Some(1));
+        view.activate(0);
+        view.move_to_pane(2, true);
+        assert_eq!(view.front_index(false), Some(0));
+        assert_eq!(view.front_index(true), Some(2));
+    }
+
+    #[test]
+    fn m5_moving_tabs_between_panes_does_not_duplicate_or_reset_them() {
+        let mut view = ProjectView::default();
+        view.insert_tab("file".into(), false);
+        view.active.line = 18;
+        view.insert_tab("file".into(), true);
+        view.move_to_pane(0, true);
+        assert_eq!(view.front(true).unwrap().line, 18);
+        assert!(view.front(false).unwrap().change);
+        assert_eq!(view.tabs().count(), 2);
+        view.move_to_pane(0, false);
+        assert_eq!(view.front_index(true), None);
+        assert_eq!(view.active.line, 18);
+        assert_eq!(view.index_for(Path::new("file"), false), Some(0));
     }
 
     #[test]

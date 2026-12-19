@@ -530,6 +530,7 @@ fn main() {
 enum WorkspacePanelKind {
     Project,
     File,
+    RightFile,
     Commit,
     Diff,
     Log,
@@ -569,6 +570,7 @@ impl BasePanel for WorkspacePanel {
         match self.kind {
             WorkspacePanelKind::Project => "RivetProject",
             WorkspacePanelKind::File => "RivetFile",
+            WorkspacePanelKind::RightFile => "RivetRightFile",
             WorkspacePanelKind::Commit => "RivetCommit",
             WorkspacePanelKind::Diff => "RivetDiff",
             WorkspacePanelKind::Log => "RivetLog",
@@ -581,7 +583,7 @@ impl DockPanel for WorkspacePanel {
     fn title(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         match self.kind {
             WorkspacePanelKind::Project => ui::message("project"),
-            WorkspacePanelKind::File => ui::message("file"),
+            WorkspacePanelKind::File | WorkspacePanelKind::RightFile => ui::message("file"),
             WorkspacePanelKind::Commit => "Commit",
             WorkspacePanelKind::Diff => "Diff",
             WorkspacePanelKind::Log => "Log",
@@ -605,7 +607,8 @@ impl Render for WorkspacePanel {
         };
         match self.kind {
             WorkspacePanelKind::Project => root.update(cx, |root, cx| root.project_panel(cx)),
-            WorkspacePanelKind::File => root.update(cx, |root, cx| root.project_file_panel(cx)),
+            WorkspacePanelKind::File => root.update(cx, |root, cx| root.project_file_panel(false, cx)),
+            WorkspacePanelKind::RightFile => root.update(cx, |root, cx| root.project_file_panel(true, cx)),
             WorkspacePanelKind::Commit => root.update(cx, |root, cx| root.commit_pane(cx).into_any_element()),
             WorkspacePanelKind::Diff => root.update(cx, |root, cx| root.commit_diff_panel(cx).into_any_element()),
             WorkspacePanelKind::Log => root.update(cx, |root, cx| root.commit_log_panel(cx).into_any_element()),
@@ -2803,7 +2806,7 @@ impl RootView {
         }
         self.workspace_target = match surface {
             Surface::Project => Some(WorkspacePanelKind::Project),
-            Surface::ProjectFile => Some(WorkspacePanelKind::File),
+            Surface::ProjectFile => Some(self.project.file_panel()),
             Surface::CommitLog => Some(WorkspacePanelKind::Log),
             Surface::CommitDiff => Some(WorkspacePanelKind::Diff),
             Surface::Status => Some(WorkspacePanelKind::Commit),

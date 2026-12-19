@@ -206,7 +206,7 @@ impl RootView {
                     this.finder.term = state.read(cx).value().to_string();
                     this.refresh_search(cx);
                 }
-                InputEvent::PressEnter { .. } => this.choose_search(window, cx),
+                InputEvent::PressEnter { shift, .. } => this.choose_search(*shift, window, cx),
                 _ => {}
             }
         });
@@ -268,7 +268,7 @@ impl RootView {
         cx.notify();
     }
 
-    fn choose_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn choose_search(&mut self, split: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(hit) = self.finder.hits.get(self.finder.selected).cloned() else {
             return;
         };
@@ -276,7 +276,7 @@ impl RootView {
         match hit.target {
             Target::Action(surface) => self.set_surface(surface, cx),
             Target::File(path, line) => {
-                self.open_project_file(path.into(), window, cx);
+                self.open_tab_at(path.into(), false, split, window, cx);
                 self.project.active.jump = line;
             }
         }
@@ -336,6 +336,7 @@ impl RootView {
         let f = &mut self.finder;
         match k {
             "escape" => self.close_search(window, cx),
+            "enter" if reverse => self.choose_search(true, window, cx),
             "up" => f.select(f.selected.saturating_sub(1)),
             "down" => f.select(f.selected + 1),
             "pageup" => f.select(f.selected.saturating_sub(12)),
@@ -390,7 +391,7 @@ impl RootView {
                 }
                 this.finder.selected = row;
                 if event.click_count() == 2 {
-                    this.choose_search(window, cx);
+                    this.choose_search(window.modifiers().alt, window, cx);
                 } else {
                     if let Some(field) = &this.finder.field {
                         field.state.update(cx, |s, cx| s.focus(window, cx));
@@ -501,7 +502,7 @@ impl RootView {
                     .join(path)
                     .to_string_lossy()
                     .replace(std::path::MAIN_SEPARATOR, "/"),
-                tr("search.open"),
+                tr("search.right"),
             ),
             Some(Target::Action(_)) => (tr("search.actions").into(), tr("search.run")),
             None => (String::new(), ""),
@@ -585,7 +586,7 @@ impl RootView {
                             .cursor_pointer()
                             .text_color(rgb(ui::link()))
                             .child(action)
-                            .on_click(cx.listener(|this, _, window, cx| this.choose_search(window, cx))),
+                            .on_click(cx.listener(|this, _, window, cx| this.choose_search(true, window, cx))),
                     ),
             );
         div()

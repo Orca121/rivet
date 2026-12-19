@@ -82,8 +82,22 @@ impl RootView {
             guides: prefs.indent_guides,
             hard_tabs: prefs.hard_tabs,
         };
-        if let Some(editor) = &mut self.project.active.editor {
-            if let Some(line) = self.project.active.jump.take() {
+        let mut focus = false;
+        for (index, tab) in self.project.all_tabs_mut().enumerate() {
+            let created = Self::sync_file_editor(tab, options, window, cx);
+            if index == 0 && created {
+                focus = true;
+            }
+        }
+        if focus && self.surface == Surface::ProjectFile && self.preferences.is_none() && self.new_entry.is_none() && !self.finder.visible()
+        {
+            self.focus_project_editor(window, cx);
+        }
+    }
+
+    fn sync_file_editor(tab: &mut project::FileTab, options: Options, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if let Some(editor) = &mut tab.editor {
+            if let Some(line) = tab.jump.take() {
                 editor.field.update(cx, |state, cx| {
                     state.set_cursor_position(gpui::component::input::Position::new(line as u32, 0), window, cx)
                 });
@@ -99,10 +113,10 @@ impl RootView {
                 });
                 editor.options = options;
             }
-            return;
+            return false;
         }
-        let Some(document) = self.project.active.pending.take() else {
-            return;
+        let Some(document) = tab.pending.take() else {
+            return false;
         };
         let field = cx.new(|cx| {
             let mut state = EditorState::new(window, cx)
@@ -118,18 +132,28 @@ impl RootView {
             state
         });
         let changes = cx.subscribe(&field, |this, field, event: &InputEvent, cx| {
-            let Some(editor) = &mut this.project.active.editor else { return };
-            if field != editor.field {
-                return;
-            }
             match event {
                 InputEvent::Change => {
+                    let Some(editor) = this
+                        .project
+                        .all_tabs_mut()
+                        .filter_map(|t| t.editor.as_mut())
+                        .find(|e| e.field == field)
+                    else {
+                        return;
+                    };
                     editor.dirty = editor.modified(cx);
                     if !editor.dirty {
                         editor.error = None;
                     }
                 }
                 InputEvent::Focus if this.surface.workspace() && this.preferences.is_none() && this.new_entry.is_none() => {
+                    let index = this
+                        .project
+                        .tabs()
+                        .position(|t| t.editor.as_ref().is_some_and(|e| e.field == field));
+                    let Some(index) = index else { return };
+                    this.project.activate(index);
                     this.surface = Surface::ProjectFile;
                     this.log_focused = false;
                     this.input = None;
@@ -139,8 +163,12 @@ impl RootView {
             cx.notify();
         });
         let cursor = cx.observe(&field, |this, field, cx| {
-            let Some(editor) = &mut this.project.active.editor else { return };
-            if field == editor.field {
+            if let Some(editor) = this
+                .project
+                .all_tabs_mut()
+                .filter_map(|t| t.editor.as_mut())
+                .find(|e| e.field == field)
+            {
                 let point = field.read(cx).cursor_position();
                 let position = (point.line, point.character);
                 if editor.position != position {
@@ -149,13 +177,14 @@ impl RootView {
                 }
             }
         });
-        if let Some(line) = self.project.active.jump.take() {
+        if let Some(line) = tab.jump.take() {
             field.update(cx, |state, cx| {
                 state.set_cursor_position(gpui::component::input::Position::new(line as u32, 0), window, cx)
             });
         }
-        self.project.active.editor = Some(FileEditor {
-            position: (0, 0),
+        let position = field.read(cx).cursor_position();
+        tab.editor = Some(FileEditor {
+            position: (position.line, position.character),
             _cursor: cursor,
             field,
             document,
@@ -165,9 +194,7 @@ impl RootView {
             options,
             _subscription: changes,
         });
-        if self.surface == Surface::ProjectFile && self.preferences.is_none() && self.new_entry.is_none() && !self.finder.visible() {
-            self.focus_project_editor(window, cx);
-        }
+        true
     }
 
     pub(super) fn editor_dirty(&self) -> bool {
@@ -231,8 +258,8 @@ impl RootView {
         for tab in self.project.all_tabs_mut() {
             tab.confirmed = false;
         }
-        if self.panel_visible(WorkspacePanelKind::File, cx) && self.preferences.is_none() && self.new_entry.is_none() {
-            self.workspace_selected(WorkspacePanelKind::File, window, cx);
+        if self.panel_visible(self.project.file_panel(), cx) && self.preferences.is_none() && self.new_entry.is_none() {
+            self.workspace_selected(self.project.file_panel(), window, cx);
         }
         cx.notify();
     }
@@ -395,7 +422,7 @@ impl RootView {
             .into_any_element()
     }
 
-    pub(super) fn project_editor_panel(&self, editor: &FileEditor, cx: &Context<Self>) -> AnyElement {
+    pub(super) fn project_editor_panel(&self, editor: &FileEditor, right: bool, cx: &Context<Self>) -> AnyElement {
         let p = ui::palette();
         let e = ui::editor();
         let gutter = GutterStyle::default()
@@ -434,8 +461,12 @@ impl RootView {
                         .text_color(rgb(p.error))
                         .child(div().flex_1().child(msg))
                         .child(
-                            ui::button("reload-file", tr("project.reload"), false)
-                                .on_click(cx.listener(|this, _, _, cx| this.reload_project_editor(cx))),
+                            ui::button("reload-file", tr("project.reload"), false).on_click(cx.listener(move |this, _, _, cx| {
+                                if let Some(index) = this.project.front_index(right) {
+                                    this.project.activate(index);
+                                    this.reload_project_editor(cx);
+                                }
+                            })),
                         ),
                 )
             })

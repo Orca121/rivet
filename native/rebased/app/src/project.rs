@@ -24,13 +24,12 @@ pub(super) struct ProjectView {
     reveal: Option<PathBuf>,
     query: String,
     scan: Option<gpui::Task<()>>,
-    read: Option<gpui::Task<()>>,
     scroll: UniformListScrollHandle,
     tree_wheel: wheel::Wheel,
     pub(super) active: FileTab,
     pub(super) inactive: Vec<FileTab>,
     pub(super) tab_index: usize,
-    pub(super) tab_scroll: ScrollHandle,
+    pub(super) tab_scroll: [ScrollHandle; 2],
     pub(super) leave: Option<Leave>,
     return_to_diff: bool,
 }
@@ -40,6 +39,9 @@ pub(super) use tabs::CloseTabs;
 
 #[derive(Default)]
 pub(super) struct FileTab {
+    pub(super) right: bool,
+    front: bool,
+    read: Option<gpui::Task<()>>,
     pub(super) change: bool,
     pub(super) confirmed: bool,
     preview_wheel: wheel::Wheel,
@@ -279,7 +281,8 @@ impl RootView {
         } else {
             (repo, path)
         };
-        self.project.read = Some(cx.spawn(async move |owner, cx| {
+        let target = self.project.active.file.clone();
+        self.project.active.read = Some(cx.spawn(async move |owner, cx| {
             let (data, document) = cx
                 .background_executor()
                 .spawn(async move {
@@ -292,14 +295,16 @@ impl RootView {
                 })
                 .await;
             let _ = owner.update(cx, |this, cx| {
+                let Some(tab) = this.project.all_tabs_mut().find(|t| !t.change && t.file == target) else {
+                    return;
+                };
                 if let Some(Ok(Preview::Text { file, .. })) = &data {
-                    let tab = &mut this.project.active;
                     tab.line = tab.jump.take().unwrap_or(tab.line).min(file.line_count().saturating_sub(1));
                     tab.lines.scroll_to_item(tab.line, ScrollStrategy::Center);
                 }
-                this.project.active.pending = document;
-                this.project.active.content = data;
-                this.project.read = None;
+                tab.pending = document;
+                tab.content = data;
+                tab.read = None;
                 cx.notify();
             });
         }));
@@ -389,8 +394,8 @@ impl RootView {
                 cx.notify();
             }
             "escape" => {
-                let focus = if self.panel_visible(WorkspacePanelKind::File, cx) {
-                    WorkspacePanelKind::File
+                let focus = if self.panel_visible(self.project.file_panel(), cx) {
+                    self.project.file_panel()
                 } else if self.panel_visible(WorkspacePanelKind::Diff, cx) {
                     WorkspacePanelKind::Diff
                 } else {
@@ -726,36 +731,35 @@ impl RootView {
         self.project.active.content = None;
         self.project.active.diff = None;
         let root = self.git.repo_path.clone();
-        self.project.read = Some(cx.spawn(async move |owner, cx| {
+        let target = self.project.active.file.clone();
+        self.project.active.read = Some(cx.spawn(async move |owner, cx| {
             let result = cx
                 .background_executor()
                 .spawn(async move { rebased_core::worktree_unified_diff(&root, &path).map(|patch| paged_rows(&patch, 0, usize::MAX)) })
                 .await;
             let _ = owner.update(cx, |this, cx| {
+                let Some(tab) = this.project.all_tabs_mut().find(|t| t.change && t.file == target) else {
+                    return;
+                };
                 match result {
-                    Ok(page) => this.project.active.diff = Some(page),
-                    Err(reason) => this.project.active.content = Some(Err(reason)),
+                    Ok(page) => tab.diff = Some(page),
+                    Err(reason) => tab.content = Some(Err(reason)),
                 }
-                this.project.read = None;
+                tab.read = None;
                 cx.notify();
             });
         }));
         cx.notify();
     }
 
-    fn change_diff_panel(&self, page: &rebased_core::RowPage, cx: &mut Context<Self>) -> AnyElement {
+    fn change_diff_panel(&self, view: &FileTab, page: &rebased_core::RowPage, cx: &mut Context<Self>) -> AnyElement {
         let unified = self.unified_diff;
         let rows = commit_diff::rows(page, unified);
         let mut toolbar = div().flex().items_center().gap_1().h(px(m::ACTION_BAR)).px_3().flex_none().child(
-            div().flex_1().truncate().child(
-                self.project
-                    .active
-                    .file
-                    .as_deref()
-                    .unwrap_or(Path::new(""))
-                    .to_string_lossy()
-                    .into_owned(),
-            ),
+            div()
+                .flex_1()
+                .truncate()
+                .child(view.file.as_deref().unwrap_or(Path::new("")).to_string_lossy().into_owned()),
         );
         for mode in [false, true] {
             let label = if mode { "diff.unified" } else { "diff.split" };
@@ -796,7 +800,7 @@ impl RootView {
                         range.map(|i| commit_diff::render_row(&rows[i], unified)).collect::<Vec<_>>()
                     }),
                 )
-                .track_scroll(&self.project.active.lines)
+                .track_scroll(&view.lines)
                 .flex_1()
                 .min_h_0()
                 .w_full(),
@@ -804,15 +808,17 @@ impl RootView {
             .into_any_element()
     }
 
-    pub(super) fn project_file_panel(&self, cx: &mut Context<Self>) -> AnyElement {
-        if let Some(editor) = &self.project.active.editor {
-            return self.project_editor_panel(editor, cx);
+    pub(super) fn project_file_panel(&self, right: bool, cx: &mut Context<Self>) -> AnyElement {
+        let Some(view) = self.project.front(right) else {
+            return div().into_any_element();
+        };
+        if let Some(editor) = &view.editor {
+            return self.project_editor_panel(editor, right, cx);
         }
-        if let Some(page) = &self.project.active.diff {
-            return self.change_diff_panel(page, cx);
+        if let Some(page) = &view.diff {
+            return self.change_diff_panel(view, page, cx);
         }
         let p = ui::palette();
-        let view = &self.project.active;
         let container = div()
             .size_full()
             .flex()
@@ -824,7 +830,10 @@ impl RootView {
             .text_size(px(ui::body()))
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|this, _, window, cx| {
+                cx.listener(move |this, _, window, cx| {
+                    if let Some(index) = this.project.front_index(right) {
+                        this.project.activate(index);
+                    }
                     window.focus(&this.focus_handle, cx);
                     this.surface = Surface::ProjectFile;
                     this.log_focused = false;
@@ -845,7 +854,8 @@ impl RootView {
                     "project-source",
                     count,
                     cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
-                        let Some(Ok(Preview::Text { file, .. })) = &this.project.active.content else {
+                        let Some(tab) = this.project.front(right) else { return Vec::new() };
+                        let Some(Ok(Preview::Text { file, .. })) = &tab.content else {
                             return Vec::new();
                         };
                         range
@@ -864,7 +874,7 @@ impl RootView {
                                     .font_features(ui::editor_features())
                                     .text_size(px(ui::editor_size()))
                                     .text_color(rgb(e.fg))
-                                    .when(i == this.project.active.line && ui::highlight_line(), |el| el.bg(rgb(e.current)))
+                                    .when(i == tab.line && ui::highlight_line(), |el| el.bg(rgb(e.current)))
                                     .when(ui::show_numbers(), |el| {
                                         el.child(
                                             div()
@@ -873,11 +883,7 @@ impl RootView {
                                                 .pr(px(12.))
                                                 .text_right()
                                                 .bg(rgb(e.gutter))
-                                                .text_color(rgb(if i == this.project.active.line {
-                                                    e.active_number
-                                                } else {
-                                                    e.numbers
-                                                }))
+                                                .text_color(rgb(if i == tab.line { e.active_number } else { e.numbers }))
                                                 .child((i + 1).to_string()),
                                         )
                                     })

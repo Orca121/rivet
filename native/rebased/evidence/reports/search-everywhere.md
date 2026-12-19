@@ -36,5 +36,6 @@ It verified the original bytes before Save and the exact combined edit after Sav
 
 The All tab searches names and actions. Text searches file contents separately.
 The Symbols tab currently covers indexed Rust declarations. Search scopes cover tracked files.
-Non-project sources, opening in a right split and the full original action catalog remain open.
+See the [right editor group checks](search-split.md) for split behavior.
+Non-project sources and the full original action catalog remain open.
 The probe uses window messages. Physical shortcuts, IME composition, other platforms and P12 performance remain unverified.

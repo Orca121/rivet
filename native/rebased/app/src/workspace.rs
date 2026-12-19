@@ -9,6 +9,7 @@ pub(super) struct Workspace {
     _changes: gpui::Subscription,
     project: PanelId,
     file: gpui::Entity<WorkspacePanel>,
+    right_file: gpui::Entity<WorkspacePanel>,
     commit: PanelId,
     log: PanelId,
     diff: PanelId,
@@ -22,6 +23,7 @@ impl Workspace {
         match kind {
             WorkspacePanelKind::Project => self.project,
             WorkspacePanelKind::File => PanelId::from(self.file.entity_id()),
+            WorkspacePanelKind::RightFile => PanelId::from(self.right_file.entity_id()),
             WorkspacePanelKind::Commit => self.commit,
             WorkspacePanelKind::Log => self.log,
             WorkspacePanelKind::Diff => self.diff,
@@ -97,6 +99,23 @@ fn valid_layout(state: &DockAreaState) -> bool {
         Some(
             ["RivetCommit", "RivetConsole", "RivetDiff", "RivetLog", "RivetProject"]
                 | ["RivetCommit", "RivetConsole", "RivetDiff", "RivetFile", "RivetLog", "RivetProject"]
+                | [
+                    "RivetCommit",
+                    "RivetConsole",
+                    "RivetDiff",
+                    "RivetLog",
+                    "RivetProject",
+                    "RivetRightFile"
+                ]
+                | [
+                    "RivetCommit",
+                    "RivetConsole",
+                    "RivetDiff",
+                    "RivetFile",
+                    "RivetLog",
+                    "RivetProject",
+                    "RivetRightFile"
+                ]
         )
     )
 }
@@ -166,7 +185,7 @@ impl RootView {
     pub(super) fn workspace_selected(&mut self, kind: WorkspacePanelKind, window: &mut Window, cx: &mut Context<Self>) {
         match kind {
             WorkspacePanelKind::Project => self.set_surface(Surface::Project, cx),
-            WorkspacePanelKind::File => self.set_surface(Surface::ProjectFile, cx),
+            WorkspacePanelKind::File | WorkspacePanelKind::RightFile => self.set_surface(Surface::ProjectFile, cx),
             WorkspacePanelKind::Commit => self.set_surface(Surface::Status, cx),
             WorkspacePanelKind::Log => self.set_surface(Surface::CommitLog, cx),
             WorkspacePanelKind::Diff => self.set_surface(Surface::CommitDiff, cx),
@@ -175,7 +194,7 @@ impl RootView {
                 return;
             }
         }
-        if matches!(kind, WorkspacePanelKind::File) && self.focus_project_editor(window, cx) {
+        if matches!(kind, WorkspacePanelKind::File | WorkspacePanelKind::RightFile) && self.focus_project_editor(window, cx) {
             return;
         }
         window.focus(&self.focus_handle, cx);
@@ -196,7 +215,7 @@ impl RootView {
         self.workspace_target = None;
         let log = self.panel_visible(WorkspacePanelKind::Log, cx);
         self.log_focused = log;
-        self.surface = if self.panel_visible(WorkspacePanelKind::File, cx) {
+        self.surface = if self.panel_visible(self.project.file_panel(), cx) {
             Surface::ProjectFile
         } else if log {
             Surface::CommitLog
@@ -265,13 +284,46 @@ impl RootView {
             return;
         };
         let file_id = workspace.id(WorkspacePanelKind::File);
-        let open = self.project.active.file.is_some();
+        let open = self.project.front_index(false).is_some();
         if open != dock.read(cx).panel(file_id).is_some() {
             dock.update(cx, |area, cx| {
                 if open {
                     area.add_panel_view(panel_handle(workspace.file.clone()), DockPlacement::Center, None, window, cx);
                 } else {
                     area.remove_panel(workspace.file.clone(), window, cx);
+                }
+            });
+        }
+        let right_id = workspace.id(WorkspacePanelKind::RightFile);
+        let split = self.project.front_index(true).is_some();
+        if split != dock.read(cx).panel(right_id).is_some() {
+            dock.update(cx, |area, cx| {
+                if !split {
+                    area.remove_panel(workspace.right_file.clone(), window, cx);
+                    return;
+                }
+                let anchor = area.layout(DockPlacement::Center).and_then(|tree| {
+                    [file_id, workspace.log, workspace.diff].into_iter().find_map(|id| {
+                        let node = tree.find_panel_node(id)?;
+                        let PaneRef::Tabs { panels, active_ix } = tree.find_node(node)?.kind() else {
+                            return None;
+                        };
+                        Some((node, *panels.get(active_ix)?))
+                    })
+                });
+                area.add_panel_view(panel_handle(workspace.right_file.clone()), DockPlacement::Center, None, window, cx);
+                if let Some((node, previous)) = anchor {
+                    area.move_panel(
+                        right_id,
+                        gpui::component::dock::InsertTarget::Split {
+                            node,
+                            placement: gpui::component::Placement::Right,
+                            size: None,
+                        },
+                        window,
+                        cx,
+                    );
+                    area.select_panel(previous, window, cx);
                 }
             });
         }
@@ -318,6 +370,9 @@ impl RootView {
         let skin = skin.expect("dock skin");
         let weak = cx.entity().downgrade();
         let file = cx.new(|cx| WorkspacePanel::new(weak.clone(), WorkspacePanelKind::File, cx));
+        let right_file = cx.new(|cx| WorkspacePanel::new(weak.clone(), WorkspacePanelKind::RightFile, cx));
+        let restored_right = panel_handle(right_file.clone());
+        register_panel(cx, "RivetRightFile", move |_, _, _| restored_right.clone());
         let restored_file = panel_handle(file.clone());
         register_panel(cx, "RivetFile", move |_, _, _| restored_file.clone());
         let mut make = |kind| {
@@ -392,6 +447,7 @@ impl RootView {
             _changes: changes,
             project: project_id,
             file,
+            right_file,
             commit: ids.0,
             log: ids.1,
             diff: ids.2,
@@ -448,6 +504,28 @@ mod tests {
         assert_eq!(left.panel().info, PanelInfo::tabs(0));
         assert_eq!(left.panel().children[1].panel_name, "RivetProject");
         assert_eq!(restore_layout(restored.clone()), Some(restored));
+    }
+
+    #[test]
+    fn m5_split_layout_accepts_one_right_editor_with_or_without_left_files() {
+        let mut state = DockAreaState {
+            version: Some(1),
+            center: tabs(&[
+                "RivetCommit",
+                "RivetDiff",
+                "RivetLog",
+                "RivetConsole",
+                "RivetProject",
+                "RivetRightFile",
+            ]),
+            ..Default::default()
+        };
+        assert!(valid_layout(&state));
+        state.center.children.push(PanelState::new("RivetFile"));
+        let saved = serde_json::to_vec(&state).unwrap();
+        assert_eq!(restore_layout(serde_json::from_slice(&saved).unwrap()), Some(state.clone()));
+        state.center.children.push(PanelState::new("RivetRightFile"));
+        assert!(!valid_layout(&state));
     }
 
     #[test]
