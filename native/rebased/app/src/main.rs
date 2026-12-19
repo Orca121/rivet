@@ -48,6 +48,7 @@ mod log_view;
 mod log_viewport;
 use log_rows::LogTable;
 mod preferences;
+mod presentation;
 mod preview;
 mod project;
 mod project_editor;
@@ -638,6 +639,7 @@ struct RootView {
     settings_path: PathBuf,
     preferences: Option<preferences::Dialog>,
     menu: Option<shell_menu::OpenMenu>,
+    presentation: Option<presentation::Notice>,
     intentions: Option<project_editor::Intentions>,
     settings_note: Option<String>,
     import_backup: bool,
@@ -2590,6 +2592,7 @@ impl RootView {
             settings_path,
             preferences,
             menu: None,
+            presentation: None,
             intentions: None,
             log_detail_width: None,
             branch_width: 210.,
@@ -2907,6 +2910,7 @@ impl RootView {
         }
         if event.keystroke.modifiers.alt && event.keystroke.modifiers.control && event.keystroke.key == "s" {
             self.open_settings("appearance", cx);
+            self.present("settings", "Ctrl+Alt+S", cx);
             cx.stop_propagation();
             return;
         }
@@ -5787,11 +5791,13 @@ impl Render for RootView {
             .when(self.settings.preferences.show_status_bar, |root| {
                 root.child(self.shell_status_bar(cx))
             })
+            .children(self.quick_overlay(cx))
             .when_some(self.intentions.as_ref(), |root, menu| root.child(self.intentions_popup(menu, cx)))
             .when(self.finder.visible(), |root| root.child(self.search_overlay(cx)))
             .when_some(self.preferences.as_ref(), |root, p| root.child(self.settings_overlay(p, cx)))
             .when_some(self.new_entry.as_ref(), |root, p| root.child(self.project_entry_dialog(p, cx)))
-            .when(self.project.leave.is_some(), |root| root.child(self.unsaved_dialog(cx)));
+            .when(self.project.leave.is_some(), |root| root.child(self.unsaved_dialog(cx)))
+            .children(self.presentation_overlay());
         root
     }
 }

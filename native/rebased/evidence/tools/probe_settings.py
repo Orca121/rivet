@@ -196,6 +196,64 @@ def exercise(exe, out, root, mode):
                 report["compact_restore"] = True
                 continue
 
+            if mode == "--shortcuts":
+                select_page("presentation assistant", False)
+                if not iteration:
+                    pick(267, 94)
+                frame(f"presentation-{iteration}")
+                select_page("quick lists", True)
+                frame(f"quick-edit-{iteration}")
+                if not iteration:
+                    pick(333, 119)
+                    time.sleep(0.4)
+                    type_text("My workflow")
+                    pick(823, 220)
+                    pick(849, 332)
+                    pick(817, 179)
+                    frame("quick-add")
+                    pick(815, 209)
+                    frame("quick-moved")
+                    pick(849, 360)
+                    pick(817, 179)
+                    key(hwnd, 0x24)
+                    key(hwnd, 0x28)
+                    frame("quick-keyboard")
+                    key(hwnd, 0x0D)
+                    frame("quick-selected")
+                pick(669, 669)
+                time.sleep(0.6)
+                current = settings()
+                expected = dict(presentation="true", presentation_position="4", presentation_seconds="4",
+                                quick_name="My workflow", quick_actions="commit,project,log,branches,settings,bookmarks")
+                diff = {k: current.get(k) for k, v in expected.items() if current.get(k) != v}
+                if diff:
+                    raise RuntimeError(f"Shortcut preferences on pass {iteration}: {diff}")
+                if not iteration:
+                    continue
+                frame("ready")
+                click(hwnd, 59, 21)
+                frame("hamburger")
+                key(hwnd, 0x54)
+                frame("tools")
+                key(hwnd, 0x0D)
+                frame("quick-list")
+                key(hwnd, 0x28)
+                key(hwnd, 0x0D)
+                frame("action")
+                time.sleep(4.3)
+                frame("expired")
+                box = tuple(round(v * scale) for v in (620, 754, 820, 804))
+                with (Image.open(out / "quick-list.png") as base,
+                      Image.open(out / "action.png") as action, Image.open(out / "expired.png") as expired):
+                    def changed_pixels(image):
+                        change = ImageChops.difference(base.crop(box), image.crop(box)).convert("L")
+                        return sum(change.histogram()[30:])
+
+                    if changed_pixels(action) < 300 * scale**2 or changed_pixels(expired) > 20 * scale**2:
+                        raise RuntimeError("Expected a temporary action description at bottom center")
+                report.update(restart=True, options=expected, keyboard_selection=True, popup_expired=True)
+                continue
+
             if mode == "--assists":
                 pages = ["live templates", "emmet", "inlay hints", "intentions"]
                 expected = dict(live_files="*.rs", emmet_self_close="true", inlay_types="true",

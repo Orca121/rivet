@@ -21,6 +21,7 @@ macro_rules! field {
 }
 
 const FIELDS: &[Field] = &[
+    field!("quickLists", "quickName", quick_name),
     field!("live", "liveKey", live_key),
     field!("live", "liveBody", live_body),
     field!("live", "liveFiles", live_files),

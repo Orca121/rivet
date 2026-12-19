@@ -325,6 +325,11 @@ impl RootView {
                 _ => return false,
             };
             self.open_search(tab, cx);
+            if k == "a" {
+                self.present("menu.find.action", "Ctrl+Shift+A", cx);
+            } else {
+                self.present("search.files", "Ctrl+Shift+N", cx);
+            }
         } else {
             self.navigate_search(k, mods.shift, window, cx);
             return true;

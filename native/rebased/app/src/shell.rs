@@ -505,21 +505,48 @@ impl RootView {
             {
                 self.cycle_project_tab(key == "left" || mods.shift, window, cx);
             }
-            (true, false, false, "s") if self.project.active.editor.is_some() => self.save_project_editor(window, cx),
-            (false, true, false, "1") => self.toggle_project(window, cx),
-            (true, false, false, "f4") if self.panel_visible(self.project.file_panel(), cx) => self.close_project_file(window, cx),
-            (false, true, false, "0") => self.toggle_commit(window, cx),
-            (false, true, false, "9") => self.toggle_git(window, cx),
-            (false, true, false, "f12") => self.toggle_console(2, window, cx),
+            (true, false, false, "s") if self.project.active.editor.is_some() => {
+                self.save_project_editor(window, cx);
+                self.present("project.save", "Ctrl+S", cx);
+            }
+            (false, true, false, "1") => {
+                self.toggle_project(window, cx);
+                self.present("project", "Alt+1", cx);
+            }
+            (true, false, false, "f4") if self.panel_visible(self.project.file_panel(), cx) => {
+                self.close_project_file(window, cx);
+                self.present("menu.close", "Ctrl+F4", cx);
+            }
+            (false, true, false, "0") => {
+                self.toggle_commit(window, cx);
+                self.present("commit", "Alt+0", cx);
+            }
+            (false, true, false, "9") => {
+                self.toggle_git(window, cx);
+                self.present("log", "Alt+9", cx);
+            }
+            (false, true, false, "f12") => {
+                self.toggle_console(2, window, cx);
+                self.present("terminal", "Alt+F12", cx);
+            }
             (true, false, false, "f4") if self.diff_open && self.log_layout == LogLayout::EditorArea => {
                 self.diff_open = false;
                 self.workspace_selected(WorkspacePanelKind::Log, window, cx);
             }
-            (true, false, false, "k") => self.open_commit_editor(cx),
-            (true, false, true, "k") => self.review_push(cx),
+            (true, false, false, "k") => {
+                self.open_commit_editor(cx);
+                self.present("commit", "Ctrl+K", cx);
+            }
+            (true, false, true, "k") => {
+                self.review_push(cx);
+                self.present("push", "Ctrl+Shift+K", cx);
+            }
             (true, true, false, "s") => self.set_surface(Surface::Settings, cx),
             (true, false, true, "a") => self.open_search(search::Tab::Actions, cx),
-            (true, false, false, "t") => self.review_update(cx),
+            (true, false, false, "t") => {
+                self.review_update(cx);
+                self.present("menu.update", "Ctrl+T", cx);
+            }
             _ => return false,
         }
         cx.stop_propagation();

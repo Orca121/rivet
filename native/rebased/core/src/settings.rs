@@ -127,6 +127,12 @@ pub struct Preferences {
     pub control_mnemonics: bool,
     pub menu_mnemonics: bool,
     pub menu_icons: bool,
+    pub quick_name: String,
+    pub quick_actions: Vec<String>,
+    pub presentation: bool,
+    pub presentation_seconds: u8,
+    pub presentation_size: u8,
+    pub presentation_position: u8,
     pub tree_guides: bool,
     pub single_click: bool,
     pub show_hidden: bool,
@@ -230,6 +236,14 @@ impl Default for Preferences {
             control_mnemonics: true,
             menu_mnemonics: true,
             menu_icons: true,
+            quick_name: String::new(),
+            quick_actions: ["project", "commit", "log", "branches", "terminal", "settings"]
+                .map(String::from)
+                .to_vec(),
+            presentation: false,
+            presentation_seconds: 4,
+            presentation_size: 1,
+            presentation_position: 4,
             tree_guides: false,
             single_click: false,
             show_hidden: false,
@@ -344,6 +358,25 @@ impl Preferences {
             "smooth_scrolling" => self.smooth_scrolling = value.parse().unwrap_or(self.smooth_scrolling),
             "control_mnemonics" => self.control_mnemonics = value.parse().unwrap_or(self.control_mnemonics),
             "menu_mnemonics" => self.menu_mnemonics = value.parse().unwrap_or(self.menu_mnemonics),
+            "quick_name" if valid_input(value) => self.quick_name = value.to_owned(),
+            "quick_actions" => {
+                let mut actions = Vec::new();
+                for id in value.split(',').filter(|id| valid_action(id)) {
+                    if !actions.iter().any(|action| action == id) {
+                        actions.push(id.to_owned());
+                        if actions.len() == 12 {
+                            break;
+                        }
+                    }
+                }
+                self.quick_actions = actions;
+            }
+            "presentation" => self.presentation = value.parse().unwrap_or(self.presentation),
+            "presentation_seconds" => self.presentation_seconds = value.parse::<u8>().unwrap_or(self.presentation_seconds).clamp(1, 10),
+            "presentation_size" => self.presentation_size = value.parse::<u8>().ok().filter(|v| *v < 3).unwrap_or(self.presentation_size),
+            "presentation_position" => {
+                self.presentation_position = value.parse::<u8>().ok().filter(|v| *v < 6).unwrap_or(self.presentation_position)
+            }
             "menu_icons" => self.menu_icons = value.parse().unwrap_or(self.menu_icons),
             "tree_guides" => self.tree_guides = value.parse().unwrap_or(self.tree_guides),
             "single_click" => self.single_click = value.parse().unwrap_or(self.single_click),
@@ -498,6 +531,12 @@ impl Preferences {
         let _ = writeln!(text, "control_mnemonics={}", self.control_mnemonics);
         let _ = writeln!(text, "menu_mnemonics={}", self.menu_mnemonics);
         let _ = writeln!(text, "menu_icons={}", self.menu_icons);
+        let _ = writeln!(text, "quick_name={}", self.quick_name);
+        let _ = writeln!(text, "quick_actions={}", self.quick_actions.join(","));
+        let _ = writeln!(text, "presentation={}", self.presentation);
+        let _ = writeln!(text, "presentation_seconds={}", self.presentation_seconds);
+        let _ = writeln!(text, "presentation_size={}", self.presentation_size);
+        let _ = writeln!(text, "presentation_position={}", self.presentation_position);
         let _ = writeln!(text, "tree_guides={}", self.tree_guides);
         let _ = writeln!(text, "single_click={}", self.single_click);
         let _ = writeln!(text, "show_hidden={}", self.show_hidden);
@@ -585,6 +624,7 @@ impl Preferences {
                 &self.ignored_names,
                 &self.search_scope,
                 &self.template_files,
+                &self.quick_name,
                 &self.live_key,
                 &self.live_body,
                 &self.live_files,
@@ -593,7 +633,13 @@ impl Preferences {
             ]
             .iter()
             .all(|s| valid_input(s))
+            && self.quick_actions.len() <= 12
+            && self.quick_actions.iter().all(|id| valid_action(id))
     }
+}
+
+fn valid_action(id: &str) -> bool {
+    (1..=48).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_lowercase() || b == b'.')
 }
 
 fn valid_input(value: &str) -> bool {
@@ -919,6 +965,25 @@ mod tests {
         let mut bad = prefs;
         bad.preferences.ui_font = "Font\nrecent=/danger".into();
         assert!(bad.save(&std::env::temp_dir().join("rivet-must-not-exist")).is_err());
+    }
+
+    #[test]
+    fn m5_quick_actions_and_presentation_round_trip() {
+        let s = Settings::parse("quick_name=操作=1\nquick_actions=log,project,log,bad;id,settings\npresentation=true\npresentation_size=2\npresentation_seconds=9\npresentation_position=5\n");
+        assert_eq!(s.preferences.quick_actions, ["log", "project", "settings"]);
+        assert_eq!(s.preferences.quick_name, "操作=1");
+        assert!(s.preferences.presentation);
+        assert_eq!(Settings::parse(&s.render()), s);
+        let s = Settings::parse("quick_actions=\npresentation_seconds=0\npresentation_position=6\npresentation_size=3\n");
+        assert!(s.preferences.quick_actions.is_empty());
+        assert_eq!(
+            (
+                s.preferences.presentation_seconds,
+                s.preferences.presentation_position,
+                s.preferences.presentation_size
+            ),
+            (1, 4, 1)
+        );
     }
 
     #[test]

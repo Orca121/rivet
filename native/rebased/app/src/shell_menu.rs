@@ -8,6 +8,7 @@ use ui::message as tr;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Group {
     All,
+    Quick,
     File,
     Edit,
     View,
@@ -32,6 +33,7 @@ pub(super) struct OpenMenu {
 #[derive(Clone, Copy)]
 enum MenuCommand {
     Group(Group),
+    EditQuick,
     Visit(Surface),
     Save,
     Close,
@@ -99,6 +101,16 @@ impl Entry {
     }
 }
 
+pub(super) fn quick_keys() -> impl Iterator<Item = &'static str> {
+    shell::TOOLS.iter().chain(shell::GIT_PAGES).map(|(key, _)| *key).chain([
+        "terminal",
+        "settings",
+        "project.save",
+        "menu.close",
+        "menu.reload",
+    ])
+}
+
 fn next_enabled(entries: &[Entry], start: usize, backwards: bool) -> Option<usize> {
     let len = entries.len();
     (1..=len)
@@ -107,6 +119,41 @@ fn next_enabled(entries: &[Entry], start: usize, backwards: bool) -> Option<usiz
 }
 
 impl RootView {
+    pub(super) fn quick_overlay(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let menu = self.menu.filter(|m| m.group == Group::Quick)?;
+        let mut layer = div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .occlude();
+        for button in [MouseButton::Left, MouseButton::Right] {
+            layer = layer.on_mouse_down(
+                button,
+                cx.listener(|this, _, window, cx| {
+                    this.menu = None;
+                    if this.surface == Surface::ProjectFile {
+                        this.focus_project_editor(window, cx);
+                    }
+                    cx.stop_propagation();
+                    cx.notify();
+                }),
+            );
+        }
+        Some(
+            layer
+                .child(
+                    div()
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .child(self.menu_popup(menu, cx)),
+                )
+                .into_any_element(),
+        )
+    }
+
     pub(super) fn menu_mode(&self, window: &Window) -> MainMenu {
         let mode = self
             .style
@@ -137,6 +184,21 @@ impl RootView {
         };
         let mut entries = Vec::new();
         match group {
+            Group::Quick => {
+                let mut available = [Group::Tools, Group::Git, Group::File]
+                    .into_iter()
+                    .flat_map(|group| self.menu_entries(group, cx))
+                    .filter(|item| quick_keys().any(|key| key == item.key))
+                    .collect::<Vec<_>>();
+                for key in &prefs.quick_actions {
+                    if let Some(index) = available.iter().position(|e| e.key == key) {
+                        let mut entry = available.swap_remove(index);
+                        entry.divider = false;
+                        entries.push(entry);
+                    }
+                }
+                entries.push(item("quick.edit", "", C::EditQuick).divider());
+            }
             Group::File | Group::All => {
                 entries.push(item("open", "", C::Visit(Surface::Welcome)));
                 entries.push(item("project.save", "Ctrl+S", C::Save).enabled(self.editor_dirty()));
@@ -181,6 +243,7 @@ impl RootView {
             }
             Group::Git => entries.extend(shell::GIT_PAGES.iter().map(visit)),
             Group::Tools => {
+                entries.push(item("quick.list", "Ctrl+Shift+Q", C::Group(Group::Quick)));
                 entries.extend(shell::TOOLS.iter().map(visit));
                 entries.push(item("terminal", "Alt+F12", C::Terminal).enabled(self.git.session.is_some()));
             }
@@ -203,7 +266,11 @@ impl RootView {
             self.menu = None;
         }
         window.focus(&self.focus_handle, cx);
+        if !matches!(entry.command, MenuCommand::Group(_) | MenuCommand::EditQuick | MenuCommand::Exit) {
+            self.present(entry.key, entry.shortcut, cx);
+        }
         match entry.command {
+            MenuCommand::EditQuick => self.open_settings("quickLists", cx),
             MenuCommand::Group(group) => self.show_menu(group, window, cx),
             MenuCommand::Visit(Surface::Project) => self.workspace_selected(WorkspacePanelKind::Project, window, cx),
             MenuCommand::Visit(Surface::Status) => self.workspace_selected(WorkspacePanelKind::Commit, window, cx),
@@ -259,6 +326,12 @@ impl RootView {
         }
         let key = event.keystroke.key.as_str();
         let mods = event.keystroke.modifiers;
+        if mods.shift && mods.secondary(cx) && !mods.alt && key == "q" && self.input.is_none() && self.surface != Surface::Merge {
+            self.show_menu(Group::Quick, window, cx);
+            cx.stop_propagation();
+            window.prevent_default();
+            return;
+        }
         if mods.alt && !mods.secondary(cx) && !mods.shift && self.settings.preferences.menu_mnemonics {
             if let Some(&(group, _, _)) = GROUPS.iter().find(|(_, _, mnemonic)| *mnemonic == key) {
                 self.show_menu(group, window, cx);
@@ -291,6 +364,7 @@ impl RootView {
                     self.menu = Some(OpenMenu { index, ..menu });
                 }
             }
+            "left" | "right" if menu.group == Group::Quick => {}
             "left" | "right" => {
                 if key == "left" && self.menu_mode(window) == MainMenu::Hamburger {
                     self.show_menu(Group::All, window, cx);
@@ -340,6 +414,18 @@ impl RootView {
             .font_family(ui::font())
             .text_size(px(ui::body()))
             .text_color(rgb(p.fg));
+        if menu.group == Group::Quick {
+            let name = self.settings.preferences.quick_name.trim();
+            let title = if name.is_empty() { tr("quick.list") } else { name };
+            column = column.occlude().child(
+                div()
+                    .text_center()
+                    .truncate()
+                    .pb_1()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(title.to_string()),
+            );
+        }
         for (index, entry) in entries.into_iter().enumerate() {
             if entry.divider {
                 column = column.child(div().my(px(4.)).mx(px(5.)).h(px(1.)).bg(rgb(p.outline)));
@@ -390,7 +476,7 @@ impl RootView {
         let menus = if hamburger { &[(Group::All, "menu", "")][..] } else { &GROUPS[..] };
         let mut bar = div().flex().items_center().flex_none();
         for &(group, key, _) in menus {
-            let open = self.menu.filter(|m| hamburger || m.group == group);
+            let open = self.menu.filter(|m| m.group != Group::Quick && (hamburger || m.group == group));
             let label = tr(key);
             let mut trigger = shell::trigger(key, label);
             if hamburger {
@@ -416,7 +502,10 @@ impl RootView {
                 .on_open_change(cx.listener(move |this, value: &bool, window, cx| {
                     if *value {
                         this.show_menu(group, window, cx);
-                    } else if this.menu.is_some_and(|m| hamburger || m.group == group) {
+                    } else if this
+                        .menu
+                        .is_some_and(|m| m.group != Group::Quick && (hamburger || m.group == group))
+                    {
                         this.menu = None;
                         cx.notify();
                     }
@@ -431,6 +520,19 @@ impl RootView {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn m5_quick_actions_are_unique_localized_commands() {
+        let keys = quick_keys().collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(keys.len(), quick_keys().count());
+        assert!(keys.iter().all(|key| tr(key) != *key));
+        assert!(!keys.contains("exit") && !keys.contains("quick.list"));
+        assert!(Settings::default()
+            .preferences
+            .quick_actions
+            .iter()
+            .all(|key| keys.contains(key.as_str())));
+    }
+
     #[test]
     fn m5_main_menu_keyboard_skips_disabled_actions_in_both_directions() {
         let entries = [

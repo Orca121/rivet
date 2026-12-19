@@ -1,5 +1,6 @@
 //! Settings dialog with a draft, searchable tree, navigation history and live appearance.
 mod fields;
+mod shortcuts;
 use super::*;
 use rebased_core::settings::{MainMenu, ReviewState};
 use ui::metrics as m;
@@ -177,6 +178,8 @@ fn matches_query(key: &'static str, query: &str) -> bool {
         return true;
     }
     let tokens = match key {
+        "presentation" => tr("searchPresentation"),
+        "quickLists" => tr("searchQuick"),
         "live" => tr("searchLive"),
         "emmet" => tr("searchEmmet"),
         "inlay" => tr("searchInlay"),
@@ -428,6 +431,9 @@ impl RootView {
         }
     }
     pub(super) fn accept_settings(&mut self, settings: Settings, cx: &mut Context<Self>) {
+        if !settings.preferences.presentation {
+            self.presentation = None;
+        }
         if self.settings.enable_indexing != settings.enable_indexing {
             self.cancel_indexing();
             self.git.set_indexing(settings.enable_indexing);
@@ -562,6 +568,9 @@ impl RootView {
     }
     pub(super) fn settings_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let Some(d) = &mut self.preferences else { return };
+        if window.context_stack().iter().any(|context| context.contains("PopupMenu")) {
+            return;
+        }
         let key = event.keystroke.key.as_str();
         let m = event.keystroke.modifiers;
         let state = d.search.as_ref().map(|s| s.state.clone());
@@ -2035,10 +2044,13 @@ impl Dialog {
             "accessibility" => body
                 .child(row().child(visit("appearance", "appearance", cx)))
                 .child(row().child(visit("font", "font", cx))),
+            "presentation" => self.presentation_page(body, cx),
+            "quickLists" => self.quick_page(body, cx),
             "keymap" => {
                 body = body.child(heading("keyboard"));
                 for (key, shortcut) in [
                     ("showSettings", "Ctrl+Alt+S"),
+                    ("quickLists", "Ctrl+Shift+Q"),
                     ("showProject", "Alt+1"),
                     ("showCommit", "Alt+0"),
                     ("showGit", "Alt+9"),
