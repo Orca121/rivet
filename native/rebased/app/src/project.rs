@@ -335,6 +335,10 @@ impl RootView {
             self.new_project_entry(project_new::Kind::File, window, cx);
             return true;
         }
+        if self.shortcut_action(event, cx) == Some("menu.reload") {
+            self.refresh_project(cx);
+            return true;
+        }
         if key == "tab" || mods.alt {
             return false;
         }
@@ -347,10 +351,6 @@ impl RootView {
                 };
                 cx.write_to_clipboard(ClipboardItem::new_string(text.to_string_lossy().into_owned()));
             }
-            return true;
-        }
-        if mods.secondary(cx) && key == "f5" {
-            self.refresh_project(cx);
             return true;
         }
         if mods.control || mods.platform {

@@ -133,7 +133,27 @@ def exercise(exe, out, root, mode):
                 raise RuntimeError("No test window")
             user.ShowWindow(hwnd, 3)
             time.sleep(2.4)
-            scale = user.GetDpiForWindow(hwnd) / 96
+            for attempt in range(36):
+                if process.poll() is not None or window_for(process.pid) != hwnd:
+                    raise RuntimeError("The test window closed during startup")
+                if not user.IsHungAppWindow(hwnd):
+                    scale = user.GetDpiForWindow(hwnd) / 96
+                    client, outer = wintypes.RECT(), wintypes.RECT()
+                    if not user.GetClientRect(hwnd, ctypes.byref(client)):
+                        raise RuntimeError("No client area")
+                    w, h = round(1440*scale), round(852*scale)
+                    if (client.right, client.bottom) == (w,h):
+                        break
+                    if attempt >= 4 and user.IsZoomed(hwnd):
+                        user.ShowWindow(hwnd, 9)
+                    elif attempt >= 5 and user.GetWindowRect(hwnd, ctypes.byref(outer)):
+                        width = w + outer.right - outer.left - client.right
+                        height = h + outer.bottom - outer.top - client.bottom
+                        if not user.SetWindowPos(hwnd,0,0,0,width,height,0x0016):
+                            raise RuntimeError("Could not resize the test window")
+                time.sleep(0.5)
+            else:
+                raise RuntimeError("Rivet did not reach the expected window size or stopped responding")
 
             def capture_ready(path, attempts):
                 for attempt in range(attempts):
@@ -237,6 +257,119 @@ def exercise(exe, out, root, mode):
                 if changes("initial","up",preview)>150:
                     raise RuntimeError("The sample did not return to the start")
                 report.update(horizontal=horizontal,vertical=vertical,restored=True,fixed_controls=True)
+                continue
+
+            if mode == "--keymap":
+                def key_area(name, rect):
+                    x, y, w, h = rect
+                    box = (276+x,79+y,276+x+w,79+y+h)
+                    with Image.open(out/(name+".png")) as shot:
+                        return shot.crop(tuple(round(v*scale) for v in box)).convert("RGB")
+
+                def changed(first, second, rect):
+                    diff = ImageChops.difference(key_area(first,rect), key_area(second,rect))
+                    return sum(diff.convert("L").histogram()[32:])
+
+                def overrides():
+                    return sorted(line for line in config.read_text(encoding="utf8").splitlines()
+                                  if line.startswith("shortcut="))
+
+                def binding(y, vk, name):
+                    pick(345,y)
+                    key(hwnd,0x0D)
+                    frame(name+"-empty")
+                    key(hwnd,vk)
+                    frame(name+"-key")
+                    key(hwnd,0x0D)
+                    frame(name)
+
+                def project_open():
+                    layout = config.with_suffix(".editor.dock.json")
+                    if not layout.exists():
+                        return False
+                    left = json.loads(layout.read_bytes())["left_dock"]
+                    pane = left["panel"]
+                    active = pane["info"]["tabs"]["active_index"]
+                    return left["open"] and pane["children"][active]["panel_name"]=="RivetProject"
+
+                select_page("keymap",False)
+                frame("keymap-"+str(iteration))
+                expected = ["shortcut=project=F8","shortcut=settings=F7"]
+                if not iteration:
+                    pick(345,203)
+                    key(hwnd,0x0D)
+                    key(hwnd,0x4A)
+                    frame("invalid-shortcut")
+                    warning = key_area("invalid-shortcut",(228,285,444,165))
+                    if sum(n for n,(r,g,b) in warning.getcolors(500000)
+                           if r > 160 and r > g+45 and r > b+42) < 100:
+                        raise RuntimeError("Reserved single-letter shortcut did not show an error")
+                    key(hwnd,0x1B)
+                    binding(203,0x76,"settings-f7")
+                    binding(333,0x76,"conflict")
+                    key(hwnd,0x1B)
+                    frame("conflict-cancelled")
+                    prompt = (238,272,410,151)
+                    if changed("conflict-key","conflict",prompt)>120:
+                        raise RuntimeError("Enter confirmed a conflicting shortcut")
+                    if changed("conflict","conflict-cancelled",prompt)<1500:
+                        raise RuntimeError("Escape did not close the conflict prompt")
+                    report.update(invalid=True, conflict_cancel=True)
+                    binding(333,0x77,"project-f8")
+                    if overrides():
+                        raise RuntimeError("Editing wrote the pending keymap")
+                    pick(831,669)
+                    frame("applied")
+                    if overrides()!=expected:
+                        raise RuntimeError(f"Unexpected keymap {overrides()}")
+                    pick(345,333)
+                    key(hwnd,0x2E)
+                    frame("removed")
+                    pick(754,669)
+                    frame("before-project")
+                    before_open=project_open()
+                    key(hwnd,0x77)
+                    time.sleep(1)
+                    frame("project-open")
+                    if project_open()==before_open:
+                        raise RuntimeError("F8 did not toggle Project")
+                    key(hwnd,0x76)
+                    frame("settings-open")
+                    select_page("keymap",False)
+                    frame("reopened")
+                    if overrides()!=expected:
+                        raise RuntimeError("Cancel discarded the applied shortcuts")
+                    report.update(project=True,settings=True,apply=True,cancel=True)
+                else:
+                    if overrides()!=expected:
+                        raise RuntimeError("The keymap was lost on restart")
+                    pick(411,139)
+                    type_text("F8")
+                    frame("filter")
+                    key(hwnd,0x1B)
+                    frame("clear")
+                    tree = (275,221,540,282)
+                    if changed("filter","clear",tree)<1800 or changed("keymap-1","clear",tree)>120:
+                        raise RuntimeError("The shortcut filter did not narrow and restore the action list")
+                    report.update(filter=True)
+                    binding(333,0x76,"reassign")
+                    prompt = key_area("reassign", (493,390,86,86))
+                    hits = [(x,y) for y in range(prompt.height) for x in range(prompt.width)
+                            if prompt.getpixel((x,y)) == (56,113,225)]
+                    if len(hits) < 550 * scale**2:
+                        raise RuntimeError("Reassign is not enabled")
+                    x, y = (round(sum(axis) / len(hits) / scale) for axis in zip(*hits))
+                    pick(493+x,390+y)
+                    frame("reassigned")
+                    pick(831,669)
+                    if overrides()!=["shortcut=project=F7","shortcut=settings="]:
+                        raise RuntimeError(f"Reassignment did not remove the old owner {overrides()}")
+                    pick(550,101)
+                    frame("defaults")
+                    pick(669,669)
+                    if overrides():
+                        raise RuntimeError("The default keymap was not restored")
+                    report.update(restart=True,reassign=True,reset=True)
                 continue
 
             if mode == "--typography":

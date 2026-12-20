@@ -2957,12 +2957,6 @@ impl RootView {
         if self.surface == Surface::Welcome || self.welcome.pending() {
             return;
         }
-        if event.keystroke.modifiers.alt && event.keystroke.modifiers.control && event.keystroke.key == "s" {
-            self.open_settings("appearance", cx);
-            self.present("settings", "Ctrl+Alt+S", cx);
-            cx.stop_propagation();
-            return;
-        }
         if self.surface == Surface::Merge && self.git.session.is_some() {
             if event.keystroke.key == "escape" {
                 self.cancel_conflict(window, cx);
@@ -2980,11 +2974,16 @@ impl RootView {
             cx.stop_propagation();
             return;
         }
-        if log_active && self.input.is_none() && !modifiers.shift {
-            match (modifiers.secondary(cx), modifiers.alt, event.keystroke.key.as_str()) {
-                (true, false, "f") | (false, true, "f3") => self.open_log_jump(window, cx),
-                (true, false, "l") => self.focus_filter(window, cx),
-                (true, false, "f5") => self.refresh_log_action(cx),
+        if log_active && self.input.is_none() {
+            let jump = !modifiers.shift
+                && matches!(
+                    (modifiers.secondary(cx), modifiers.alt, event.keystroke.key.as_str()),
+                    (true, false, "f") | (false, true, "f3")
+                );
+            match self.shortcut_action(event, cx) {
+                Some("log.filter") => self.focus_filter(window, cx),
+                Some("menu.reload") => self.refresh_log_action(cx),
+                _ if jump => self.open_log_jump(window, cx),
                 _ => return self.handle_workspace_key(event, window, cx, log_active),
             }
             cx.stop_propagation();
@@ -5714,7 +5713,7 @@ impl Render for RootView {
                 cx.notify();
             }))
             .capture_key_down(cx.listener(|this, event, window, cx| {
-                if this.welcome_key(event, window, cx) {
+                if this.keymap_capture(event, window, cx) || this.welcome_key(event, window, cx) {
                     return;
                 }
                 if !this.intentions_key(event, window, cx) && !this.search_key(event, window, cx) {

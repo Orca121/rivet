@@ -258,11 +258,10 @@ impl RootView {
             return false;
         }
         let key = event.keystroke.key.as_str();
-        let mods = event.keystroke.modifiers;
         if key == "escape" && self.panel_visible(WorkspacePanelKind::Project, cx) {
             self.workspace_selected(WorkspacePanelKind::Project, window, cx);
             cx.stop_propagation();
-        } else if key == "f5" && mods.secondary(cx) {
+        } else if self.shortcut_action(event, cx) == Some("menu.reload") {
             self.reload_project_editor(cx);
             cx.stop_propagation();
         }
@@ -409,7 +408,7 @@ impl RootView {
         match event.keystroke.key.as_str() {
             "escape" => self.cancel_leave(window, cx),
             "enter" => self.save_project_editor(window, cx),
-            "s" if event.keystroke.modifiers.secondary(cx) => self.save_project_editor(window, cx),
+            _ if self.shortcut_action(event, cx) == Some("project.save") => self.save_project_editor(window, cx),
             _ => {}
         }
         cx.stop_propagation();

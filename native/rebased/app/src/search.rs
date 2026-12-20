@@ -323,20 +323,19 @@ impl RootView {
             self.finder.shift = None;
         }
         if !self.finder.visible() {
-            if !self.search_allowed() || !mods.secondary(cx) || !mods.shift || mods.alt {
+            if !self.search_allowed() {
                 return false;
             }
-            let tab = match k {
-                "a" => Tab::Actions,
-                "n" => Tab::Files,
+            let Some(action) = self.shortcut_action(event, cx) else {
+                return false;
+            };
+            let tab = match action {
+                "menu.find.action" => Tab::Actions,
+                "search.files" => Tab::Files,
                 _ => return false,
             };
             self.open_search(tab, cx);
-            if k == "a" {
-                self.present("menu.find.action", "Ctrl+Shift+A", cx);
-            } else {
-                self.present("search.files", "Ctrl+Shift+N", cx);
-            }
+            self.present(action, "", cx);
         } else {
             self.navigate_search(k, mods.shift, window, cx);
             return true;

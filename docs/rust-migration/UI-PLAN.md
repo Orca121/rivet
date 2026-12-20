@@ -5,7 +5,7 @@ The guide on master defines milestone gates. Keep the [M0 record](M0.md) and sub
 
 ## Direction
 
-Prioritize visual and interaction parity. Pause new feature breadth while rebuilding the workspace and Git Log.
+Implement missing features first. Preserve JetBrains visual and interaction conventions across the workspace and Git Log.
 Keep the Rust core, indexes, terminal, history adapters and existing tests.
 Continue with GPUI 0.3 through the pinned gpui-kit 0.13.0 facade.
 Use original Rebased as the reference for defaults, appearance and behavior.
@@ -13,7 +13,7 @@ Consult OpenIdea for workspace patterns and gpui-kit for reusable controls, even
 Use rust-anything where differential tests can verify a port.
 
 Separate shared UI controls, workspace state and feature views as each surface moves out of main.rs.
-Keep Git parsing in core. Keep UI colors, typography, dimensions and interaction states in shared theme definitions.
+Keep the native Git CLI for Git operations. Use gitoxide for reference only. Keep Git parsing in core. Keep UI colors, typography, dimensions and interaction states in shared theme definitions.
 Review asset licenses before inclusion.
 
 ## Work order
@@ -39,14 +39,20 @@ Treat these as hypotheses in logical pixels. Replace them with measured values f
 | Workspace and control radii | 10 and 4–6 |
 | Separator | 1 |
 
-## Review loop
+## Implementation and final M5 review
 
-1. Trace the original source and capture the original workflow first.
+Record Rivet functional checks during implementation. A Rivet-only result cannot establish parity.
+Reserve paired desktop runs for the final M5 review. Keep the original and Rust applications on isolated profiles.
+Use identical fixture contents and initial settings. Record any prerequisite where the defaults differ.
+
+1. Run the installed Rebased and the tested Rivet build. Apply the same numbered steps to both applications.
 2. Record the build, repository manifest, HEAD, Git version, screen, window dimensions, DPI, theme and selected item.
 3. Reproduce the same state in Rust. Compare alignment, spacing, colors, graph continuity, text clipping and icons.
 4. Repeat mouse and keyboard actions. Check focus, context menus, scrolling, active tab and restored layout.
-5. Save paired screenshots, observed differences, commands and test results in native/rebased/evidence.
-6. Fix discrepancies and repeat. Keep unmatched, skipped or untested cases open.
+5. For each step, check font family and size, text alignment, layout, focus, shortcuts, drag, scrolling, and settings after restart.
+6. Compare Git CLI results, HEAD, index, working files and refs. Record the expected mutations for write operations.
+7. Save paired screenshots, observed differences, commands and test results in native/rebased/evidence.
+8. Fix discrepancies and repeat. Keep unmatched, skipped or untested cases open.
 
 Start with [editor Log](../../native/rebased/evidence/screenshots/original-ui/03-log-editor.png),
 [tool window Log](../../native/rebased/evidence/screenshots/original-ui/04-log-toolwindow.png)

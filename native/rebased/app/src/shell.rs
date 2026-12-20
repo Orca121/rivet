@@ -507,59 +507,43 @@ impl RootView {
             )
     }
 
+    pub(super) fn shortcut_action(&self, event: &KeyDownEvent, cx: &App) -> Option<&'static str> {
+        let mods = event.keystroke.modifiers;
+        let text = rebased_core::keymap::chord(mods.secondary(cx), mods.alt, mods.shift, &event.keystroke.key)?;
+        self.settings.preferences.keymap.action(&text)
+    }
+
     pub(super) fn shell_shortcut(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let key = event.keystroke.key.as_str();
         let mods = event.keystroke.modifiers;
-        match (mods.secondary(cx), mods.alt, mods.shift, key) {
+        if matches!(
+            (mods.secondary(cx), mods.alt, mods.shift, key),
             (true, false, _, "tab") | (false, true, false, "left" | "right")
-                if !self.project.inactive.is_empty() && self.panel_visible(self.project.file_panel(), cx) =>
-            {
-                self.cycle_project_tab(key == "left" || mods.shift, window, cx);
-            }
-            (true, false, false, "s") if self.project.active.editor.is_some() => {
-                self.save_project_editor(window, cx);
-                self.present("project.save", "Ctrl+S", cx);
-            }
-            (false, true, false, "1") => {
-                self.toggle_project(window, cx);
-                self.present("project", "Alt+1", cx);
-            }
-            (true, false, false, "f4") if self.panel_visible(self.project.file_panel(), cx) => {
-                self.close_project_file(window, cx);
-                self.present("menu.close", "Ctrl+F4", cx);
-            }
-            (false, true, false, "0") => {
-                self.toggle_commit(window, cx);
-                self.present("commit", "Alt+0", cx);
-            }
-            (false, true, false, "9") => {
-                self.toggle_git(window, cx);
-                self.present("log", "Alt+9", cx);
-            }
-            (false, true, false, "f12") if self.settings.preferences.terminal_enabled => {
-                self.toggle_console(2, window, cx);
-                self.present("terminal", "Alt+F12", cx);
-            }
-            (true, false, false, "f4") if self.diff_open && self.log_layout == LogLayout::EditorArea => {
+        ) && !self.project.inactive.is_empty()
+            && self.panel_visible(self.project.file_panel(), cx)
+        {
+            self.cycle_project_tab(key == "left" || mods.shift, window, cx);
+            cx.stop_propagation();
+            return true;
+        }
+        let Some(id) = self.shortcut_action(event, cx) else { return false };
+        match id {
+            "project.save" if self.project.active.editor.is_some() => self.save_project_editor(window, cx),
+            "menu.close" if self.panel_visible(self.project.file_panel(), cx) => self.close_project_file(window, cx),
+            "project" => self.toggle_project(window, cx),
+            "commit" => self.toggle_commit(window, cx),
+            "log" => self.toggle_git(window, cx),
+            "terminal" if self.settings.preferences.terminal_enabled => self.toggle_console(2, window, cx),
+            "menu.close" if self.diff_open && self.log_layout == LogLayout::EditorArea => {
                 self.diff_open = false;
                 self.workspace_selected(WorkspacePanelKind::Log, window, cx);
             }
-            (true, false, false, "k") => {
-                self.open_commit_editor(cx);
-                self.present("commit", "Ctrl+K", cx);
-            }
-            (true, false, true, "k") => {
-                self.review_push(cx);
-                self.present("push", "Ctrl+Shift+K", cx);
-            }
-            (true, true, false, "s") => self.set_surface(Surface::Settings, cx),
-            (true, false, true, "a") => self.open_search(search::Tab::Actions, cx),
-            (true, false, false, "t") => {
-                self.review_update(cx);
-                self.present("menu.update", "Ctrl+T", cx);
-            }
+            "commit.editor" => self.open_commit_editor(cx),
+            "push" => self.review_push(cx),
+            "menu.update" => self.review_update(cx),
             _ => return false,
         }
+        self.present(id, "", cx);
         cx.stop_propagation();
         true
     }

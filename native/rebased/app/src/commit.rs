@@ -294,15 +294,11 @@ impl RootView {
 
     pub(super) fn commit_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let key = event.keystroke.key.as_str();
-        let mods = event.keystroke.modifiers;
         let focused = self
             .commit_editor
             .as_ref()
             .is_some_and(|editor| editor.state.read(cx).focus_handle(cx).is_focused(window));
-        if mods.alt
-            && !mods.secondary(cx)
-            && !mods.shift
-            && key == "m"
+        if self.shortcut_action(event, cx) == Some("commit.amend")
             && (focused
                 || self.surface == Surface::Status
                     && self.focus_handle.is_focused(window)
@@ -316,7 +312,7 @@ impl RootView {
         } else if key == "escape" {
             window.focus(&self.focus_handle, cx);
             cx.notify();
-        } else if (mods.alt && key == "0") || key == "tab" {
+        } else if self.shortcut_action(event, cx) == Some("commit") || key == "tab" {
             return false;
         } else {
             return true;

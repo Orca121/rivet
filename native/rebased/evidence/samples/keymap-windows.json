@@ -1,0 +1,21 @@
+{
+  "head": "d7c0638a563e6d723aad1cdb356ddfe6956700fc",
+  "dpi": 192,
+  "client": [
+    2880,
+    1704
+  ],
+  "invalid": true,
+  "conflict_cancel": true,
+  "project": true,
+  "settings": true,
+  "apply": true,
+  "cancel": true,
+  "filter": true,
+  "restart": true,
+  "reassign": true,
+  "reset": true,
+  "unchanged": true,
+  "fixture": "project-tabs/project-sample.manifest.json",
+  "release_sha256": "e6b78af16dd0504194c92a1f5c51179166ade659433a2780b035b13b69e5e7c3"
+}

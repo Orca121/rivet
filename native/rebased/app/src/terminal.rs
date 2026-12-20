@@ -178,6 +178,7 @@ pub(super) struct Terminal {
     input: SyncSender<Input>,
     parser: vt100::Parser,
     scroll_on_input: bool,
+    update_shortcut: String,
     block_cursor: bool,
     note: Option<String>,
     marked: String,
@@ -216,6 +217,7 @@ impl Terminal {
             input,
             parser: vt100::Parser::new(ROWS, COLS, usize::from(settings.terminal_scrollback)),
             scroll_on_input: settings.terminal_scroll_on_input,
+            update_shortcut: settings.keymap.shortcut("menu.update").unwrap_or_default().to_owned(),
             block_cursor: settings.terminal_block_cursor,
             note: None,
             marked: String::new(),
@@ -226,6 +228,7 @@ impl Terminal {
 
     pub(super) fn apply_preferences(&mut self, settings: &Preferences, cx: &mut Context<Self>) {
         self.scroll_on_input = settings.terminal_scroll_on_input;
+        self.update_shortcut = settings.keymap.shortcut("menu.update").unwrap_or_default().to_owned();
         self.block_cursor = settings.terminal_block_cursor;
         cx.notify();
     }
@@ -260,7 +263,9 @@ impl Terminal {
     fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let key = event.keystroke.key.as_str();
         let mods = event.keystroke.modifiers;
-        if key == "f2" || (mods.control && key == "t") {
+        if key == "f2"
+            || rebased_core::keymap::chord(mods.secondary(cx), mods.alt, mods.shift, key).as_deref() == Some(self.update_shortcut.as_str())
+        {
             return;
         }
         cx.stop_propagation();

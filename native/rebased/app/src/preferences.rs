@@ -2,6 +2,7 @@
 mod build;
 mod bundles;
 mod fields;
+mod keymap;
 mod languages;
 mod locations;
 pub(super) use languages::language_name;
@@ -216,6 +217,7 @@ fn matches_query(key: &'static str, query: &str) -> bool {
         "appearance" => tr("searchTheme"),
         "general" => tr("searchEditor"),
         "font" | "schemeFont" | "consoleFont" => tr("searchFont"),
+        "keymap" => tr("keySearch"),
         "consoleColors" => tr("searchConsoleColors"),
         "languageDefaults" => tr("searchTokenColors"),
         "schemeGeneral" => tr("searchSchemeGeneral"),
@@ -247,6 +249,7 @@ pub(super) struct Dialog {
     bundles: bundles::State,
     picker: Option<picker::Picker>,
     attributes: scheme::State,
+    shortcuts: keymap::State,
     directory: Option<locations::Editor>,
     pub(super) fields: BTreeMap<&'static str, Search>,
     pub(super) issue_delay: Option<Search>,
@@ -283,6 +286,7 @@ impl Dialog {
             bundles: Default::default(),
             picker: None,
             attributes: Default::default(),
+            shortcuts: Default::default(),
             directory: None,
             fields: BTreeMap::new(),
             issue_delay: None,
@@ -444,7 +448,12 @@ impl RootView {
     }
     fn apply_settings(&mut self, close: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(dialog) = &self.preferences else { return };
-        if dialog.picker.is_some() || dialog.directory.is_some() || dialog.bundles.active() || dialog.language_browser.override_pending() {
+        if dialog.shortcuts.active()
+            || dialog.picker.is_some()
+            || dialog.directory.is_some()
+            || dialog.bundles.active()
+            || dialog.language_browser.override_pending()
+        {
             return;
         }
         if let Some(delay) = &dialog.issue_delay {
@@ -578,6 +587,9 @@ impl RootView {
         let Some(d) = self.preferences.as_mut() else { return };
         d.os_dark = os_dark;
         d.attributes.sync(cx);
+        if d.page == "keymap" {
+            d.shortcuts.sync(window, cx);
+        }
         d.sync_fields(window, cx);
         if d.page == "plugins" && d.plugin_search.is_none() {
             let state = cx.new(|cx| InputState::new(window, cx).placeholder(tr("findPlugin")));
@@ -651,6 +663,13 @@ impl RootView {
                 _ => return,
             }
             cx.stop_propagation();
+            return;
+        }
+        if d.page == "keymap"
+            && d.shortcuts.typing(window, cx)
+            && !matches!(key, "escape" | "tab" | "enter")
+            && !(event.keystroke.modifiers.secondary(cx) && key == "f")
+        {
             return;
         }
         if self.color_list_key(event, window, cx) {
@@ -1992,20 +2011,7 @@ impl Dialog {
                 .child(row().child(visit("font", "font", cx))),
             "presentation" => self.presentation_page(body, cx),
             "quickLists" => self.quick_page(body, cx),
-            "keymap" => {
-                body = body.child(heading("keyboard"));
-                for (key, shortcut) in [
-                    ("showSettings", "Ctrl+Alt+S"),
-                    ("quickLists", "Ctrl+Shift+Q"),
-                    ("showProject", "Alt+1"),
-                    ("showCommit", "Alt+0"),
-                    ("showGit", "Alt+9"),
-                    ("showDiff", "Ctrl+D"),
-                ] {
-                    body = body.child(row().h(px(24.)).child(label(key).w(px(214.))).child(shortcut));
-                }
-                body
-            }
+            "keymap" => self.keymap_page(cx),
             page if parent(page) == Some("scheme") => self.scheme(cx),
             page if !children(page).is_empty() => {
                 for &child in children(page) {
@@ -2196,6 +2202,7 @@ impl RootView {
             .when(d.language_browser.override_pending(), |el| el.child(d.language_browser.confirm(cx)))
             .when(d.bundles.active(), |el| el.child(d.bundles.overlay(cx)))
             .when_some(d.picker.as_ref(), |el, picker| el.child(picker.overlay(cx)))
+            .when(d.shortcuts.active(), |el| el.child(d.shortcut_prompt(cx)))
             .on_mouse_move(cx.listener(|this, ev: &gpui::MouseMoveEvent, window, cx| {
                 if let Some(d) = &mut this.preferences {
                     if ev.pressed_button != Some(MouseButton::Left) {

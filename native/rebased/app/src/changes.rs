@@ -364,7 +364,7 @@ impl RootView {
             cx.notify();
             return true;
         }
-        if mods.secondary(cx) && key == "d" {
+        if self.shortcut_action(event, cx) == Some("changes.diff") {
             if let Some(node) = self.git.change_node(self.git.changes.cursor) {
                 if let Some(index) = self.git.members(&node).first().copied() {
                     self.open_change(index, window, cx);

@@ -4,7 +4,7 @@ use gpui::{AnyElement, Div, FontWeight};
 
 pub(super) struct Notice {
     key: &'static str,
-    shortcut: &'static str,
+    shortcut: String,
     _expiry: gpui::Task<()>,
 }
 
@@ -14,6 +14,7 @@ impl RootView {
         if !prefs.presentation {
             return;
         }
+        let shortcut = prefs.keymap.shortcut(key).unwrap_or(shortcut).to_owned();
         let delay = std::time::Duration::from_secs(prefs.presentation_seconds.into());
         let expiry = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(delay).await;
@@ -48,13 +49,13 @@ impl RootView {
             .when(pos % 3 == 1, |d| d.justify_center())
             .when(pos % 3 == 2, |d| d.justify_end());
         Some(
-            row.child(badge(action.key, action.shortcut, prefs.presentation_size))
+            row.child(badge(action.key, &action.shortcut, prefs.presentation_size))
                 .into_any_element(),
         )
     }
 }
 
-pub(super) fn badge(key: &'static str, shortcut: &'static str, size: u8) -> Div {
+pub(super) fn badge(key: &'static str, shortcut: &str, size: u8) -> Div {
     let p = ui::palette();
     let font = [14., 18., 24.][size.min(2) as usize];
     div()
@@ -74,6 +75,11 @@ pub(super) fn badge(key: &'static str, shortcut: &'static str, size: u8) -> Div 
         .line_height(px(font + 6.))
         .child(ui::message(key))
         .when(!shortcut.is_empty(), |d| {
-            d.child(div().font_weight(FontWeight::SEMIBOLD).text_color(rgb(ui::link())).child(shortcut))
+            d.child(
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(rgb(ui::link()))
+                    .child(shortcut.to_owned()),
+            )
         })
 }

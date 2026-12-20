@@ -61,12 +61,11 @@ impl Dialog {
                     .child(visit("keymap", "keyboard", cx)),
             )
             .child(heading("presentPreview").mt(px(14.)))
-            .child(
-                row()
-                    .py(px(12.))
-                    .justify_center()
-                    .child(presentation::badge("project", "Alt+1", o.presentation_size)),
-            )
+            .child(row().py(px(12.)).justify_center().child(presentation::badge(
+                "project",
+                o.keymap.shortcut("project").unwrap_or_default(),
+                o.presentation_size,
+            )))
     }
 
     pub(super) fn quick_page(&self, body: Div, cx: &Context<RootView>) -> Div {
@@ -140,7 +139,10 @@ impl Dialog {
                 menu
             });
         body.child(self.field("quickName"))
-            .child(note("quickOpen"))
+            .child(row().gap(px(8.)).child(note("quickOpen")).when_some(
+                self.draft.preferences.keymap.shortcut("quick.list").filter(|v| !v.is_empty()),
+                |el, text| el.child(div().text_color(rgb(p.muted)).child(format!("({text})"))),
+            ))
             .child(
                 row()
                     .gap(px(8.))

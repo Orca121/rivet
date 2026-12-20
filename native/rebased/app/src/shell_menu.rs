@@ -174,9 +174,6 @@ impl RootView {
         let prefs = &self.settings.preferences;
         let visit = |&(key, page): &(&'static str, Surface)| {
             let shortcut = match page {
-                Surface::Status => "Alt+0",
-                Surface::Project => "Alt+1",
-                Surface::CommitLog => "Alt+9",
                 Surface::Search => "Double Shift",
                 _ => "",
             };
@@ -201,10 +198,10 @@ impl RootView {
             }
             Group::File | Group::All => {
                 entries.push(item("open", "", C::Visit(Surface::Welcome)));
-                entries.push(item("project.save", "Ctrl+S", C::Save).enabled(self.editor_dirty()));
+                entries.push(item("project.save", "", C::Save).enabled(self.editor_dirty()));
                 if group == Group::File {
-                    entries.push(item("menu.reload", "Ctrl+F5", C::Reload).enabled(editable));
-                    entries.push(item("menu.close", "Ctrl+F4", C::Close).enabled(file_open));
+                    entries.push(item("menu.reload", "", C::Reload).enabled(editable));
+                    entries.push(item("menu.close", "", C::Close).enabled(file_open));
                 } else {
                     for (group, key, _) in GROUPS {
                         let mut entry = item(key, "", C::Group(group));
@@ -213,7 +210,7 @@ impl RootView {
                     }
                     entries.push(visit(&("search", Surface::Search)).divider());
                 }
-                entries.push(item("settings", "Ctrl+Alt+S", C::Visit(Surface::Settings)).divider());
+                entries.push(item("settings", "", C::Visit(Surface::Settings)).divider());
                 entries.push(item("exit", "Alt+F4", C::Exit).divider());
             }
             Group::Edit => {
@@ -237,7 +234,7 @@ impl RootView {
                 entries.push(visit(&("commit", Surface::Status)));
                 entries.push(visit(&("log", Surface::CommitLog)));
                 if prefs.terminal_enabled {
-                    entries.push(item("terminal", "Alt+F12", C::Terminal).enabled(self.git.session.is_some()));
+                    entries.push(item("terminal", "", C::Terminal).enabled(self.git.session.is_some()));
                 }
                 entries.push(item("menu.toolbar", "", C::Toolbars).checked(prefs.show_toolbars).divider());
                 entries.push(item("menu.status", "", C::StatusBar).checked(prefs.show_status_bar));
@@ -245,7 +242,7 @@ impl RootView {
             }
             Group::Git => entries.extend(shell::GIT_PAGES.iter().map(visit)),
             Group::Tools => {
-                entries.push(item("quick.list", "Ctrl+Shift+Q", C::Group(Group::Quick)));
+                entries.push(item("quick.list", "", C::Group(Group::Quick)));
                 entries.extend(
                     shell::TOOLS
                         .iter()
@@ -253,7 +250,7 @@ impl RootView {
                         .map(visit),
                 );
                 if prefs.terminal_enabled {
-                    entries.push(item("terminal", "Alt+F12", C::Terminal).enabled(self.git.session.is_some()));
+                    entries.push(item("terminal", "", C::Terminal).enabled(self.git.session.is_some()));
                 }
             }
         }
@@ -335,11 +332,27 @@ impl RootView {
         }
         let key = event.keystroke.key.as_str();
         let mods = event.keystroke.modifiers;
-        if mods.shift && mods.secondary(cx) && !mods.alt && key == "q" && self.input.is_none() && self.surface != Surface::Merge {
-            self.show_menu(Group::Quick, window, cx);
-            cx.stop_propagation();
-            window.prevent_default();
-            return;
+        let action = self.shortcut_action(event, cx);
+        if self.menu.is_none() && !window.context_stack().iter().any(|context| context.contains("PopupMenu")) {
+            if action == Some("settings") && self.surface != Surface::Welcome {
+                self.open_settings("appearance", cx);
+                self.present("settings", "", cx);
+                window.prevent_default();
+                cx.stop_propagation();
+                return;
+            }
+            if self.input.is_none() && !matches!(self.surface, Surface::Merge | Surface::Welcome) {
+                if action == Some("quick.list") {
+                    self.show_menu(Group::Quick, window, cx);
+                    cx.stop_propagation();
+                    window.prevent_default();
+                    return;
+                }
+                if matches!(action, Some("project" | "commit" | "log" | "terminal")) && self.shell_shortcut(event, window, cx) {
+                    window.prevent_default();
+                    return;
+                }
+            }
         }
         if mods.alt && !mods.secondary(cx) && !mods.shift && self.settings.preferences.menu_mnemonics {
             if let Some(&(group, _, _)) = GROUPS.iter().find(|(_, _, mnemonic)| *mnemonic == key) {
@@ -439,6 +452,13 @@ impl RootView {
             if entry.divider {
                 column = column.child(div().my(px(4.)).mx(px(5.)).h(px(1.)).bg(rgb(p.outline)));
             }
+            let shortcut = self
+                .settings
+                .preferences
+                .keymap
+                .shortcut(entry.key)
+                .unwrap_or(entry.shortcut)
+                .to_owned();
             let selected = menu.index == index && entry.enabled;
             let row = div()
                 .id(("menu-entry", index))
@@ -463,9 +483,7 @@ impl RootView {
                 .when(matches!(entry.command, MenuCommand::Group(_)), |e| {
                     e.child(ui::icon("icons/chevronRight.svg"))
                 })
-                .when(!entry.shortcut.is_empty(), |e| {
-                    e.child(div().text_color(rgb(p.muted)).child(entry.shortcut))
-                })
+                .when(!shortcut.is_empty(), |e| e.child(div().text_color(rgb(p.muted)).child(shortcut)))
                 .when(entry.enabled, |row| {
                     row.on_hover(cx.listener(move |this, inside: &bool, _, cx| {
                         if *inside && this.menu.is_some_and(|m| m.index != index) {

@@ -311,6 +311,7 @@ pub struct Preferences {
     pub control_mnemonics: bool,
     pub menu_mnemonics: bool,
     pub menu_icons: bool,
+    pub keymap: crate::keymap::Keymap,
     pub quick_name: String,
     pub quick_actions: Vec<String>,
     pub presentation: bool,
@@ -433,6 +434,7 @@ impl Default for Preferences {
             control_mnemonics: true,
             menu_mnemonics: true,
             menu_icons: true,
+            keymap: Default::default(),
             quick_name: String::new(),
             quick_actions: ["project", "commit", "log", "branches", "terminal", "settings"]
                 .map(String::from)
@@ -597,6 +599,11 @@ impl Preferences {
             "smooth_scrolling" => self.smooth_scrolling = value.parse().unwrap_or(self.smooth_scrolling),
             "control_mnemonics" => self.control_mnemonics = value.parse().unwrap_or(self.control_mnemonics),
             "menu_mnemonics" => self.menu_mnemonics = value.parse().unwrap_or(self.menu_mnemonics),
+            "shortcut" => {
+                if let Some((id, text)) = value.split_once('=') {
+                    self.keymap.assign(id, text, true);
+                }
+            }
             "quick_name" if valid_input(value) => self.quick_name = value.to_owned(),
             "quick_actions" => {
                 let mut actions = Vec::new();
@@ -846,6 +853,9 @@ impl Preferences {
         let _ = writeln!(text, "control_mnemonics={}", self.control_mnemonics);
         let _ = writeln!(text, "menu_mnemonics={}", self.menu_mnemonics);
         let _ = writeln!(text, "menu_icons={}", self.menu_icons);
+        for (id, shortcut) in self.keymap.overrides() {
+            let _ = writeln!(text, "shortcut={id}={shortcut}");
+        }
         let _ = writeln!(text, "quick_name={}", self.quick_name);
         let _ = writeln!(text, "quick_actions={}", self.quick_actions.join(","));
         let _ = writeln!(text, "presentation={}", self.presentation);
@@ -1412,6 +1422,18 @@ mod tests {
             .preferences
             .required_plugins
             .is_empty());
+    }
+
+    #[test]
+    fn m5_keymap_round_trips_swaps_disabled_and_unknown_actions() {
+        let mut settings = Settings::default();
+        let map = &mut settings.preferences.keymap;
+        assert!(map.assign("project", "Alt+9", true));
+        assert!(map.assign("log", "Alt+1", true));
+        assert!(map.assign("settings", "F11", false));
+        assert!(map.assign("quick.list", "", false));
+        let raw = settings.render() + "shortcut=unknown=F10\nshortcut=project=Alt+F4\nshortcut=log=V\n";
+        assert_eq!(Settings::parse(&raw), settings);
     }
 
     #[test]

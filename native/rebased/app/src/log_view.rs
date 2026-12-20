@@ -625,7 +625,8 @@ impl RootView {
                             window_labels(page.total, page.log_start, page.commits.len())
                         })
                         .unwrap_or_default();
-                    format!("{}  Ctrl+F5  {first}–{last} / {}", tr("refresh"), self.git.log_total)
+                    let binding = self.settings.preferences.keymap.shortcut("menu.reload").unwrap_or_default();
+                    format!("{}  {binding}  {first}–{last} / {}", tr("refresh"), self.git.log_total)
                 },
                 false,
             )
