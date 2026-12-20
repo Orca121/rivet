@@ -207,25 +207,39 @@ pub fn log_row() -> f32 {
         .max(body() + 6.)
 }
 pub fn editor_font() -> SharedString {
-    STYLE.with_borrow(|s| {
-        if s.options.editor_font.is_empty() {
-            FONT_MONO.into()
-        } else {
-            s.options.editor_font.clone().into()
-        }
-    })
+    STYLE.with_borrow(|s| s.editor_face.family.clone().into())
 }
-pub fn editor_features() -> gpui::FontFeatures {
+pub fn fixed_font(name: &str, cx: &gpui::App) -> bool {
+    let system = cx.text_system();
+    let id = system.resolve_font(&gpui::font(name.to_owned()));
+    let width = |ch| system.layout_width(id, px(16.), ch);
+    let narrow = width('i');
+    narrow > px(0.) && ['W', '0', ' '].into_iter().all(|ch| f32::from(width(ch) - narrow).abs() < 0.05)
+}
+pub fn console_face(cx: &gpui::App) -> rebased_core::settings::Typeface {
+    let mut face = STYLE.with_borrow(|s| s.console_face.clone());
+    if !fixed_font(&face.family, cx) {
+        face.family = FONT_MONO.into();
+    }
+    face
+}
+pub fn font_features(ligatures: bool) -> gpui::FontFeatures {
     use std::sync::{Arc, LazyLock};
     static FEATURES: LazyLock<[gpui::FontFeatures; 2]> =
         LazyLock::new(|| [0, 1].map(|v| gpui::FontFeatures(Arc::new(vec![("calt".into(), v), ("liga".into(), v)]))));
-    STYLE.with_borrow(|s| FEATURES[usize::from(s.options.ligatures)].clone())
+    FEATURES[usize::from(ligatures)].clone()
+}
+pub fn editor_features() -> gpui::FontFeatures {
+    STYLE.with_borrow(|s| font_features(s.editor_face.ligatures))
 }
 pub fn editor_size() -> f32 {
-    STYLE.with_borrow(|s| s.options.editor_size as f32)
+    STYLE.with_borrow(|s| s.editor_face.size as f32)
 }
 pub fn editor_height() -> f32 {
-    STYLE.with_borrow(|s| (s.options.editor_size as f32 * 1.35 * s.options.line_spacing as f32 / 10.).round())
+    STYLE.with_borrow(|s| line_height(&s.editor_face))
+}
+pub fn line_height(face: &rebased_core::settings::Typeface) -> f32 {
+    (face.size as f32 * 1.35 * face.spacing as f32 / 10.).round()
 }
 pub fn editor() -> crate::colors::Editor {
     STYLE.with_borrow(|s| s.editor)

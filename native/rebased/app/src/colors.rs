@@ -1,6 +1,6 @@
 //! Appearance values from the original Windows settings registry.
 use super::*;
-use rebased_core::settings::{Preferences, SchemeColors};
+use rebased_core::settings::{FontTarget, Preferences, SchemeColors, Typeface};
 use serde_json::Value;
 use std::sync::OnceLock;
 
@@ -242,6 +242,8 @@ pub(super) struct Style {
     pub theme: &'static str,
     pub scheme: &'static str,
     pub editor: Editor,
+    pub editor_face: Typeface,
+    pub console_face: Typeface,
     pub status: Status,
     pub console: Console,
     pub options: Preferences,
@@ -260,6 +262,8 @@ impl Style {
             theme: theme["id"].as_str().unwrap(),
             scheme,
             editor,
+            editor_face: settings.preferences.effective_face(scheme, FontTarget::Editor),
+            console_face: settings.preferences.effective_face(scheme, FontTarget::Console),
             status: Status::resolve(scheme, overrides, palette(theme, &settings.preferences)),
             console: Console::resolve(scheme, overrides, editor),
             options: settings.preferences.clone(),

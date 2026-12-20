@@ -9,6 +9,7 @@ mod picker;
 mod plugins;
 mod scheme;
 mod shortcuts;
+mod typography;
 use super::*;
 use rebased_core::settings::{MainMenu, ReviewState};
 use ui::metrics as m;
@@ -214,7 +215,7 @@ fn matches_query(key: &'static str, query: &str) -> bool {
         "gitlab" => tr("searchGitlab"),
         "appearance" => tr("searchTheme"),
         "general" => tr("searchEditor"),
-        "font" => tr("searchFont"),
+        "font" | "schemeFont" | "consoleFont" => tr("searchFont"),
         "consoleColors" => tr("searchConsoleColors"),
         "languageDefaults" => tr("searchTokenColors"),
         "schemeGeneral" => tr("searchSchemeGeneral"),
@@ -251,6 +252,8 @@ pub(super) struct Dialog {
     pub(super) issue_delay: Option<Search>,
     fonts: Vec<String>,
     fixed_fonts: Option<Vec<String>>,
+    font_scroll: ScrollHandle,
+    font_wheel: wheel::Wheel,
     tree: ScrollHandle,
     tree_wheel: wheel::Wheel,
     content_wheel: wheel::Wheel,
@@ -285,6 +288,8 @@ impl Dialog {
             issue_delay: None,
             fonts: Vec::new(),
             fixed_fonts: None,
+            font_scroll: ScrollHandle::new(),
+            font_wheel: Default::default(),
             tree: ScrollHandle::new(),
             tree_wheel: wheel::Wheel::default(),
             content_wheel: wheel::Wheel::default(),
@@ -323,6 +328,7 @@ impl Dialog {
     fn reveal(&mut self, page: &'static str) {
         self.page = page;
         self.attributes = Default::default();
+        self.font_scroll = ScrollHandle::new();
         let mut current = page;
         while let Some(group) = parent(current) {
             self.opened.insert(group);
@@ -586,20 +592,8 @@ impl RootView {
             d.fonts.sort_by_cached_key(|name| name.to_lowercase());
             d.fonts.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
         }
-        if d.fixed_fonts.is_none() && d.draft.preferences.monospaced && matches!(d.page, "font" | "schemeFont" | "consoleFont") {
-            let system = cx.text_system();
-            d.fixed_fonts = Some(
-                d.fonts
-                    .iter()
-                    .filter(|name| {
-                        let id = system.resolve_font(&gpui::font((*name).clone()));
-                        let width = |ch| system.layout_width(id, px(16.), ch);
-                        let narrow = width('i');
-                        narrow > px(0.) && ['W', '0', ' '].into_iter().all(|ch| (f32::from(width(ch) - narrow)).abs() < 0.05)
-                    })
-                    .cloned()
-                    .collect(),
-            );
+        if d.fixed_fonts.is_none() && d.needs_fixed_fonts() {
+            d.fixed_fonts = Some(d.fonts.iter().filter(|name| ui::fixed_font(name, cx)).cloned().collect());
         }
         if d.page == "log" && d.issue_delay.is_none() {
             let value = d.draft.preferences.log_issue_delay.to_string();
@@ -867,7 +861,7 @@ fn visit(key: &'static str, caption: &'static str, cx: &Context<RootView>) -> im
             cx.notify();
         }))
 }
-fn check(key: &'static str, checked: bool, set: fn(&mut Settings, bool), cx: &Context<RootView>) -> AnyElement {
+fn check(key: &'static str, checked: bool, set: impl Fn(&mut Settings, bool) + 'static, cx: &Context<RootView>) -> AnyElement {
     row()
         .id(SharedString::from(format!("setting-{}", key)))
         .gap(px(8.))
@@ -886,6 +880,7 @@ fn check(key: &'static str, checked: bool, set: fn(&mut Settings, bool), cx: &Co
         .into_any_element()
 }
 type SetChoice = fn(&mut Settings, &str);
+type ChoiceHandler = std::rc::Rc<dyn Fn(&mut Settings, &str)>;
 struct Choice {
     key: &'static str,
     value: String,
@@ -893,10 +888,16 @@ struct Choice {
     width: f32,
     disabled: bool,
     default: bool,
-    set: SetChoice,
+    set: ChoiceHandler,
 }
 impl Choice {
-    fn new(key: &'static str, value: impl ToString, width: f32, items: impl IntoIterator<Item = impl ToString>, set: SetChoice) -> Self {
+    fn new(
+        key: &'static str,
+        value: impl ToString,
+        width: f32,
+        items: impl IntoIterator<Item = impl ToString>,
+        set: impl Fn(&mut Settings, &str) + 'static,
+    ) -> Self {
         Self {
             key,
             value: value.to_string(),
@@ -904,7 +905,7 @@ impl Choice {
             width,
             disabled: false,
             default: false,
-            set,
+            set: std::rc::Rc::new(set),
         }
     }
     fn disabled(mut self, b: bool) -> Self {
@@ -965,7 +966,7 @@ impl Choice {
                     let owner = root.clone();
                     let label = name.clone();
                     let selected = if self.default { name == tr("themeDefault") } else { *name == value };
-                    let set = self.set;
+                    let set = self.set.clone();
                     menu = menu.item(Item::new(label.clone()).checked(selected).on_click(move |_, window, cx| {
                         let _ = owner.update(cx, |this, cx| {
                             if let Some(d) = &mut this.preferences {
@@ -1431,110 +1432,6 @@ impl Dialog {
             );
         }
         preview
-    }
-    fn font_page(&self, cx: &Context<RootView>) -> Div {
-        let o = &self.draft.preferences;
-        let fonts = if o.monospaced {
-            self.fixed_fonts.as_ref().unwrap_or(&self.fonts)
-        } else {
-            &self.fonts
-        };
-        let settings = column()
-            .w(px(354.))
-            .flex_none()
-            .px(px(10.))
-            .pt(px(11.))
-            .gap(px(12.))
-            .child(
-                row().gap(px(6.)).child(label("fontLabel")).child(
-                    Choice::new("fontLabel", &o.editor_font, 296., fonts, |s, v| {
-                        s.preferences.editor_font = v.into()
-                    })
-                    .render(cx),
-                ),
-            )
-            .child(
-                row()
-                    .gap(px(7.))
-                    .child(label("size"))
-                    .child(
-                        Choice::new(
-                            "editor-size",
-                            format!("{}.0", o.editor_size),
-                            80.,
-                            (8..=36).map(|v| format!("{v}.0")),
-                            |s, v| s.preferences.editor_size = v.trim_end_matches(".0").parse().unwrap_or(13),
-                        )
-                        .render(cx),
-                    )
-                    .child(label("spacing").ml(px(9.)))
-                    .child(
-                        Choice::new(
-                            "spacing",
-                            format!("{:.1}", o.line_spacing as f32 / 10.),
-                            74.,
-                            (8..=24).map(|v| format!("{:.1}", v as f32 / 10.)),
-                            |s, v| s.preferences.line_spacing = (v.parse::<f32>().unwrap_or(1.2) * 10.).round() as u8,
-                        )
-                        .render(cx),
-                    ),
-            )
-            .child(check("monospaced", o.monospaced, |s, v| s.preferences.monospaced = v, cx))
-            .child(check("ligatures", o.ligatures, |s, v| s.preferences.ligatures = v, cx))
-            .child(row().gap_1().child(note("readerHint")).child(visit("reader", "reader", cx)))
-            .child(heading("typography").mt(px(40.)))
-            .child(
-                row().gap_2().child(label("tabs")).child(
-                    Choice::new("tabs", o.tab_size, 62., 1..=8, |s, v| {
-                        s.preferences.tab_size = v.parse().unwrap_or(4)
-                    })
-                    .render(cx),
-                ),
-            )
-            .child(row().child(
-                ui::button("restore-font", tr("restore"), false).on_click(cx.listener(|this, _, _, cx| {
-                    if let Some(d) = &mut this.preferences {
-                        let o = &mut d.draft.preferences;
-                        o.editor_font = ui::FONT_MONO.into();
-                        o.editor_size = 13;
-                        o.line_spacing = 12;
-                        o.tab_size = 4;
-                        o.ligatures = false;
-                        o.monospaced = false;
-                        o.hard_tabs = false;
-                    }
-                    cx.notify();
-                })),
-            ));
-        let e = ui::editor();
-        let mut preview = column()
-            .flex_1()
-            .min_w_0()
-            .bg(rgb(e.bg))
-            .text_color(rgb(e.fg))
-            .font_family(ui::editor_font())
-            .font_features(ui::editor_features())
-            .text_size(px(ui::editor_size()))
-            .border_l_1()
-            .border_color(rgb(ui::border()))
-            .overflow_hidden()
-            .pb_2();
-        for (i, text) in tr("fontSample").split('|').enumerate() {
-            preview = preview.child(
-                row()
-                    .pl(px(12.))
-                    .h(px(ui::editor_height()))
-                    .when(i == 0, |el| el.bg(rgb(e.current)))
-                    .when((16..=20).contains(&i), |el| el.font_weight(FontWeight::BOLD))
-                    .child(text),
-            );
-        }
-        row()
-            .items_start()
-            .border_t_1()
-            .border_color(rgb(ui::border()))
-            .child(settings)
-            .child(preview)
     }
     fn commit(&self, cx: &Context<RootView>) -> Div {
         let o = &self.draft.preferences;

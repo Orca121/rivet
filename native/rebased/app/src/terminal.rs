@@ -16,8 +16,35 @@ use rebased_core::settings::Preferences;
 
 const ROWS: u16 = 6;
 const COLS: u16 = 100;
-const LINE: f32 = 16.;
-const CELL: f32 = 7.2;
+#[derive(Clone, Copy)]
+struct Grid {
+    line: f32,
+    cell: f32,
+}
+impl Grid {
+    fn measure(face: &rebased_core::settings::Typeface, cx: &App) -> Self {
+        let system = cx.text_system();
+        let font = system.resolve_font(&gpui::font(face.family.clone()));
+        let width = f32::from(system.layout_width(font, px(face.size as f32), '0'));
+        Self {
+            line: ui::line_height(face),
+            cell: width.max(1.),
+        }
+    }
+    fn dimensions(self, bounds: Bounds<Pixels>) -> (u16, u16) {
+        (
+            (f32::from(bounds.size.height) / self.line).floor().clamp(1., 150.) as u16,
+            (f32::from(bounds.size.width) / self.cell).floor().clamp(10., 400.) as u16,
+        )
+    }
+
+    fn cursor(self, bounds: Bounds<Pixels>, row: u16, col: u16) -> Bounds<Pixels> {
+        Bounds::new(
+            bounds.origin + point(px(col as f32 * self.cell), px(row as f32 * self.line)),
+            size(px(self.cell), px(self.line)),
+        )
+    }
+}
 
 enum Input {
     Bytes(Vec<u8>),
@@ -146,6 +173,7 @@ fn run(path: &Path, powershell: bool, commands: mpsc::Receiver<Input>, events: &
 }
 
 pub(super) struct Terminal {
+    grid: Grid,
     focus: FocusHandle,
     input: SyncSender<Input>,
     parser: vt100::Parser,
@@ -183,6 +211,7 @@ impl Terminal {
             }
         });
         Self {
+            grid: Grid::measure(&ui::console_face(cx), cx),
             focus: cx.focus_handle(),
             input,
             parser: vt100::Parser::new(ROWS, COLS, usize::from(settings.terminal_scrollback)),
@@ -215,8 +244,7 @@ impl Terminal {
     }
 
     fn resize(&mut self, bounds: Bounds<Pixels>, cx: &mut Context<Self>) {
-        let rows = (f32::from(bounds.size.height) / LINE).floor().clamp(1., 150.) as u16;
-        let cols = (f32::from(bounds.size.width) / CELL).floor().clamp(10., 400.) as u16;
+        let (rows, cols) = self.grid.dimensions(bounds);
         if self.parser.screen().size() != (rows, cols) && self.input.try_send(Input::Resize(rows, cols)).is_ok() {
             self.parser.screen_mut().set_size(rows, cols);
             cx.notify();
@@ -360,13 +388,16 @@ impl Render for Terminal {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let entity = cx.entity();
         let focus = self.focus.clone();
+        let face = ui::console_face(cx);
+        let grid = Grid::measure(&face, cx);
+        self.grid = grid;
         let screen = self.parser.screen();
         let (row, col) = screen.cursor_position();
         let colors = ui::console();
         let lines = (0..screen.size().0).map(|row| {
             let runs = styled_row(screen, row, colors);
             div()
-                .h(px(LINE))
+                .h(px(grid.line))
                 .flex()
                 .flex_row()
                 .flex_none()
@@ -375,8 +406,8 @@ impl Render for Terminal {
                     let style = run.style;
                     div()
                         .flex_none()
-                        .h(px(LINE))
-                        .w(px(f32::from(run.cells) * CELL))
+                        .h(px(grid.line))
+                        .w(px(f32::from(run.cells) * grid.cell))
                         .text_color(rgb(style.fg))
                         .bg(rgb(style.bg))
                         .when(style.bold, |d| d.font_weight(gpui::FontWeight::BOLD))
@@ -390,14 +421,15 @@ impl Render for Terminal {
             .size_full()
             .overflow_hidden()
             .track_focus(&self.focus)
-            .font_family(ui::FONT_MONO)
-            .text_size(px(12.))
-            .line_height(px(LINE))
+            .font_family(face.family)
+            .font_features(ui::font_features(face.ligatures))
+            .text_size(px(face.size as f32))
+            .line_height(px(grid.line))
             .text_color(rgb(colors.fg))
             .bg(rgb(colors.bg))
             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| window.focus(&this.focus, cx)))
-            .on_scroll(cx.listener(|this, e: &ScrollEvent, _, cx| {
-                let lines = f32::from(e.delta.pixel_delta(px(LINE)).y) / LINE;
+            .on_scroll(cx.listener(move |this, e: &ScrollEvent, _, cx| {
+                let lines = f32::from(e.delta.pixel_delta(px(grid.line)).y) / grid.line;
                 this.scroll(if lines > 0. { lines.ceil() } else { lines.floor() } as isize, cx);
                 cx.stop_propagation();
             }))
@@ -409,11 +441,11 @@ impl Render for Terminal {
                     view.child(
                         div()
                             .absolute()
-                            .left(px(col as f32 * CELL))
-                            .top(px(row as f32 * LINE))
-                            .h(px(LINE))
+                            .left(px(col as f32 * grid.cell))
+                            .top(px(row as f32 * grid.line))
+                            .h(px(grid.line))
                             .when(self.block_cursor && self.marked.is_empty(), |cursor| {
-                                cursor.w(px(CELL)).bg(gpui::rgba((colors.fg << 8) | 0x88))
+                                cursor.w(px(grid.cell)).bg(gpui::rgba((colors.fg << 8) | 0x88))
                             })
                             .when(!self.block_cursor || !self.marked.is_empty(), |cursor| {
                                 cursor.border_l_1().border_color(rgb(colors.fg))
@@ -439,9 +471,7 @@ impl Render for Terminal {
                     move |bounds, _, window, cx| {
                         window.handle_input(&focus, ElementInputHandler::new(bounds, entity.clone()), cx);
                         let size = entity.read(cx).parser.screen().size();
-                        let rows = (f32::from(bounds.size.height) / LINE).floor().clamp(1., 150.) as u16;
-                        let cols = (f32::from(bounds.size.width) / CELL).floor().clamp(10., 400.) as u16;
-                        if size != (rows, cols) {
+                        if size != grid.dimensions(bounds) {
                             window.on_next_frame(move |_, cx| entity.update(cx, |this, cx| this.resize(bounds, cx)));
                         }
                     },
@@ -512,10 +542,7 @@ impl EntityInputHandler for Terminal {
         _: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
         let (row, col) = self.parser.screen().cursor_position();
-        Some(Bounds::new(
-            bounds.origin + point(px(col as f32 * CELL), px(row as f32 * LINE)),
-            size(px(CELL), px(LINE)),
-        ))
+        Some(self.grid.cursor(bounds, row, col))
     }
 
     fn character_index_for_point(&mut self, _: Point<Pixels>, _: &mut Window, _: &mut Context<Self>) -> Option<usize> {
@@ -526,6 +553,18 @@ impl EntityInputHandler for Terminal {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn m5_grid_geometry_drives_terminal_resize_and_input_method_placement() {
+        let small = Grid { line: 16., cell: 7.5 };
+        let large = Grid { line: 24., cell: 11.25 };
+        let panel = Bounds::new(point(px(4.), px(20.)), size(px(825.), px(400.)));
+        assert_eq!(small.dimensions(panel), (25, 110));
+        assert_eq!(large.dimensions(panel), (16, 73));
+        let cursor = large.cursor(panel, 2, 8);
+        assert_eq!(cursor.origin, point(px(94.), px(68.)));
+        assert_eq!(cursor.size, size(px(11.25), px(24.)));
+    }
 
     #[test]
     fn m5_render_ansi_runs_keep_wide_cells_and_blank_backgrounds() {

@@ -361,10 +361,10 @@ impl Dialog {
                 .child(self.attribute_controls(item, cx)),
         )
         .child(heading("preview").mt(px(12.)).mb(px(6.)))
-        .child(self.attribute_preview(&items))
+        .child(self.attribute_preview(&items, cx))
     }
 
-    fn attribute_preview(&self, items: &[Attribute]) -> Div {
+    fn attribute_preview(&self, items: &[Attribute], cx: &App) -> Div {
         let e = ui::editor();
         let mut preview = column()
             .w_full()
@@ -381,7 +381,12 @@ impl Dialog {
         match self.page {
             "consoleColors" => {
                 let c = ui::console();
+                let face = ui::console_face(cx);
                 preview = preview
+                    .font_family(face.family.clone())
+                    .text_size(px(face.size as f32))
+                    .line_height(px(ui::line_height(&face)))
+                    .font_features(ui::font_features(face.ligatures))
                     .bg(rgb(c.bg))
                     .text_color(rgb(c.fg))
                     .px(px(12.))

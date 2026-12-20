@@ -197,12 +197,100 @@ impl SchemeColors {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FontTarget {
+    Editor,
+    Console,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Typeface {
+    pub family: String,
+    pub size: u8,
+    pub spacing: u8,
+    pub ligatures: bool,
+    pub monospaced: bool,
+}
+
+impl Typeface {
+    fn valid(&self) -> bool {
+        valid_name(&self.family) && !self.family.trim().is_empty() && (8..=36).contains(&self.size) && (8..=24).contains(&self.spacing)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FontOverride {
+    pub enabled: bool,
+    pub face: Typeface,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct SchemeFonts {
+    editor: BTreeMap<String, FontOverride>,
+    console: BTreeMap<String, FontOverride>,
+}
+
+impl SchemeFonts {
+    pub fn get(&self, scheme: &str, target: FontTarget) -> Option<&FontOverride> {
+        match target {
+            FontTarget::Editor => self.editor.get(scheme),
+            FontTarget::Console => self.console.get(scheme),
+        }
+    }
+
+    pub fn set(&mut self, scheme: &str, target: FontTarget, record: Option<FontOverride>) -> bool {
+        if scheme.is_empty() || scheme.trim() != scheme || scheme.contains('=') || !valid_name(scheme) {
+            return false;
+        }
+        let map = match target {
+            FontTarget::Editor => &mut self.editor,
+            FontTarget::Console => &mut self.console,
+        };
+        if let Some(record) = record {
+            if !record.face.valid() || (map.len() >= 32 && !map.contains_key(scheme)) {
+                return false;
+            }
+            map.insert(scheme.to_owned(), record);
+        } else {
+            map.remove(scheme);
+        }
+        true
+    }
+
+    fn parse(&mut self, target: FontTarget, text: &str) -> Option<()> {
+        let mut fields = text.splitn(7, '=');
+        let enabled = fields.next()?.parse().ok()?;
+        let size = fields.next()?.parse().ok()?;
+        let spacing = fields.next()?.parse().ok()?;
+        let ligatures = fields.next()?.parse().ok()?;
+        let monospaced = fields.next()?.parse().ok()?;
+        let scheme = fields.next()?;
+        let family = fields.next()?.to_owned();
+        self.set(
+            scheme,
+            target,
+            Some(FontOverride {
+                enabled,
+                face: Typeface {
+                    family,
+                    size,
+                    spacing,
+                    ligatures,
+                    monospaced,
+                },
+            }),
+        )
+        .then_some(())
+    }
+}
+
 /// Display and workspace preferences. Empty names select the current theme defaults.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Preferences {
     pub theme_id: String,
     pub color_scheme: String,
     pub scheme_colors: SchemeColors,
+    pub scheme_fonts: SchemeFonts,
     pub main_menu: MainMenu,
     pub ui_font: String,
     pub editor_font: String,
@@ -324,6 +412,7 @@ impl Default for Preferences {
             theme_id: "".into(),
             color_scheme: "".into(),
             scheme_colors: SchemeColors::default(),
+            scheme_fonts: Default::default(),
             main_menu: MainMenu::default(),
             ui_font: "".into(),
             editor_font: "JetBrains Mono".into(),
@@ -445,6 +534,30 @@ impl Default for Preferences {
 }
 
 impl Preferences {
+    pub fn default_face(&self) -> Typeface {
+        Typeface {
+            family: if self.editor_font.is_empty() {
+                "JetBrains Mono".into()
+            } else {
+                self.editor_font.clone()
+            },
+            size: self.editor_size,
+            spacing: self.line_spacing,
+            ligatures: self.ligatures,
+            monospaced: self.monospaced,
+        }
+    }
+
+    pub fn effective_face(&self, scheme: &str, target: FontTarget) -> Typeface {
+        if let Some(record) = self.scheme_fonts.get(scheme, target).filter(|v| v.enabled) {
+            return record.face.clone();
+        }
+        match target {
+            FontTarget::Editor => self.default_face(),
+            FontTarget::Console => self.effective_face(scheme, FontTarget::Editor),
+        }
+    }
+
     pub fn file_masks(&self) -> crate::file_masks::FileMasks {
         crate::file_masks::FileMasks::new(&self.ignored_names, &self.search_scope)
     }
@@ -459,6 +572,12 @@ impl Preferences {
             "theme_id" if valid_name(value) => self.theme_id = value.to_owned(),
             "color_scheme" if valid_name(value) => self.color_scheme = value.to_owned(),
             "scheme_rgb" => self.scheme_colors.parse(value),
+            "scheme_font" => {
+                self.scheme_fonts.parse(FontTarget::Editor, value);
+            }
+            "console_font" => {
+                self.scheme_fonts.parse(FontTarget::Console, value);
+            }
             "main_menu" => self.main_menu = MainMenu::parse(value).unwrap_or_default(),
             "ui_font" if valid_name(value) => self.ui_font = value.to_owned(),
             "editor_font" if valid_name(value) => self.editor_font = value.to_owned(),
@@ -689,6 +808,19 @@ impl Preferences {
         use std::fmt::Write;
         let _ = writeln!(text, "theme_id={}", self.theme_id);
         let _ = writeln!(text, "color_scheme={}", self.color_scheme);
+        for (key, map) in [
+            ("scheme_font", &self.scheme_fonts.editor),
+            ("console_font", &self.scheme_fonts.console),
+        ] {
+            for (scheme, record) in map {
+                let f = &record.face;
+                let _ = writeln!(
+                    text,
+                    "{key}={}={}={}={}={}={scheme}={}",
+                    record.enabled, f.size, f.spacing, f.ligatures, f.monospaced, f.family
+                );
+            }
+        }
         for (scheme, attributes) in &self.scheme_colors.0 {
             for (key, rgb) in attributes {
                 let _ = writeln!(text, "scheme_rgb={key}={rgb:06X}={scheme}");
@@ -1339,6 +1471,68 @@ mod tests {
         assert!(!colors.modified("Islands Dark"));
         colors.remove("Light", "html.tag");
         assert_eq!(settings, Settings::default());
+    }
+
+    #[test]
+    fn m5_console_and_scheme_fonts_inherit_without_overwriting_defaults() {
+        let mut settings = Settings::default();
+        let name = "Islands Dark";
+        let p = &mut settings.preferences;
+        let base = p.default_face();
+        let editor = Typeface {
+            family: "Iosevka".into(),
+            size: 19,
+            spacing: 14,
+            ..base.clone()
+        };
+        let terminal = Typeface {
+            family: "Consolas".into(),
+            size: 12,
+            spacing: 10,
+            ligatures: true,
+            monospaced: true,
+        };
+        assert!(p.scheme_fonts.set(
+            name,
+            FontTarget::Editor,
+            Some(FontOverride {
+                enabled: true,
+                face: editor.clone()
+            })
+        ));
+        assert_eq!(p.effective_face(name, FontTarget::Console), editor);
+        assert!(p.scheme_fonts.set(
+            name,
+            FontTarget::Console,
+            Some(FontOverride {
+                enabled: true,
+                face: terminal.clone()
+            })
+        ));
+        assert_eq!(p.effective_face(name, FontTarget::Console), terminal);
+        assert_eq!(p.effective_face(name, FontTarget::Editor), editor);
+        assert_eq!(p.effective_face("Light", FontTarget::Console), base);
+        assert_eq!(Settings::parse(&settings.render()), settings);
+        let p = &mut settings.preferences;
+        assert!(p.scheme_fonts.set(
+            name,
+            FontTarget::Console,
+            Some(FontOverride {
+                enabled: false,
+                face: terminal.clone()
+            })
+        ));
+        assert_eq!(p.effective_face(name, FontTarget::Console), editor);
+        assert_eq!(p.scheme_fonts.get(name, FontTarget::Console).unwrap().face, terminal);
+        assert_eq!(Settings::parse(&settings.render()), settings);
+        for invalid in [
+            "console_font=true=0=12=true=false=Dark=Mono",
+            "scheme_font=true=13=255=false=false=Dark=Mono",
+            "console_font=true=12=12=fake=false=Dark=Mono",
+            "scheme_font=true=12=12=true=false==Mono",
+        ] {
+            assert_eq!(Settings::parse(invalid), Settings::default());
+        }
     }
 
     #[test]

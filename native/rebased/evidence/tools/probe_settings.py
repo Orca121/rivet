@@ -1,5 +1,6 @@
 """Exercise appearance previews and settings transactions in an isolated Windows profile."""
 import ctypes
+from ctypes import wintypes
 import json
 import os
 from pathlib import Path
@@ -61,6 +62,16 @@ def exercise(exe, out, root, mode):
         git("tag", "v1.0")
         git("branch", "release")
         head = git("rev-parse", "HEAD").decode().strip()
+    if mode == "--font-scroll":
+        with config.open("a") as file:
+            file.write("scheme_font=true=20=12=false=false=Islands Dark=JetBrains Mono\n")
+    if mode == "--typography":
+        sample = repo / "sample.rs"
+        original = b'pub fn greet() {}\npub fn build() {}\npub fn main() {}\n'
+        sample.write_bytes(original)
+        with config.open("a") as file:
+            file.write("scheme_rgb=console.background=223355=Islands Dark\n")
+            file.write("scheme_rgb=console.foreground=E3E5F7=Islands Dark\n")
     if mode == "--colors":
         sample = repo / "sample.rs"
         original = b'pub fn greet() { let answer = 42; let msg = "Hi"; }\nfn main() { let value = true; }\n'
@@ -109,7 +120,7 @@ def exercise(exe, out, root, mode):
     def settings():
         return dict(line.split("=", 1) for line in config.read_text(encoding="utf-8").splitlines() if "=" in line)
 
-    for iteration in range(1 if mode == "--layout" else 2):
+    for iteration in range(1 if mode in ("--layout", "--font-scroll") else 2):
         process = subprocess.Popen([exe, repo], env=env)
         hwnd = None
         try:
@@ -124,20 +135,25 @@ def exercise(exe, out, root, mode):
             time.sleep(2.4)
             scale = user.GetDpiForWindow(hwnd) / 96
 
-            def frame(name):
-                if window_for(process.pid) != hwnd or user.IsHungAppWindow(hwnd):
-                    raise RuntimeError("Window stopped responding")
-                for attempt in range(4):
+            def capture_ready(path, attempts):
+                for attempt in range(attempts):
+                    if window_for(process.pid) != hwnd or user.IsHungAppWindow(hwnd):
+                        raise RuntimeError("Window stopped responding")
                     try:
-                        capture(hwnd, out / (name + ".png"), process.pid)
-                        break
-                    except (subprocess.CalledProcessError, RuntimeError):
-                        if attempt == 3 or window_for(process.pid) != hwnd:
+                        capture(hwnd, path, process.pid)
+                        return
+                    except (subprocess.CalledProcessError, subprocess.TimeoutExpired, RuntimeError):
+                        if attempt + 1 == attempts or window_for(process.pid) != hwnd:
                             raise
                         if user.IsIconic(hwnd):
                             user.ShowWindow(hwnd, 4)
                         user.InvalidateRect(hwnd, None, False)
-                        time.sleep(0.4)
+                        time.sleep(min(0.4 * (attempt + 1), 1.5))
+
+            capture_ready(out / f"ready-{iteration}.png", 8)
+
+            def frame(name):
+                capture_ready(out / (name + ".png"), 4)
                 with Image.open(out / (name + ".png")) as im:
                     if im.size != (1440 * scale, 852 * scale):
                         raise RuntimeError("Expected 1440 x 852 logical pixels")
@@ -182,6 +198,122 @@ def exercise(exe, out, root, mode):
                 click(hwnd, 138, 220, twice=True)
                 user.PostMessageW(hwnd, 0x200, 0, round(710*scale) | (round(461*scale) << 16))
                 time.sleep(0.8)
+
+            if mode == "--font-scroll":
+                select_page("color scheme font", False)
+                pos = wintypes.POINT(round(975*scale), round(384*scale))
+                user.PostMessageW(hwnd,0x200,0,pos.x | (pos.y<<16))
+                if not user.ClientToScreen(hwnd, ctypes.byref(pos)):
+                    raise RuntimeError("No preview area")
+                def scroll(axis, ticks):
+                    for _ in range(abs(ticks)):
+                        amount = 120 if ticks>0 else -120
+                        user.PostMessageW(hwnd,axis,(amount&0xffff)<<16,(pos.x&0xffff)|(pos.y<<16))
+                        time.sleep(0.06)
+                    time.sleep(0.9)
+                def area(name, rect):
+                    with Image.open(out/(name+".png")) as image:
+                        return image.crop(tuple(round(v*scale) for v in rect)).convert("RGB")
+                def changes(first, second, rect):
+                    diff = ImageChops.difference(area(first,rect),area(second,rect)).convert("L")
+                    return sum(diff.histogram()[26:])
+                frame("initial")
+                scroll(0x20E,4)
+                frame("right")
+                scroll(0x20E,-4)
+                frame("left")
+                scroll(0x20A,-4)
+                frame("down")
+                scroll(0x20A,4)
+                frame("up")
+                preview = (896,265,1132,652)
+                controls = (560,239,874,498)
+                horizontal = changes("initial","right",preview)
+                vertical = changes("left","down",preview)
+                if min(horizontal,vertical)<2500:
+                    raise RuntimeError(f"Preview did not move on both axes {horizontal} {vertical}")
+                if any(changes("initial",name,controls)>30 for name in ("right","down","up")):
+                    raise RuntimeError("Font controls moved with the preview")
+                if changes("initial","up",preview)>150:
+                    raise RuntimeError("The sample did not return to the start")
+                report.update(horizontal=horizontal,vertical=vertical,restored=True,fixed_controls=True)
+                continue
+
+            if mode == "--typography":
+                def choose_size(value, label):
+                    pick(339,231)
+                    frame(label+"-sizes")
+                    for _ in range(value - 8 + 1):
+                        key(hwnd, 0x28)
+                    frame(label+"-selection")
+                    key(hwnd, 0x0D)
+                    frame(label+"-size")
+
+                def line_pitch(name, rect, color, expected):
+                    with Image.open(out/(name+".png")) as image:
+                        crop = image.crop(tuple(round(v*scale) for v in rect)).convert("RGB")
+                        target = tuple(bytes.fromhex(color))
+                        def colored(y):
+                            colors = crop.crop((0,y,crop.width,y+1)).getcolors(crop.width)
+                            return sum(n for n,rgb in colors if rgb == target)
+                        rows = [y for y in range(crop.height) if colored(y)>=12]
+                    starts = [y for i,y in enumerate(rows) if not i or y-rows[i-1]>6*scale]
+                    deltas = [round((b-a)/scale,1) for a,b in zip(starts,starts[1:])]
+                    if sum(abs(n-expected)<1.5 for n in deltas)<2:
+                        raise RuntimeError(f"Line spacing in {name} was {deltas}")
+                    return next(n for n in deltas if abs(n-expected)<1.5)
+
+                select_page("color scheme font", False)
+                frame("scheme-"+str(iteration))
+                if not iteration:
+                    pick(269,144)
+                    frame("scheme-on")
+                    choose_size(18,"editor")
+                    select_page("console font",True)
+                    frame("inherited")
+                    pick(268,144)
+                    frame("console-on")
+                    choose_size(15,"console")
+                    pick(831,669)
+                    frame("applied")
+                persisted = settings()
+                expected = {"scheme_font":"true=18=12=false=false=Islands Dark=JetBrains Mono",
+                            "console_font":"true=15=12=false=true=Islands Dark=JetBrains Mono",
+                            "editor_font":"JetBrains Mono","editor_size":"13"}
+                for name,value in expected.items():
+                    if persisted.get(name)!=value:
+                        raise RuntimeError(f"{name} was {persisted.get(name)}")
+                if iteration:
+                    select_page("console font",True)
+                    frame("console-restart")
+                    pick(268,144)
+                    pick(831,669)
+                    frame("inherit-after-disable")
+                    if settings().get("console_font") != expected["console_font"].replace("true=15","false=15"):
+                        raise RuntimeError("The inactive console choice was discarded")
+                    pick(268,144)
+                    pick(831,669)
+                    frame("reenabled")
+                    if settings().get("console_font")!=expected["console_font"]:
+                        raise RuntimeError("Re-enabling the console discarded its size")
+                    report.update(inheritance=True, restart=True)
+                pick(667,669)
+                open_sample()
+                frame("source-"+str(iteration))
+                report["source_line"]=line_pitch("source-"+str(iteration),(450,90,850,225),"CF8E6D",29)
+                if iteration:
+                    click(hwnd, 20, 768)
+                    time.sleep(1.5)
+                    frame("terminal-ready")
+                    for _ in range(4):
+                        type_text("echo Typography-0123456789")
+                        key(hwnd,0x0D)
+                    frame("terminal")
+                    report["terminal_line"] = line_pitch("terminal",(42,420,1240,824),"E3E5F7",24)
+                if sample.read_bytes()!=original:
+                    raise RuntimeError("Changing editor fonts modified the file")
+                report.update(default_size=13, scheme_size=18, console_size=15, file_unchanged=True)
+                continue
 
             if mode == "--colors":
                 def stored():
