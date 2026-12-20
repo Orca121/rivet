@@ -33,7 +33,9 @@ pub fn apply(cx: &mut App, dark: bool, palette: ui::Palette) {
         theme.colors.primary_foreground = rgb(palette.accent_text).into();
         theme.colors.accent = rgb(palette.accent).into();
         theme.colors.accent_foreground = rgb(palette.accent_text).into();
-        theme.colors.selection = rgb(palette.selection).into();
+        let editor = ui::editor();
+        theme.colors.selection = rgb(editor.selection).into();
+        theme.colors.caret = rgb(editor.caret).into();
         theme.colors.ring = rgb(palette.accent).into();
         theme.colors.input = rgb(palette.outline).into();
         theme.colors.popover = rgb(palette.button).into();
@@ -69,7 +71,6 @@ pub fn apply(cx: &mut App, dark: bool, palette: ui::Palette) {
         theme.font_size = px(ui::body());
         theme.mono_font_family = ui::editor_font();
         theme.mono_font_size = px(ui::editor_size());
-        let editor = ui::editor();
         let style = &mut std::sync::Arc::make_mut(&mut theme.highlight_theme).style;
         style.editor_background = Some(rgb(editor.bg).into());
         style.editor_foreground = Some(rgb(editor.fg).into());

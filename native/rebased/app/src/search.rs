@@ -630,12 +630,13 @@ fn highlight(label: &str, term: &str, case: bool) -> AnyElement {
     let Some(i) = match_start(label, term, case) else {
         return line.child(label.to_owned()).into_any_element();
     };
+    let (foreground, background) = ui::match_colors();
     line.child(label[..i].to_owned())
         .child(
             div()
                 .rounded(px(2.))
-                .bg(rgb(0xe8b85b))
-                .text_color(rgb(0x202020))
+                .bg(rgb(background))
+                .text_color(rgb(foreground))
                 .child(label[i..i + term.len()].to_owned()),
         )
         .child(label[i + term.len()..].to_owned())

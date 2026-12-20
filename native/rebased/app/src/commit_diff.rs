@@ -85,12 +85,16 @@ fn gutter(number: Option<usize>) -> impl IntoElement {
         .child(number.map(|n| n.to_string()).unwrap_or_default())
 }
 
-fn code(text: &str, changed: bool, added: bool, language: &colors::Syntax) -> impl IntoElement {
-    let bg = match (changed, added) {
-        (false, _) => ui::editor().bg,
-        (true, true) => ui::editor().added,
-        (true, false) => ui::editor().removed,
-    };
+fn row_background(row: &SideRow, right: bool, e: colors::Editor) -> u32 {
+    match (row.old_changed, row.new_changed, right) {
+        (true, true, _) => e.changed,
+        (true, _, false) => e.removed,
+        (_, true, true) => e.added,
+        _ => e.bg,
+    }
+}
+
+fn code(text: &str, bg: u32, language: &colors::Syntax) -> impl IntoElement {
     div()
         .flex_1()
         .min_w_0()
@@ -128,6 +132,7 @@ pub(super) fn render_row(row: &SideRow, unified: bool, language: &colors::Syntax
             .child(row.old_text.clone());
     }
     let line = line.child(gutter(row.old_no));
+    let background = |right| row_background(row, right, ui::editor());
     if unified {
         let (marker, text) = if row.new_changed {
             ("+", &row.new_text)
@@ -136,17 +141,14 @@ pub(super) fn render_row(row: &SideRow, unified: bool, language: &colors::Syntax
         } else {
             (" ", &row.old_text)
         };
-        line.child(gutter(row.new_no)).child(div().w(px(18.)).child(marker)).child(code(
-            text,
-            row.old_changed || row.new_changed,
-            row.new_changed,
-            language,
-        ))
+        line.child(gutter(row.new_no))
+            .child(div().w(px(18.)).child(marker))
+            .child(code(text, background(row.new_changed), language))
     } else {
-        line.child(code(&row.old_text, row.old_changed, false, language))
+        line.child(code(&row.old_text, background(false), language))
             .child(div().w(px(1.)).h_full().bg(rgb(ui::border())))
             .child(gutter(row.new_no))
-            .child(code(&row.new_text, row.new_changed, true, language))
+            .child(code(&row.new_text, background(true), language))
     }
 }
 
@@ -342,9 +344,15 @@ mod tests {
         assert_eq!((split[1].old_no, split[1].new_no), (Some(88), Some(91)));
         assert_eq!((split[2].old_no, split[2].new_no), (Some(89), None));
         assert!(!split[2].new_changed);
+        let e = colors::Editor::from_name("Islands Dark");
+        assert_eq!(row_background(&split[1], false, e), e.changed);
+        assert_eq!(row_background(&split[1], true, e), e.changed);
+        assert_eq!(row_background(&split[2], true, e), e.bg);
+        assert_eq!(row_background(&split[2], false, e), e.removed);
         let unified = rows(&page, true);
         assert_eq!(unified.len(), 6);
         assert_eq!(unified[3].new_text, "new");
+        assert_eq!(row_background(&unified[3], true, e), e.added);
         assert_eq!(unified[5].new_no, Some(143));
     }
 }

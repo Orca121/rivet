@@ -4,6 +4,7 @@
 //! `key=value` pair per line. Unknown keys are ignored, so a newer file does
 //! not break an older build.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -138,11 +139,70 @@ impl ReviewState {
     }
 }
 
+/// Per-scheme overrides. Deleting the last attribute restores the original record.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SchemeColors(BTreeMap<String, BTreeMap<String, u32>>);
+
+impl SchemeColors {
+    pub fn get(&self, scheme: &str, key: &str) -> Option<u32> {
+        self.0.get(scheme)?.get(key).copied()
+    }
+
+    pub fn modified(&self, scheme: &str) -> bool {
+        self.0.contains_key(scheme)
+    }
+
+    pub fn set(&mut self, scheme: &str, key: &str, value: u32) -> bool {
+        if scheme.is_empty()
+            || scheme.trim() != scheme
+            || !valid_name(scheme)
+            || !(1..=64).contains(&key.len())
+            || !key.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'_'))
+            || value > 0xffffff
+            || (self.0.len() >= 32 && !self.0.contains_key(scheme))
+        {
+            return false;
+        }
+        let attributes = self.0.entry(scheme.into()).or_default();
+        if attributes.len() >= 256 && !attributes.contains_key(key) {
+            return false;
+        }
+        attributes.insert(key.into(), value);
+        true
+    }
+
+    pub fn remove(&mut self, scheme: &str, key: &str) {
+        if let Some(attributes) = self.0.get_mut(scheme) {
+            attributes.remove(key);
+            if attributes.is_empty() {
+                self.clear(scheme);
+            }
+        }
+    }
+
+    pub fn clear(&mut self, scheme: &str) {
+        self.0.remove(scheme);
+    }
+
+    fn parse(&mut self, record: &str) {
+        if let Some((key, tail)) = record.split_once('=') {
+            if let Some((rgb, scheme)) = tail.split_once('=') {
+                if rgb.len() == 6 && rgb.bytes().all(|v| v.is_ascii_hexdigit()) {
+                    if let Ok(value) = u32::from_str_radix(rgb, 16) {
+                        self.set(scheme, key, value);
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// Display and workspace preferences. Empty names select the current theme defaults.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Preferences {
     pub theme_id: String,
     pub color_scheme: String,
+    pub scheme_colors: SchemeColors,
     pub main_menu: MainMenu,
     pub ui_font: String,
     pub editor_font: String,
@@ -263,6 +323,7 @@ impl Default for Preferences {
         Self {
             theme_id: "".into(),
             color_scheme: "".into(),
+            scheme_colors: SchemeColors::default(),
             main_menu: MainMenu::default(),
             ui_font: "".into(),
             editor_font: "JetBrains Mono".into(),
@@ -397,6 +458,7 @@ impl Preferences {
         match key {
             "theme_id" if valid_name(value) => self.theme_id = value.to_owned(),
             "color_scheme" if valid_name(value) => self.color_scheme = value.to_owned(),
+            "scheme_rgb" => self.scheme_colors.parse(value),
             "main_menu" => self.main_menu = MainMenu::parse(value).unwrap_or_default(),
             "ui_font" if valid_name(value) => self.ui_font = value.to_owned(),
             "editor_font" if valid_name(value) => self.editor_font = value.to_owned(),
@@ -627,6 +689,11 @@ impl Preferences {
         use std::fmt::Write;
         let _ = writeln!(text, "theme_id={}", self.theme_id);
         let _ = writeln!(text, "color_scheme={}", self.color_scheme);
+        for (scheme, attributes) in &self.scheme_colors.0 {
+            for (key, rgb) in attributes {
+                let _ = writeln!(text, "scheme_rgb={key}={rgb:06X}={scheme}");
+            }
+        }
         let _ = writeln!(text, "main_menu={}", self.main_menu.name());
         let _ = writeln!(text, "ui_font={}", self.ui_font);
         let _ = writeln!(text, "editor_font={}", self.editor_font);
@@ -1248,6 +1315,30 @@ mod tests {
             assert_eq!(Settings::parse(&settings.render()), settings);
         }
         assert_eq!(Settings::parse("main_menu=nonsense").preferences.main_menu, MainMenu::Hamburger);
+    }
+
+    #[test]
+    fn m5_scheme_colors_round_trip_by_name_and_restore_without_mutating_other_schemes() {
+        let mut settings = Settings::default();
+        let colors = &mut settings.preferences.scheme_colors;
+        assert!(colors.set("Islands Dark", "DEFAULT_KEYWORD", 0x00000f));
+        assert!(colors.set("Islands Dark", "html.tag", 0xff00aa));
+        assert!(colors.set("Light", "html.tag", 0));
+        assert!(!colors.set("Light", "bad=key", 123));
+        assert!(!colors.set("Light", "keyword", 0x1000000));
+        assert!(!colors.set("Light\nother", "keyword", 3));
+        let raw = settings.render();
+        assert!(raw.contains("scheme_rgb=DEFAULT_KEYWORD=00000F=Islands Dark\n"));
+        let extra = "scheme_rgb=html.tag=+12345=Light\nscheme_rgb=html.tag=ffff=Light\nscheme_rgb==FFFFFF=Light\nscheme_rgb=a=FFFFFF=\n";
+        assert_eq!(Settings::parse(&(raw + extra)), settings);
+        let colors = &mut settings.preferences.scheme_colors;
+        colors.remove("Islands Dark", "html.tag");
+        assert_eq!(colors.get("Light", "html.tag"), Some(0));
+        assert!(colors.modified("Islands Dark"));
+        colors.clear("Islands Dark");
+        assert!(!colors.modified("Islands Dark"));
+        colors.remove("Light", "html.tag");
+        assert_eq!(settings, Settings::default());
     }
 
     #[test]

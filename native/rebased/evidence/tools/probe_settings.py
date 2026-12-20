@@ -61,6 +61,10 @@ def exercise(exe, out, root, mode):
         git("tag", "v1.0")
         git("branch", "release")
         head = git("rev-parse", "HEAD").decode().strip()
+    if mode == "--colors":
+        sample = repo / "sample.rs"
+        original = b'pub fn greet() { let answer = 42; let msg = "Hi"; }\nfn main() { let value = true; }\n'
+        sample.write_bytes(original)
     if mode == "--textmate":
         bundle = root / "语法=Cedar"
         bundle.mkdir()
@@ -164,6 +168,137 @@ def exercise(exe, out, root, mode):
                 else:
                     raise RuntimeError(f"Settings search did not take focus before opening {page}")
                 type_text(page)
+
+            def open_sample():
+                layout = config.with_suffix(".editor.dock.json")
+                project_visible = False
+                if layout.exists():
+                    left = json.loads(layout.read_bytes())["left_dock"]
+                    pane = left["panel"]
+                    active = pane["info"]["tabs"]["active_index"]
+                    project_visible = left["open"] and pane["children"][active]["panel_name"] == "RivetProject"
+                if not project_visible:
+                    click(hwnd, 20, 112)
+                click(hwnd, 138, 220, twice=True)
+                user.PostMessageW(hwnd, 0x200, 0, round(710*scale) | (round(461*scale) << 16))
+                time.sleep(0.8)
+
+            if mode == "--colors":
+                def stored():
+                    rows = config.read_text(encoding="utf8").splitlines()
+                    return sorted(s for s in rows if s.startswith("scheme_rgb="))
+
+                def pixels(name, code, rect):
+                    with Image.open(out/(name+".png")) as image:
+                        crop = image.crop(tuple(round(v*scale) for v in rect)).convert("RGB")
+                        return dict((rgb,n) for n,rgb in crop.getcolors(1000000)).get(tuple(bytes.fromhex(code)),0)
+
+                def set_color(code, name):
+                    pick(644, 189)
+                    frame(name+"-picker")
+                    type_text(code)
+                    frame(name+"-input")
+                    key(hwnd, 0x0D)
+                    frame(name)
+                    if pixels(name, code, (805,215,1135,368)) < 200:
+                        raise RuntimeError("The swatch did not adopt " + code)
+
+                preview = (546,498,1120,706)
+                editor = (440,114,1070,166)
+                expected = ["scheme_rgb=DEFAULT_KEYWORD=F219CC=Islands Dark",
+                            "scheme_rgb=console.background=223355=Islands Dark",
+                            "scheme_rgb=vcs.unversioned=2BDFAB=Islands Dark"]
+                select_page("language defaults", False)
+                frame("defaults-"+str(iteration))
+                if not iteration:
+                    pick(644,189)
+                    frame("picker")
+                    drag(hwnd, (585,471), (768,471))
+                    drag(hwnd, (730,321), (839,338))
+                    frame("dragged")
+                    with Image.open(out/"dragged.png") as image:
+                        def swatch(x):
+                            return image.getpixel((round(x*scale),round(548*scale)))[:3]
+                        old, new = swatch(569), swatch(603)
+                        if old != (207,142,109) or new[2] < max(new[0],new[1])+45:
+                            raise RuntimeError(f"Picker drag did not change the selected color {old} -> {new}")
+                        report["spectrum_drag"] = "".join(f"{v:02X}" for v in new)
+                    type_text("bad-hex")
+                    key(hwnd,0x0D)
+                    frame("invalid")
+                    with Image.open(out/"invalid.png") as image:
+                        box = tuple(round(v*scale) for v in (548,570,738,608))
+                        errors = image.crop(box).convert("RGB").getcolors(1000000)
+                        if sum(n for n, (r,g,b) in errors if r > 140 and r > g+50 and r > b+50) < 60:
+                            raise RuntimeError("An invalid hex entry did not show an error")
+                    key(hwnd,0x1B)
+                    frame("cancelled")
+                    if stored():
+                        raise RuntimeError("Invalid color was saved")
+                    set_color("F219CC","custom")
+                    count = pixels("custom","F219CC",preview)
+                    if count < 45 or stored():
+                        raise RuntimeError("Keyword preview did not stay in the draft")
+                    report.update(preview_pixels=count, invalid=True)
+                    select_page("console colors", True)
+                    pick(336,146)
+                    key(hwnd,0x23)
+                    frame("bright-white")
+                    key(hwnd,0x0D)
+                    frame("keyboard-picker")
+                    if pixels("keyboard-picker","FFFFFF",(554,534,627,563)) < 1000:
+                        raise RuntimeError("End and Enter did not open Bright white")
+                    key(hwnd,0x1B)
+                    key(hwnd,0x24)
+                    key(hwnd,0x28)
+                    report["keyboard"] = True
+                    set_color("223355","console")
+                    if pixels("console","223355",preview) < 42000:
+                        raise RuntimeError("Console preview did not update")
+                    select_page("file status colors",True)
+                    pick(334,221)
+                    set_color("2BDFAB","vcs")
+                    pick(834,669)
+                    frame("saved")
+                    if stored() != expected:
+                        raise RuntimeError(f"Wrong saved palette {stored()}")
+                    pick(754,669)
+                    open_sample()
+                    frame("editor")
+                    keyword = pixels("editor","F219CC",editor)
+                    untracked = pixels("editor","2BDFAB",(75,149,318,238))
+                    if keyword < 80 or untracked < 45:
+                        raise RuntimeError(f"Missing color in Project {keyword}, {untracked}")
+                    report.update(apply=True, keyword_pixels=keyword, untracked_pixels=untracked, console=True)
+                else:
+                    if stored() != expected or pixels("defaults-1","F219CC",preview)<45:
+                        raise RuntimeError("Settings failed to restore color overrides")
+                    pick(329,146)
+                    key(hwnd,0x2E)
+                    frame("reset-one")
+                    if pixels("reset-one","F219CC",preview) or stored()!=expected:
+                        raise RuntimeError("Delete did not reset one draft attribute")
+                    pick(754,669)
+                    open_sample()
+                    frame("restored")
+                    if pixels("restored","F219CC",editor)<80 or stored()!=expected:
+                        raise RuntimeError("Cancel did not restore the scheme")
+                    click(hwnd,1275,22)
+                    select_page("language defaults",False)
+                    pick(437,103)
+                    frame("scheme-choices")
+                    key(hwnd,0x1B)
+                    pick(820,103)
+                    frame("reset-all")
+                    pick(666,669)
+                    frame("original")
+                    if stored() or pixels("original","F219CC",editor):
+                        raise RuntimeError("Restore defaults left custom colors")
+                    report.update(restart=True, reset_one=True, cancel=True, reset_all=True)
+                if sample.read_bytes()!=original:
+                    raise RuntimeError("Color editing changed a file")
+                report["file_unchanged"]=True
+                continue
 
             if mode == "--layout":
                 pick(21, 99)
@@ -341,20 +476,6 @@ def exercise(exe, out, root, mode):
                     key(hwnd, 0x0D)
                     frame(name)
 
-                def open_template():
-                    layout = config.with_suffix(".editor.dock.json")
-                    project_visible = False
-                    if layout.exists():
-                        left = json.loads(layout.read_bytes())["left_dock"]
-                        pane = left["panel"]
-                        active = pane["info"]["tabs"]["active_index"]
-                        project_visible = left["open"] and pane["children"][active]["panel_name"] == "RivetProject"
-                    if not project_visible:
-                        click(hwnd, 20, 112)
-                    click(hwnd, 138, 220, twice=True)
-                    user.PostMessageW(hwnd, 0x200, 0, round(710*scale) | (round(461*scale) << 16))
-                    time.sleep(0.8)
-
                 def syntax_colors(name):
                     with Image.open(out/(name+".png")) as shot:
                         rect = tuple(round(v*scale) for v in (450, 114, 1030, 168))
@@ -381,7 +502,7 @@ def exercise(exe, out, root, mode):
                     pick(668, 669)
                     if mapping() != {repo:"plaintext", sample:"rust"}:
                         raise RuntimeError(f"Language selection was not saved: {mapping()}")
-                    open_template()
+                    open_sample()
                     frame("rust-editor")
                     count = syntax_colors("rust-editor")
                     if count < 100:
@@ -396,7 +517,7 @@ def exercise(exe, out, root, mode):
                     pick(756, 669)
                     if mapping() != {repo:"plaintext", sample:"rust"}:
                         raise RuntimeError("Discarding a draft changed the saved rules")
-                    open_template()
+                    open_sample()
                     frame("reopened-editor")
                     if syntax_colors("reopened-editor") < 100:
                         raise RuntimeError("Lost Rust syntax after restarting")

@@ -11,7 +11,7 @@ use gpui::{
 };
 use portable_pty::{native_pty_system, CommandBuilder, PtySize};
 
-use crate::ui;
+use crate::{colors::Console, ui};
 use rebased_core::settings::Preferences;
 
 const ROWS: u16 = 6;
@@ -280,17 +280,13 @@ fn special_key(key: &str, application: bool) -> Option<&'static [u8]> {
     })
 }
 
-fn ansi(color: vt100::Color, fallback: u32) -> u32 {
-    const BASE: [u32; 16] = [
-        0x161819, 0xd35b5b, 0x5eaa68, 0xc49b4a, 0x548af7, 0xb577c9, 0x48a2af, 0xbbbdc0, 0x797b80, 0xff7575, 0x85d484, 0xf1c56b, 0x7aa7ff,
-        0xe1a4eb, 0x76d4db, 0xffffff,
-    ];
+fn ansi(color: vt100::Color, fallback: u32, base: &[u32; 16]) -> u32 {
     let rgb = |r: u8, g: u8, b: u8| u32::from_be_bytes([0, r, g, b]);
     match color {
         vt100::Color::Default => fallback,
         vt100::Color::Rgb(r, g, b) => rgb(r, g, b),
         vt100::Color::Idx(index) => match index {
-            0..=15 => BASE[index as usize],
+            0..=15 => base[index as usize],
             16..=231 => {
                 let channel = |i: u8| [0, 95, 135, 175, 215, 255][i as usize];
                 let n = index - 16;
@@ -319,15 +315,15 @@ struct TextRun {
     text: String,
 }
 
-fn styled_row(screen: &vt100::Screen, row: u16, foreground: u32, background: u32) -> Vec<TextRun> {
+fn styled_row(screen: &vt100::Screen, row: u16, colors: Console) -> Vec<TextRun> {
     let mut runs: Vec<TextRun> = Vec::new();
     for col in 0..screen.size().1 {
         let Some(cell) = screen.cell(row, col) else { continue };
         if cell.is_wide_continuation() {
             continue;
         }
-        let mut fg = ansi(cell.fgcolor(), foreground);
-        let mut bg = ansi(cell.bgcolor(), background);
+        let mut fg = ansi(cell.fgcolor(), colors.fg, &colors.ansi);
+        let mut bg = ansi(cell.bgcolor(), colors.bg, &colors.ansi);
         if cell.inverse() {
             std::mem::swap(&mut fg, &mut bg);
         }
@@ -353,7 +349,7 @@ fn styled_row(screen: &vt100::Screen, row: u16, foreground: u32, background: u32
         run.text.push_str(if cell.has_contents() { cell.contents() } else { " " });
     }
     if let Some(last) = runs.last_mut() {
-        if last.style.bg == background && !last.style.underline {
+        if last.style.bg == colors.bg && !last.style.underline {
             last.text.truncate(last.text.trim_end_matches(' ').len());
         }
     }
@@ -366,8 +362,9 @@ impl Render for Terminal {
         let focus = self.focus.clone();
         let screen = self.parser.screen();
         let (row, col) = screen.cursor_position();
+        let colors = ui::console();
         let lines = (0..screen.size().0).map(|row| {
-            let runs = styled_row(screen, row, ui::fg(), ui::panel());
+            let runs = styled_row(screen, row, colors);
             div()
                 .h(px(LINE))
                 .flex()
@@ -396,8 +393,8 @@ impl Render for Terminal {
             .font_family(ui::FONT_MONO)
             .text_size(px(12.))
             .line_height(px(LINE))
-            .text_color(rgb(ui::fg()))
-            .bg(rgb(ui::panel()))
+            .text_color(rgb(colors.fg))
+            .bg(rgb(colors.bg))
             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| window.focus(&this.focus, cx)))
             .on_scroll(cx.listener(|this, e: &ScrollEvent, _, cx| {
                 let lines = f32::from(e.delta.pixel_delta(px(LINE)).y) / LINE;
@@ -416,10 +413,10 @@ impl Render for Terminal {
                             .top(px(row as f32 * LINE))
                             .h(px(LINE))
                             .when(self.block_cursor && self.marked.is_empty(), |cursor| {
-                                cursor.w(px(CELL)).bg(gpui::rgba((ui::fg() << 8) | 0x88))
+                                cursor.w(px(CELL)).bg(gpui::rgba((colors.fg << 8) | 0x88))
                             })
                             .when(!self.block_cursor || !self.marked.is_empty(), |cursor| {
-                                cursor.border_l_1().border_color(rgb(ui::fg()))
+                                cursor.border_l_1().border_color(rgb(colors.fg))
                             })
                             .when(!self.marked.is_empty(), |v| v.bg(rgb(ui::selection())).child(self.marked.clone())),
                     )
@@ -534,7 +531,15 @@ mod tests {
     fn m5_render_ansi_runs_keep_wide_cells_and_blank_backgrounds() {
         let mut parser = vt100::Parser::new(2, 12, 0);
         parser.process("\x1b[1;3;4;38;5;196;48;2;1;2;3m中a \x1b[7mb\x1b[0m".as_bytes());
-        let runs = styled_row(parser.screen(), 0, 0xffffff, 0);
+        let runs = styled_row(
+            parser.screen(),
+            0,
+            Console {
+                fg: 0xffffff,
+                bg: 0,
+                ansi: Console::BASE,
+            },
+        );
         assert_eq!(runs.len(), 3);
         assert_eq!(runs[0].cells, 4);
         assert_eq!(runs[0].text, "中a ");
@@ -544,8 +549,31 @@ mod tests {
         assert_eq!(runs[1].style.fg, 0x010203);
         assert_eq!(runs[1].style.bg, 0xff0000);
         assert_eq!(runs[2].style.fg, 0xffffff);
-        assert_eq!(ansi(vt100::Color::Idx(255), 0), 0xeeeeee);
-        assert_eq!(ansi(vt100::Color::Idx(16), 0xffffff), 0);
+        assert_eq!(ansi(vt100::Color::Idx(255), 0, &Console::BASE), 0xeeeeee);
+        assert_eq!(ansi(vt100::Color::Idx(16), 0xffffff, &Console::BASE), 0);
+    }
+
+    #[test]
+    fn m5_console_colors_affect_default_ansi_and_inverse_runs() {
+        let mut parser = vt100::Parser::new(1, 12, 0);
+        parser.process(b"A\x1b[32;104mB\x1b[7mC\x1b[0mD");
+        let mut colors = Console {
+            fg: 0x332211,
+            bg: 0x112233,
+            ansi: Console::BASE,
+        };
+        colors.ansi[2] = 0x116655;
+        colors.ansi[12] = 0x221144;
+        let runs = styled_row(parser.screen(), 0, colors);
+        assert_eq!(
+            runs.iter().map(|r| (r.style.fg, r.style.bg)).collect::<Vec<_>>(),
+            [
+                (colors.fg, colors.bg),
+                (0x116655, 0x221144),
+                (0x221144, 0x116655),
+                (colors.fg, colors.bg)
+            ]
+        );
     }
 
     #[test]

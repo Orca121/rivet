@@ -1,6 +1,6 @@
 //! Appearance values from the original Windows settings registry.
 use super::*;
-use rebased_core::settings::Preferences;
+use rebased_core::settings::{Preferences, SchemeColors};
 use serde_json::Value;
 use std::sync::OnceLock;
 
@@ -46,6 +46,15 @@ pub(super) fn scheme_name(settings: &Settings, os_dark: bool) -> &'static str {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Tokens {
+    pub keyword: u32,
+    pub comment: u32,
+    pub string: u32,
+    pub number: u32,
+    pub function: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Editor {
     pub bg: u32,
     pub fg: u32,
@@ -64,17 +73,38 @@ pub(super) struct Editor {
     pub string: u32,
     pub number: u32,
     pub function: u32,
+    pub html: Tokens,
+    pub xml: Tokens,
+    pub custom: Tokens,
 }
+
 impl Editor {
+    #[cfg(test)]
     pub fn from_name(name: &str) -> Self {
+        Self::resolve(name, &SchemeColors::default())
+    }
+
+    fn resolve(name: &str, overrides: &SchemeColors) -> Self {
         let v = &registry()["schemes"][name];
-        let get = |key| color(v, key);
+        let get = |key| overrides.get(name, key).unwrap_or_else(|| color(v, key));
+        let tokens = |prefix: &str| {
+            let inherit = |kind, key| overrides.get(name, &format!("{prefix}.{kind}")).unwrap_or_else(|| get(key));
+            Tokens {
+                keyword: inherit("keyword", "DEFAULT_KEYWORD"),
+                function: inherit("function", "DEFAULT_FUNCTION_DECLARATION"),
+                comment: inherit("comment", "DEFAULT_LINE_COMMENT"),
+                string: inherit("string", "DEFAULT_STRING"),
+                number: inherit("number", "DEFAULT_NUMBER"),
+            }
+        };
         Self {
             bg: get("background"),
             fg: get("foreground"),
             gutter: get("GUTTER_BACKGROUND"),
             numbers: get("LINE_NUMBERS_COLOR"),
-            active_number: if v["LINE_NUMBER_ON_CARET_ROW_COLOR"].is_string() {
+            active_number: if overrides.get(name, "LINE_NUMBER_ON_CARET_ROW_COLOR").is_some()
+                || v["LINE_NUMBER_ON_CARET_ROW_COLOR"].is_string()
+            {
                 get("LINE_NUMBER_ON_CARET_ROW_COLOR")
             } else {
                 get("foreground")
@@ -91,9 +121,89 @@ impl Editor {
             string: get("DEFAULT_STRING"),
             number: get("DEFAULT_NUMBER"),
             function: get("DEFAULT_FUNCTION_DECLARATION"),
+            html: tokens("html"),
+            xml: tokens("xml"),
+            custom: tokens("custom"),
+        }
+    }
+
+    pub fn with_tokens(self, tokens: Tokens) -> Self {
+        Self {
+            keyword: tokens.keyword,
+            function: tokens.function,
+            comment: tokens.comment,
+            string: tokens.string,
+            number: tokens.number,
+            ..self
         }
     }
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Status {
+    pub changed: u32,
+    pub added: u32,
+    pub removed: u32,
+    pub untracked: u32,
+    pub conflict: u32,
+}
+
+impl Status {
+    fn resolve(name: &str, overrides: &SchemeColors, p: ui::Palette) -> Self {
+        let get = |key, fallback| overrides.get(name, key).unwrap_or(fallback);
+        let dark = (p.panel >> 16) < 128;
+        Self {
+            changed: get("vcs.modified", if dark { 0x69a6fa } else { 0x185dcc }),
+            added: get("vcs.added", if dark { 0x73bd79 } else { 0x067d17 }),
+            removed: get("vcs.deleted", p.muted),
+            untracked: get("vcs.unversioned", if dark { 0xff8577 } else { 0xbf5700 }),
+            conflict: get("vcs.conflict", p.error),
+        }
+    }
+}
+
+pub(super) const ANSI_KEYS: [&str; 16] = [
+    "ansiBlack",
+    "ansiRed",
+    "ansiGreen",
+    "ansiYellow",
+    "ansiBlue",
+    "ansiMagenta",
+    "ansiCyan",
+    "ansiWhite",
+    "ansiBrightBlack",
+    "ansiBrightRed",
+    "ansiBrightGreen",
+    "ansiBrightYellow",
+    "ansiBrightBlue",
+    "ansiBrightMagenta",
+    "ansiBrightCyan",
+    "ansiBrightWhite",
+];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Console {
+    pub fg: u32,
+    pub bg: u32,
+    pub ansi: [u32; 16],
+}
+
+impl Console {
+    pub const BASE: [u32; 16] = [
+        0x161819, 0xd35b5b, 0x5eaa68, 0xc49b4a, 0x548af7, 0xb577c9, 0x48a2af, 0xbbbdc0, 0x797b80, 0xff7575, 0x85d484, 0xf1c56b, 0x7aa7ff,
+        0xe1a4eb, 0x76d4db, 0xffffff,
+    ];
+
+    fn resolve(name: &str, overrides: &SchemeColors, e: Editor) -> Self {
+        let get = |key, fallback| overrides.get(name, key).unwrap_or(fallback);
+        Self {
+            fg: get("console.foreground", e.fg),
+            bg: get("console.background", e.bg),
+            ansi: std::array::from_fn(|i| get(ANSI_KEYS[i], Self::BASE[i])),
+        }
+    }
+}
+
 pub(super) fn palette(t: &Value, options: &Preferences) -> ui::Palette {
     let mut p = if dark(t) { ui::Palette::DARK } else { ui::Palette::LIGHT };
     let get = |key| color(t, key);
@@ -130,15 +240,28 @@ pub(super) fn palette(t: &Value, options: &Preferences) -> ui::Palette {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Style {
     pub theme: &'static str,
+    pub scheme: &'static str,
     pub editor: Editor,
+    pub status: Status,
+    pub console: Console,
     pub options: Preferences,
 }
 impl Style {
+    pub(super) fn matches(&self, settings: &Settings, os_dark: bool) -> bool {
+        self.options == settings.preferences && theme(settings, os_dark)["id"] == self.theme
+    }
+
     pub(super) fn resolve(settings: &Settings, os_dark: bool) -> Self {
         let theme = theme(settings, os_dark);
+        let scheme = scheme_name(settings, os_dark);
+        let overrides = &settings.preferences.scheme_colors;
+        let editor = Editor::resolve(scheme, overrides);
         Self {
             theme: theme["id"].as_str().unwrap(),
-            editor: Editor::from_name(scheme_name(settings, os_dark)),
+            scheme,
+            editor,
+            status: Status::resolve(scheme, overrides, palette(theme, &settings.preferences)),
+            console: Console::resolve(scheme, overrides, editor),
             options: settings.preferences.clone(),
         }
     }
@@ -216,7 +339,7 @@ impl Syntax {
 
     fn spans(&self, text: &str, e: Editor) -> Vec<(Range<usize>, gpui::HighlightStyle)> {
         if let Some(profile) = self.profile.as_ref().filter(|p| p.has_rules()) {
-            profile.spans(text, e)
+            profile.spans(text, e.with_tokens(e.custom))
         } else {
             language_spans(text, e, self.base)
         }
@@ -309,6 +432,11 @@ fn language_spans(text: &str, e: Editor, language: Language) -> Vec<(Range<usize
     let mut chars = text.char_indices().peekable();
     let marker = language.comment();
     let markup = matches!(language, Html | Xml);
+    let e = match language {
+        Html => e.with_tokens(e.html),
+        Xml => e.with_tokens(e.xml),
+        _ => e,
+    };
     let mut in_tag = false;
     let mut declaration = false;
     while let Some((start, c)) = chars.next() {
@@ -472,6 +600,42 @@ mod tests {
         assert_eq!(parts("let v = true", Language::Json), ["true"]);
         assert_eq!(parts("&'a str // borrowed", Language::Rust), ["// borrowed"]);
         assert!(parts("foo() 123 # abc", Language::Plain).is_empty());
+    }
+
+    #[test]
+    fn m5_custom_editor_colors_inherit_defaults_and_keep_explicit_markup_independent() {
+        let mut settings = Settings::default();
+        let p = &mut settings.preferences;
+        p.color_scheme = "Darcula".into();
+        for (key, value) in [
+            ("foreground", 0x000111),
+            ("DEFAULT_FUNCTION_DECLARATION", 0xabc123),
+            ("html.function", 0x123456),
+            ("vcs.modified", 0x010203),
+            ("ansiGreen", 0x456789),
+        ] {
+            assert!(p.scheme_colors.set("Darcula", key, value));
+        }
+        let active = Style::resolve(&settings, false);
+        assert!(active.matches(&settings, false));
+        assert!(!active.matches(&settings, true));
+        let e = active.editor;
+        assert_eq!(e.function, 0xabc123);
+        assert_eq!(e.xml.function, 0xabc123);
+        assert_eq!(e.custom.function, 0xabc123);
+        assert_eq!(active.status.changed, 0x010203);
+        assert_eq!(active.console.ansi[2], 0x456789);
+        assert_eq!(active.console.fg, 0x000111);
+        for (lang, color) in [(Language::Html, 0x123456), (Language::Xml, 0xabc123)] {
+            let runs = language_spans("<foo id=\"test\">", e, lang);
+            assert_eq!(runs[0].1.color, Some(rgb(color).into()));
+        }
+        settings.preferences.color_scheme = "Light".into();
+        assert!(!active.matches(&settings, false));
+        assert_eq!(Style::resolve(&settings, false).editor, Editor::from_name("Light"));
+        settings.preferences.color_scheme = "Darcula".into();
+        settings.preferences.scheme_colors.remove("Darcula", "html.function");
+        assert_eq!(Style::resolve(&settings, true).editor.html.function, 0xabc123);
     }
 
     #[test]

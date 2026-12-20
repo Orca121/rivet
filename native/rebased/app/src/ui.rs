@@ -521,37 +521,52 @@ pub fn secondary() -> u32 {
         muted()
     }
 }
+fn scheme_color(key: &str, fallback: u32) -> u32 {
+    STYLE.with_borrow(|s| s.options.scheme_colors.get(s.scheme, key).unwrap_or(fallback))
+}
+pub fn review_color(state: &str) -> u32 {
+    if state.eq_ignore_ascii_case("merged") {
+        scheme_color("review.merged", if is_dark() { 0xb99bf8 } else { 0x8250df })
+    } else if state.eq_ignore_ascii_case("closed") {
+        scheme_color("review.closed", error())
+    } else {
+        scheme_color("review.open", success())
+    }
+}
+pub fn project_color(folder: bool, scratch: bool) -> u32 {
+    scheme_color(
+        if scratch {
+            "project.scratch"
+        } else if folder {
+            "project.directory"
+        } else {
+            "project.file"
+        },
+        fg(),
+    )
+}
+pub fn match_colors() -> (u32, u32) {
+    (scheme_color("search.match", 0x202020), scheme_color("search.background", 0xe8b85b))
+}
+pub fn status_colors() -> crate::colors::Status {
+    STYLE.with_borrow(|s| s.status)
+}
+pub fn console() -> crate::colors::Console {
+    STYLE.with_borrow(|s| s.console)
+}
 pub fn status_color(entry: &rebased_core::StatusEntry) -> u32 {
     if !use_status_colors() {
         return fg();
     }
+    let colors = status_colors();
     if entry.is_unmerged() {
-        return error();
+        return colors.conflict;
     }
-    let dark = is_dark();
     match entry.code() {
-        ['?', _] | [_, '?'] => {
-            if dark {
-                0xff8577
-            } else {
-                0xbf5700
-            }
-        }
-        ['D', _] | [_, 'D'] => muted(),
-        ['A', _] => {
-            if dark {
-                0x73bd79
-            } else {
-                0x067d17
-            }
-        }
-        _ => {
-            if dark {
-                0x69a6fa
-            } else {
-                0x185dcc
-            }
-        }
+        ['?', _] | [_, '?'] => colors.untracked,
+        ['D', _] | [_, 'D'] => colors.removed,
+        ['A', _] | [_, 'A'] => colors.added,
+        _ => colors.changed,
     }
 }
 pub fn folder() -> gpui::AnyElement {

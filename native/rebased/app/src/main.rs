@@ -4997,6 +4997,16 @@ impl RootView {
                     .py_1()
                     .text_xs()
                     .bg(if selected { rgb(ui::selection()) } else { rgb(ui::bg()) })
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .size(px(8.))
+                            .rounded_full()
+                            .flex_none()
+                            .bg(rgb(ui::review_color(&request.state))),
+                    )
                     .child(format!(
                         "#{} {} — {} ({} {}) {}→{}",
                         request.number,
@@ -5122,6 +5132,16 @@ impl RootView {
                     .py_1()
                     .text_xs()
                     .bg(if selected { rgb(ui::selection()) } else { rgb(ui::bg()) })
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .size(px(8.))
+                            .rounded_full()
+                            .flex_none()
+                            .bg(rgb(ui::review_color(&request.state))),
+                    )
                     .child(format!(
                         "!{} {} — {} ({} {}) {}→{}",
                         request.iid, request.title, request.author, request.state, request.draft, request.source, request.target
@@ -5650,8 +5670,9 @@ impl Focusable for RootView {
 impl Render for RootView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let os_dark = matches!(window.appearance(), WindowAppearance::Dark | WindowAppearance::VibrantDark);
-        let style = colors::Style::resolve(self.preferences.as_ref().map_or(&self.settings, |p| &p.draft), os_dark);
-        if self.style.as_ref() != Some(&style) {
+        let settings = self.preferences.as_ref().map_or(&self.settings, |p| &p.draft);
+        if !self.style.as_ref().is_some_and(|current| current.matches(settings, os_dark)) {
+            let style = colors::Style::resolve(settings, os_dark);
             style.install(cx);
             self.style = Some(style);
         }

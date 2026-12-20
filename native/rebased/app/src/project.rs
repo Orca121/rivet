@@ -486,7 +486,7 @@ impl RootView {
             relative
                 .as_ref()
                 .and_then(|key| self.git.status_by_path.get(key).and_then(|&i| self.git.status.get(i)))
-                .map_or(p.fg, ui::status_color)
+                .map_or_else(|| ui::project_color(folder, scratch || path.is_absolute()), ui::status_color)
         };
         let tip = error.map_or_else(|| full.clone(), |reason| format!("{full}\n{reason}"));
         let action = cx.weak_entity();

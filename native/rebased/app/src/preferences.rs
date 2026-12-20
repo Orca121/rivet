@@ -5,7 +5,9 @@ mod fields;
 mod languages;
 mod locations;
 pub(super) use languages::language_name;
+mod picker;
 mod plugins;
+mod scheme;
 mod shortcuts;
 use super::*;
 use rebased_core::settings::{MainMenu, ReviewState};
@@ -213,6 +215,9 @@ fn matches_query(key: &'static str, query: &str) -> bool {
         "appearance" => tr("searchTheme"),
         "general" => tr("searchEditor"),
         "font" => tr("searchFont"),
+        "consoleColors" => tr("searchConsoleColors"),
+        "languageDefaults" => tr("searchTokenColors"),
+        "schemeGeneral" => tr("searchSchemeGeneral"),
         "commit" => tr("searchCommit"),
         "advanced" => tr("searchProject"),
         "log" => tr("searchLog"),
@@ -239,6 +244,8 @@ pub(super) struct Dialog {
     plugin: integrations::Integration,
     language_browser: languages::Browser,
     bundles: bundles::State,
+    picker: Option<picker::Picker>,
+    attributes: scheme::State,
     directory: Option<locations::Editor>,
     pub(super) fields: BTreeMap<&'static str, Search>,
     pub(super) issue_delay: Option<Search>,
@@ -271,6 +278,8 @@ impl Dialog {
             plugin: Default::default(),
             language_browser: Default::default(),
             bundles: Default::default(),
+            picker: None,
+            attributes: Default::default(),
             directory: None,
             fields: BTreeMap::new(),
             issue_delay: None,
@@ -313,6 +322,7 @@ impl Dialog {
     }
     fn reveal(&mut self, page: &'static str) {
         self.page = page;
+        self.attributes = Default::default();
         let mut current = page;
         while let Some(group) = parent(current) {
             self.opened.insert(group);
@@ -428,7 +438,7 @@ impl RootView {
     }
     fn apply_settings(&mut self, close: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(dialog) = &self.preferences else { return };
-        if dialog.directory.is_some() || dialog.bundles.active() || dialog.language_browser.override_pending() {
+        if dialog.picker.is_some() || dialog.directory.is_some() || dialog.bundles.active() || dialog.language_browser.override_pending() {
             return;
         }
         if let Some(delay) = &dialog.issue_delay {
@@ -561,6 +571,7 @@ impl RootView {
         self.load_language_tree(cx);
         let Some(d) = self.preferences.as_mut() else { return };
         d.os_dark = os_dark;
+        d.attributes.sync(cx);
         d.sync_fields(window, cx);
         if d.page == "plugins" && d.plugin_search.is_none() {
             let state = cx.new(|cx| InputState::new(window, cx).placeholder(tr("findPlugin")));
@@ -630,6 +641,15 @@ impl RootView {
             return;
         }
         let key = event.keystroke.key.as_str();
+        if d.picker.is_some() {
+            match key {
+                "escape" => self.finish_picker(false, window, cx),
+                "enter" => self.finish_picker(true, window, cx),
+                _ => return,
+            }
+            cx.stop_propagation();
+            return;
+        }
         if d.bundles.active() {
             match key {
                 "escape" => self.finish_bundle(false, window, cx),
@@ -639,6 +659,11 @@ impl RootView {
             cx.stop_propagation();
             return;
         }
+        if self.color_list_key(event, window, cx) {
+            cx.stop_propagation();
+            return;
+        }
+        let Some(d) = &mut self.preferences else { return };
         if d.language_browser.override_pending() {
             if key == "escape" || key == "enter" {
                 d.language_browser.finish(&mut d.draft, (key == "enter").then_some(false));
@@ -907,8 +932,14 @@ impl Choice {
             .border_1()
             .border_color(rgb(p.outline))
             .child(div().truncate().child(value.clone()))
-            .when(self.default, |el| {
-                el.child(div().truncate().text_color(rgb(ui::secondary())).child(tr("themeDefault")))
+            .when(self.default && ui::body() <= 16., |el| {
+                el.child(
+                    div()
+                        .flex_none()
+                        .text_size(px(ui::small()))
+                        .text_color(rgb(ui::muted()))
+                        .child(tr("themeDefault")),
+                )
             })
             .child(spacer())
             .child(ui::tinted_icon("icons/chevronDown.svg", 12., p.icon));
@@ -1138,7 +1169,7 @@ impl Dialog {
         let mut choice = Choice::new(
             "schemeLabel",
             colors::scheme_name(&self.draft, self.os_dark),
-            194.,
+            252.,
             std::iter::once(tr("themeDefault")).chain(colors::schemes()),
             |s, name| {
                 s.preferences.color_scheme = if name == tr("themeDefault") { String::new() } else { name.into() };
@@ -1505,75 +1536,6 @@ impl Dialog {
             .child(settings)
             .child(preview)
     }
-    fn scheme(&self, cx: &Context<RootView>) -> Div {
-        let mut page = column()
-            .px(px(16.))
-            .pt(px(13.))
-            .pb_4()
-            .flex_none()
-            .child(
-                row()
-                    .h(px(28.))
-                    .gap(px(12.))
-                    .child(label("schemeLabel"))
-                    .child(self.scheme_dropdown(cx))
-                    .child(self.scheme_menu(cx))
-                    .child(visit("appearance", "changeTheme", cx)),
-            )
-            .child(line().mt(px(4.)).mb(px(12.)));
-        if self.page == "scheme" {
-            page = page.child(label("configure")).child(div().h(px(10.)));
-            for &key in children("scheme") {
-                page = page.child(row().ml(px(25.)).child(visit(key, key, cx)));
-            }
-            return page;
-        }
-        let e = ui::editor();
-        let values = match self.page {
-            "diff" | "codeReview" => vec![
-                ("added", e.added),
-                ("removed", e.removed),
-                ("changed", e.changed),
-                ("conflict", e.conflict),
-            ],
-            "schemeGeneral" | "consoleColors" => vec![
-                ("foreground", e.fg),
-                ("backgroundColor", e.bg),
-                ("gutter", e.gutter),
-                ("currentLine", e.current),
-                ("selected", e.selection),
-                ("caret", e.caret),
-            ],
-            _ => vec![
-                ("default", e.fg),
-                ("keyword", e.keyword),
-                ("function", e.function),
-                ("comment", e.comment),
-                ("string", e.string),
-                ("number", e.number),
-            ],
-        };
-        for (key, color) in values {
-            page = page.child(
-                row()
-                    .h(px(27.))
-                    .gap_2()
-                    .child(label(key).w(px(165.)))
-                    .child(
-                        div()
-                            .w(px(47.))
-                            .h(px(18.))
-                            .bg(rgb(color))
-                            .rounded(px(3.))
-                            .border_1()
-                            .border_color(rgb(ui::border())),
-                    )
-                    .child(div().font_family(ui::FONT_MONO).child(format!("#{color:06X}"))),
-            );
-        }
-        page.child(heading("preview").mt_4().mb_2()).child(self.preview())
-    }
-
     fn commit(&self, cx: &Context<RootView>) -> Div {
         let o = &self.draft.preferences;
         let p = ui::palette();
@@ -2091,31 +2053,7 @@ impl Dialog {
                     cx,
                 ))
                 .child(check("directories", o.group_changes, |s, v| s.preferences.group_changes = v, cx)),
-            "statusColors" | "fileColors" | "vcsColors" => {
-                body = body.child(check(
-                    "fileStatusColors",
-                    o.show_file_colors,
-                    |s, v| s.preferences.show_file_colors = v,
-                    cx,
-                ));
-                for (key, code) in [("changed", 'M'), ("added", 'A'), ("removed", 'D'), ("untracked", '?')] {
-                    let status = StatusEntry {
-                        index: code,
-                        worktree: ' ',
-                        path: String::new(),
-                        original_path: None,
-                    };
-                    let color = ui::status_color(&status);
-                    body = body.child(
-                        row()
-                            .gap_3()
-                            .child(label(key).w(px(156.)).text_color(rgb(color)))
-                            .child(div().w(px(40.)).h(px(16.)).bg(rgb(color)))
-                            .child(format!("#{color:06X}")),
-                    );
-                }
-                body
-            }
+            "statusColors" | "fileColors" | "vcsColors" => self.scheme(cx),
             "system" => body
                 .child(check(
                     "store",
@@ -2360,6 +2298,7 @@ impl RootView {
             .when_some(d.directory.as_ref(), |el, editor| el.child(editor.overlay(cx)))
             .when(d.language_browser.override_pending(), |el| el.child(d.language_browser.confirm(cx)))
             .when(d.bundles.active(), |el| el.child(d.bundles.overlay(cx)))
+            .when_some(d.picker.as_ref(), |el, picker| el.child(picker.overlay(cx)))
             .on_mouse_move(cx.listener(|this, ev: &gpui::MouseMoveEvent, window, cx| {
                 if let Some(d) = &mut this.preferences {
                     if ev.pressed_button != Some(MouseButton::Left) {

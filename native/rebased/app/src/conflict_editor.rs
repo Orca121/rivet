@@ -173,7 +173,14 @@ impl RootView {
         panel
             .child(div().truncate().child(editor.file.path().to_owned()))
             .child(columns)
-            .child(div().text_color(rgb(ui::muted())).child(status))
+            .child(
+                div()
+                    .text_color(rgb(ui::muted()))
+                    .when(unresolved, |v| {
+                        v.px_2().bg(rgb(ui::editor().conflict)).text_color(rgb(ui::editor().fg))
+                    })
+                    .child(status),
+            )
             .child(actions)
     }
 }
