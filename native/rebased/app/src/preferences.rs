@@ -1,6 +1,7 @@
 //! Settings dialog with a draft, searchable tree, navigation history and live appearance.
 mod fields;
 mod locations;
+mod plugins;
 mod shortcuts;
 use super::*;
 use rebased_core::settings::{MainMenu, ReviewState};
@@ -179,6 +180,8 @@ fn matches_query(key: &'static str, query: &str) -> bool {
         return true;
     }
     let tokens = match key {
+        "plugins" => tr("searchPlugins"),
+        "required" => tr("searchRequired"),
         "paths" => tr("searchPaths"),
         "trusted" => tr("searchTrusted"),
         "presentation" => tr("searchPresentation"),
@@ -223,6 +226,8 @@ pub(super) struct Dialog {
     pinned: bool,
     query: String,
     search: Option<Search>,
+    plugin_search: Option<Search>,
+    plugin: integrations::Integration,
     directory: Option<locations::Editor>,
     pub(super) fields: BTreeMap<&'static str, Search>,
     pub(super) issue_delay: Option<Search>,
@@ -251,6 +256,8 @@ impl Dialog {
             pinned: false,
             query: String::new(),
             search: None,
+            plugin_search: None,
+            plugin: Default::default(),
             directory: None,
             fields: BTreeMap::new(),
             issue_delay: None,
@@ -297,6 +304,10 @@ impl Dialog {
         while let Some(group) = parent(current) {
             self.opened.insert(group);
             current = group;
+        }
+        if !self.query.is_empty() && !self.rows().iter().any(|(key, _)| *key == page) {
+            self.query.clear();
+            self.search = None;
         }
         self.content = ScrollHandle::new();
         if let Some(i) = self.rows().iter().position(|(k, _)| *k == page) {
@@ -472,14 +483,14 @@ impl RootView {
             self.git.github_state = new.github_state.name().into();
             self.git.github_limit = new.github_limit;
             self.git.github_show_diff = new.github_diff;
-            if self.surface == Surface::GitHub {
+            if new.github_enabled && self.surface == Surface::GitHub {
                 self.git.load_github();
             }
         }
         if (old.gitlab_state, old.gitlab_limit) != (new.gitlab_state, new.gitlab_limit) {
             self.git.gitlab_state = new.gitlab_state;
             self.git.gitlab_limit = new.gitlab_limit;
-            if self.surface == Surface::GitLab {
+            if new.gitlab_enabled && self.surface == Surface::GitLab {
                 self.git.load_gitlab();
             }
         }
@@ -489,6 +500,12 @@ impl RootView {
         let refresh = self.settings.preferences.show_hidden != settings.preferences.show_hidden
             || self.settings.preferences.ignored_names != settings.preferences.ignored_names;
         self.settings = settings;
+        if !integrations::enabled_for(self.surface, &self.settings.preferences) {
+            self.set_surface(Surface::Status, cx);
+        }
+        if !self.settings.preferences.terminal_enabled && self.console_tab == 2 {
+            self.console_tab = 1;
+        }
         if refresh {
             self.refresh_project(cx);
         }
@@ -517,6 +534,11 @@ impl RootView {
         let Some(d) = self.preferences.as_mut() else { return };
         d.os_dark = os_dark;
         d.sync_fields(window, cx);
+        if d.page == "plugins" && d.plugin_search.is_none() {
+            let state = cx.new(|cx| InputState::new(window, cx).placeholder(tr("findPlugin")));
+            let sub = cx.subscribe(&state, |_, _, _: &InputEvent, cx| cx.notify());
+            d.plugin_search = Some(Search { state, _sub: sub });
+        }
         if d.fonts.is_empty() {
             d.fonts = cx.text_system().all_font_names();
             d.fonts.extend([ui::FONT_UI.to_string(), ui::FONT_MONO.to_string()]);
@@ -591,8 +613,20 @@ impl RootView {
         }
         let m = event.keystroke.modifiers;
         let state = d.search.as_ref().map(|s| s.state.clone());
+        if key == "escape" && d.page == "plugins" {
+            if let Some(search) = &d.plugin_search {
+                let input = search.state.read(cx);
+                if input.focus_handle(cx).is_focused(window) && !input.value().is_empty() {
+                    search.state.update(cx, |v, cx| v.set_value("", window, cx));
+                    cx.stop_propagation();
+                    cx.notify();
+                    return;
+                }
+            }
+        }
         if d.fields
             .values()
+            .chain(d.plugin_search.iter())
             .any(|field| field.state.read(cx).focus_handle(cx).is_focused(window))
             && !matches!(key, "tab" | "escape" | "enter")
             && !(key == "f" && m.secondary(cx))
@@ -1884,6 +1918,8 @@ impl Dialog {
                 .child(note("issueNote"))
                 .child(row().child(visit("log", "log", cx))),
             "github" | "gitlab" => self.review_page(root, body, cx),
+            "plugins" => self.plugins_page(body, cx),
+            "required" => self.requirements_page(body, root, cx),
             "paths" | "trusted" => self.locations_page(body, cx),
             "terminal" => {
                 #[cfg(windows)]
@@ -2339,6 +2375,20 @@ mod tests {
         for value in ["", "2501", "2.0", "-1", "+1", " 12"] {
             assert_eq!(parse_delay(value), None);
         }
+    }
+
+    #[test]
+    fn m5_links_outside_search_results_reveal_their_target_in_the_tree() {
+        let mut d = Dialog::new(&Settings::default(), "appearance");
+        d.filter("plugins".into());
+        d.visit("required");
+        assert_eq!(d.query, "plugins");
+        d.filter("required plugins".into());
+        d.visit("plugins");
+        assert!(d.query.is_empty());
+        assert!(d.rows().iter().any(|&(page, _)| page == "plugins"));
+        d.history(true);
+        assert_eq!(d.page, "required");
     }
 
     #[test]

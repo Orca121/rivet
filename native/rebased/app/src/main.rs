@@ -39,6 +39,7 @@ use commit_diff::side_by_side_rows;
 mod github;
 mod gitlab;
 mod idea_import;
+mod integrations;
 mod log_detail;
 mod log_refresh;
 mod log_rows;
@@ -693,6 +694,7 @@ impl Drop for RootView {
 
 /// The read state of the M1 Git surfaces and the M3 write state.
 struct GitPanel {
+    requirements: integrations::Requirements,
     repo_path: PathBuf,
     repo_source: &'static str,
     session: Option<RepositorySession>,
@@ -805,6 +807,7 @@ impl GitPanel {
     fn empty() -> Self {
         Self {
             repo_path: PathBuf::new(),
+            requirements: Default::default(),
             repo_source: "welcome",
             session: None,
             error: None,
@@ -917,6 +920,7 @@ impl GitPanel {
         panel.repo_source = source;
         match RepositorySession::open(path) {
             Ok(session) => {
+                panel.requirements = integrations::Requirements::load(path);
                 panel.session = Some(session);
                 panel.refresh();
                 panel.load_branches();
@@ -2507,6 +2511,10 @@ impl RootView {
     }
 
     fn show_console_tab(&mut self, tab: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if tab == 2 && !self.settings.preferences.terminal_enabled {
+            self.open_settings("plugins", cx);
+            return;
+        }
         self.console_tab = tab;
         self.workspace_target = Some(WorkspacePanelKind::Console);
         if tab == 2 {
@@ -2648,7 +2656,7 @@ impl RootView {
             write_diff_scroll: UniformListScrollHandle::new(),
             merge_scroll: ScrollHandle::new(),
         };
-        if let Some(command) = std::env::var_os("REBASED_TERMINAL_COMMAND") {
+        if let Some(command) = std::env::var_os("REBASED_TERMINAL_COMMAND").filter(|_| view.settings.preferences.terminal_enabled) {
             view.console_tab = 2;
             view.workspace_target = Some(WorkspacePanelKind::Console);
             view.surface = Surface::Status;
@@ -2808,6 +2816,10 @@ impl RootView {
     }
 
     fn set_surface(&mut self, surface: Surface, cx: &mut Context<Self>) {
+        if !integrations::enabled_for(surface, &self.settings.preferences) {
+            self.open_settings("plugins", cx);
+            return;
+        }
         if surface == Surface::Search {
             self.open_search(search::Tab::All, cx);
             return;
@@ -4198,18 +4210,26 @@ impl RootView {
                         self.console_tab == 1,
                         cx.listener(|this, _, window, cx| this.show_console_tab(1, window, cx)),
                     ))
-                    .child(ui::tab(
-                        "console-tab-terminal",
-                        "Terminal",
-                        self.console_tab == 2,
-                        cx.listener(|this, _, window, cx| this.show_console_tab(2, window, cx)),
-                    ))
+                    .when(self.settings.preferences.terminal_enabled, |d| {
+                        d.child(ui::tab(
+                            "console-tab-terminal",
+                            "Terminal",
+                            self.console_tab == 2,
+                            cx.listener(|this, _, window, cx| this.show_console_tab(2, window, cx)),
+                        ))
+                    })
                     .child(div().flex_1())
                     .child(ui::icon_button(
                         "console-more",
                         "icons/more.svg",
                         false,
-                        cx.listener(|this, _, window, cx| this.show_console_tab((this.console_tab + 1) % 3, window, cx)),
+                        cx.listener(|this, _, window, cx| {
+                            this.show_console_tab(
+                                (this.console_tab + 1) % if this.settings.preferences.terminal_enabled { 3 } else { 2 },
+                                window,
+                                cx,
+                            )
+                        }),
                     )),
             )
             .child(ui::separator(true))

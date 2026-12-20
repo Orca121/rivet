@@ -172,6 +172,10 @@ pub struct Preferences {
     pub show_toolbars: bool,
     pub locations: crate::locations::Locations,
     pub terminal_directory: String,
+    pub terminal_enabled: bool,
+    pub github_enabled: bool,
+    pub gitlab_enabled: bool,
+    pub required_plugins: std::collections::BTreeMap<PathBuf, std::collections::BTreeSet<String>>,
     pub terminal_scrollback: u16,
     pub terminal_scroll_on_input: bool,
     pub terminal_block_cursor: bool,
@@ -285,6 +289,10 @@ impl Default for Preferences {
             show_toolbars: true,
             locations: Default::default(),
             terminal_directory: String::new(),
+            terminal_enabled: true,
+            github_enabled: true,
+            gitlab_enabled: true,
+            required_plugins: Default::default(),
             terminal_scrollback: 2000,
             terminal_scroll_on_input: true,
             terminal_block_cursor: false,
@@ -419,6 +427,16 @@ impl Preferences {
             "log_tool_branches" => self.log_tool_branches = value.parse().unwrap_or(self.log_tool_branches),
             "show_status_bar" => self.show_status_bar = value.parse().unwrap_or(self.show_status_bar),
             "show_toolbars" => self.show_toolbars = value.parse().unwrap_or(self.show_toolbars),
+            "terminal_enabled" => self.terminal_enabled = value.parse().unwrap_or(self.terminal_enabled),
+            "github_enabled" => self.github_enabled = value.parse().unwrap_or(self.github_enabled),
+            "gitlab_enabled" => self.gitlab_enabled = value.parse().unwrap_or(self.gitlab_enabled),
+            "required_plugin" => {
+                if let Some((id, path)) = value.split_once('=') {
+                    if valid_plugin_id(id) && crate::locations::valid_folder(Path::new(path)) {
+                        self.required_plugins.entry(path.into()).or_default().insert(id.into());
+                    }
+                }
+            }
             "path_variable" => {
                 if let Some((name, path)) = value.split_once('=') {
                     if crate::locations::valid_variable(name) && crate::locations::valid_folder(Path::new(path)) {
@@ -589,6 +607,14 @@ impl Preferences {
         let _ = writeln!(text, "log_tool_branches={}", self.log_tool_branches);
         let _ = writeln!(text, "show_status_bar={}", self.show_status_bar);
         let _ = writeln!(text, "show_toolbars={}", self.show_toolbars);
+        let _ = writeln!(text, "terminal_enabled={}", self.terminal_enabled);
+        let _ = writeln!(text, "github_enabled={}", self.github_enabled);
+        let _ = writeln!(text, "gitlab_enabled={}", self.gitlab_enabled);
+        for (path, ids) in &self.required_plugins {
+            for id in ids {
+                let _ = writeln!(text, "required_plugin={id}={}", path.display());
+            }
+        }
         for (key, path) in &self.locations.variables {
             let _ = writeln!(text, "path_variable={key}={}", path.display());
         }
@@ -657,9 +683,17 @@ impl Preferences {
             .iter()
             .all(|s| valid_input(s))
             && self.locations.valid()
+            && self
+                .required_plugins
+                .iter()
+                .all(|(path, ids)| crate::locations::valid_folder(path) && ids.iter().all(|id| valid_plugin_id(id)))
             && self.quick_actions.len() <= 12
             && self.quick_actions.iter().all(|id| valid_action(id))
     }
+}
+
+pub fn valid_plugin_id(id: &str) -> bool {
+    (1..=256).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
 }
 
 fn valid_action(id: &str) -> bool {
@@ -989,6 +1023,27 @@ mod tests {
         let mut bad = prefs;
         bad.preferences.ui_font = "Font\nrecent=/danger".into();
         assert!(bad.save(&std::env::temp_dir().join("rivet-must-not-exist")).is_err());
+    }
+
+    #[test]
+    fn m5_plugin_state_is_local_to_each_repository() {
+        let mut settings = Settings::default();
+        let p = &mut settings.preferences;
+        p.github_enabled = false;
+        p.gitlab_enabled = false;
+        p.terminal_enabled = false;
+        let repo = std::env::temp_dir().join("work=项目");
+        p.required_plugins.insert(
+            repo.clone(),
+            ["Git4Idea".into(), "org.jetbrains.plugins.terminal".into()].into_iter().collect(),
+        );
+        let loaded = Settings::parse(&settings.render());
+        assert_eq!(settings, loaded);
+        assert!(!loaded.preferences.required_plugins.contains_key(&repo.join("sub")));
+        assert!(Settings::parse("required_plugin=bad plugin=folder\nrequired_plugin=Git=relative")
+            .preferences
+            .required_plugins
+            .is_empty());
     }
 
     #[test]

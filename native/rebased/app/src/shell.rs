@@ -335,13 +335,24 @@ impl RootView {
             .child(
                 trigger("all-tools", tr("tools"))
                     .child(ui::icon("icons/moreHorizontal.svg"))
-                    .dropdown_menu(move |menu, _, _| pages(pages(menu, &root, TOOLS).separator(), &root, GIT_PAGES)),
+                    .dropdown_menu(move |menu, _, cx| {
+                        let Some(view) = root.upgrade() else { return menu };
+                        let prefs = &view.read(cx).settings.preferences;
+                        let tools = TOOLS
+                            .iter()
+                            .copied()
+                            .filter(|(_, page)| integrations::enabled_for(*page, prefs))
+                            .collect::<Vec<_>>();
+                        pages(pages(menu, &root, &tools).separator(), &root, GIT_PAGES)
+                    }),
             )
             .child(div().flex_1())
-            .child(
-                ui::stripe_button("icons/terminal@20x20.svg", tr("terminal"), terminal)
-                    .on_click(cx.listener(|this, _, window, cx| this.toggle_console(2, window, cx))),
-            )
+            .when(self.settings.preferences.terminal_enabled, |d| {
+                d.child(
+                    ui::stripe_button("icons/terminal@20x20.svg", tr("terminal"), terminal)
+                        .on_click(cx.listener(|this, _, window, cx| this.toggle_console(2, window, cx))),
+                )
+            })
             .child(
                 ui::stripe_button("icons/vcs@20x20.svg", tr("git"), log || (console && !terminal))
                     .on_click(cx.listener(|this, _, window, cx| this.toggle_git(window, cx))),
@@ -525,7 +536,7 @@ impl RootView {
                 self.toggle_git(window, cx);
                 self.present("log", "Alt+9", cx);
             }
-            (false, true, false, "f12") => {
+            (false, true, false, "f12") if self.settings.preferences.terminal_enabled => {
                 self.toggle_console(2, window, cx);
                 self.present("terminal", "Alt+F12", cx);
             }

@@ -79,6 +79,7 @@ impl Hit {
 }
 
 struct Query {
+    hosting: (bool, bool),
     masks: rebased_core::file_masks::FileMasks,
     repo: PathBuf,
     index: Option<PathBuf>,
@@ -125,6 +126,9 @@ impl Query {
         if matches!(tab, Tab::All | Tab::Actions) {
             let tokens: Vec<_> = query.split_whitespace().map(|s| s.to_lowercase()).collect();
             for &(key, target) in ACTIONS {
+                if (target == Surface::GitHub && !self.hosting.0) || (target == Surface::GitLab && !self.hosting.1) {
+                    continue;
+                }
                 let label = tr(key);
                 let aliases = match target {
                     Surface::Blame => "blame",
@@ -240,6 +244,7 @@ impl RootView {
         f.generation += 1;
         let generation = f.generation;
         let request = Query {
+            hosting: (self.settings.preferences.github_enabled, self.settings.preferences.gitlab_enabled),
             masks: self.settings.preferences.file_masks(),
             repo: self.git.repo_path.clone(),
             index: self.git.text_index.clone().filter(|_| self.git.text_index_ready),
@@ -654,6 +659,7 @@ mod tests {
 
     fn query(root: &Path, tab: Tab, term: &str, case: bool, index: Option<PathBuf>) -> Vec<Hit> {
         Query {
+            hosting: (true, true),
             masks: Default::default(),
             repo: root.into(),
             tab,
@@ -663,6 +669,23 @@ mod tests {
         }
         .run()
         .unwrap()
+    }
+
+    #[test]
+    fn m5_disabled_hosting_actions_do_not_appear_in_search() {
+        let hits = Query {
+            masks: Default::default(),
+            hosting: (false, true),
+            repo: "absent".into(),
+            tab: Tab::Actions,
+            term: "git".into(),
+            case: false,
+            index: None,
+        }
+        .run()
+        .unwrap();
+        assert!(hits.iter().any(|hit| matches!(hit.target, Target::Action(Surface::GitLab))));
+        assert!(!hits.iter().any(|hit| matches!(hit.target, Target::Action(Surface::GitHub))));
     }
 
     #[test]
@@ -698,6 +721,7 @@ mod tests {
                     rebased_core::file_masks::FileMasks::new("", "docs/*"),
                 ] {
                     let filtered = Query {
+                        hosting: (true, true),
                         masks,
                         repo: repo.clone(),
                         tab,

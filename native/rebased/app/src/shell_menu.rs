@@ -236,7 +236,9 @@ impl RootView {
                 entries.push(visit(&("project", Surface::Project)));
                 entries.push(visit(&("commit", Surface::Status)));
                 entries.push(visit(&("log", Surface::CommitLog)));
-                entries.push(item("terminal", "Alt+F12", C::Terminal).enabled(self.git.session.is_some()));
+                if prefs.terminal_enabled {
+                    entries.push(item("terminal", "Alt+F12", C::Terminal).enabled(self.git.session.is_some()));
+                }
                 entries.push(item("menu.toolbar", "", C::Toolbars).checked(prefs.show_toolbars).divider());
                 entries.push(item("menu.status", "", C::StatusBar).checked(prefs.show_status_bar));
                 entries.push(item("log.editor", "", C::LogPlacement).checked(self.log_layout == LogLayout::EditorArea));
@@ -244,8 +246,15 @@ impl RootView {
             Group::Git => entries.extend(shell::GIT_PAGES.iter().map(visit)),
             Group::Tools => {
                 entries.push(item("quick.list", "Ctrl+Shift+Q", C::Group(Group::Quick)));
-                entries.extend(shell::TOOLS.iter().map(visit));
-                entries.push(item("terminal", "Alt+F12", C::Terminal).enabled(self.git.session.is_some()));
+                entries.extend(
+                    shell::TOOLS
+                        .iter()
+                        .filter(|(_, page)| integrations::enabled_for(*page, prefs))
+                        .map(visit),
+                );
+                if prefs.terminal_enabled {
+                    entries.push(item("terminal", "Alt+F12", C::Terminal).enabled(self.git.session.is_some()));
+                }
             }
         }
         entries

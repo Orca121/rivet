@@ -61,6 +61,13 @@ def exercise(exe, out, root, mode):
         git("tag", "v1.0")
         git("branch", "release")
         head = git("rev-parse", "HEAD").decode().strip()
+    if mode == "--integrations":
+        declaration = repo / ".idea/externalDependencies.xml"
+        declaration.parent.mkdir()
+        declaration.write_text('<project><component name="ExternalDependencies">'
+                               '<plugin id="org.jetbrains.plugins.github" min-version="243" max-version="251.*"/>'
+                               '<plugin id="vendor.fixture"/></component></project>', encoding="utf8")
+        original_xml = declaration.read_bytes()
     before = state()
     user = ctypes.windll.user32
     report = dict(head=head, dpi=192, client=[2880, 1704])
@@ -194,6 +201,75 @@ def exercise(exe, out, root, mode):
                 if settings().get("log_preview_right") != "false":
                     raise RuntimeError("The compact Log toolbar could not restore the bottom preview")
                 report["compact_restore"] = True
+                continue
+
+            if mode == "--integrations":
+                original = config.read_bytes()
+                select_page("plugins", False)
+                frame(f"plugins-{iteration}")
+                if not iteration:
+                    pick(480, 271)
+                    frame("hub-off")
+                    pick(360, 136)
+                    type_text("terminal")
+                    frame("plugin-filter")
+                    key(hwnd, 0x1B)
+                    frame("plugin-clear")
+                    def terminal_box(name):
+                        with Image.open(out/(name+".png")) as shot:
+                            box = tuple(round(v * scale) for v in (738, 455, 760, 484))
+                            return shot.crop(box).convert("RGB").tobytes()
+                    full = terminal_box("hub-off")
+                    if full == terminal_box("plugin-filter") or full != terminal_box("plugin-clear"):
+                        raise RuntimeError("The plugin filter did not narrow and restore the list")
+                    report["clear_plugin_filter"] = True
+                    pick(360, 136)
+                    type_text("terminal")
+                    pick(479, 213)
+                    frame("terminal-off")
+                select_page("required plugins", True)
+                frame(f"required-{iteration}")
+                if not iteration:
+                    pick(821, 97)
+                    frame("add-dependency")
+                    key(hwnd, 0x28)
+                    key(hwnd, 0x0D)
+                    frame("required-added")
+                else:
+                    if settings().get("required_plugin") != f"Git4Idea={repo}":
+                        raise RuntimeError("Lost the project-specific plugin requirement")
+                    pick(832, 332)
+                    pick(846, 168)
+                    frame("required-restored")
+                    pick(280, 436)
+                    frame("plugins-via-link")
+                    select_page("plugins", False)
+                    frame("search-after-link")
+                    pick(473, 391)
+                    frame("terminal-restored")
+                if config.read_bytes() != original:
+                    raise RuntimeError("Plugin changes were saved before Apply")
+                pick(669, 669)
+                time.sleep(0.7)
+                frame(f"workspace-plugins-{iteration}")
+                current = settings()
+                expected = dict(github_enabled="false", gitlab_enabled="true", terminal_enabled="false",
+                                required_plugin=f"Git4Idea={repo}")
+                if iteration:
+                    expected.update(github_enabled="true", terminal_enabled="true", required_plugin=None)
+                    with Image.open(out/"workspace-plugins-0.png") as off, Image.open(out/"workspace-plugins-1.png") as on:
+                        box = tuple(round(v * scale) for v in (6, 754, 34, 784))
+                        delta = ImageChops.difference(off.crop(box).convert("RGB"), on.crop(box).convert("RGB"))
+                        if sum(delta.convert("L").histogram()[56:]) < 50:
+                            raise RuntimeError("Terminal did not reappear on the tool stripe")
+                    report.update(terminal_stripe_restored=True, enable_required=True, remove_local=True)
+                diff = {k: current.get(k) for k, v in expected.items() if current.get(k) != v}
+                if diff:
+                    raise RuntimeError(f"Unexpected plugin settings on pass {iteration}: {diff}")
+                if declaration.read_bytes() != original_xml:
+                    raise RuntimeError("Project requirements changed")
+                report.update(integrations=True, filtered=True, project_xml_unchanged=True,
+                              required="Git4Idea", restart=bool(iteration))
                 continue
 
             if mode == "--locations":
