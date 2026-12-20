@@ -1,5 +1,5 @@
 use super::*;
-use rebased_core::RowPage;
+use rebased_core::{language::Language, RowPage};
 use ui::{message as tr, metrics};
 
 #[derive(Default)]
@@ -85,7 +85,7 @@ fn gutter(number: Option<usize>) -> impl IntoElement {
         .child(number.map(|n| n.to_string()).unwrap_or_default())
 }
 
-fn code(text: &str, changed: bool, added: bool) -> impl IntoElement {
+fn code(text: &str, changed: bool, added: bool, language: Language) -> impl IntoElement {
     let bg = match (changed, added) {
         (false, _) => ui::editor().bg,
         (true, true) => ui::editor().added,
@@ -98,10 +98,15 @@ fn code(text: &str, changed: bool, added: bool) -> impl IntoElement {
         .whitespace_nowrap()
         .px_2()
         .bg(rgb(bg))
-        .child(ui::source(text.to_owned()))
+        .child(ui::source(text.to_owned(), language))
 }
 
-pub(super) fn render_row(row: &SideRow, unified: bool) -> impl IntoElement {
+pub(super) fn render_row(row: &SideRow, unified: bool, language: Language) -> impl IntoElement {
+    let language = if row.old_no.is_none() && row.new_no.is_none() {
+        Language::Plain
+    } else {
+        language
+    };
     let line = div()
         .flex()
         .w_full()
@@ -134,12 +139,13 @@ pub(super) fn render_row(row: &SideRow, unified: bool) -> impl IntoElement {
             text,
             row.old_changed || row.new_changed,
             row.new_changed,
+            language,
         ))
     } else {
-        line.child(code(&row.old_text, row.old_changed, false))
+        line.child(code(&row.old_text, row.old_changed, false, language))
             .child(div().w(px(1.)).h_full().bg(rgb(ui::border())))
             .child(gutter(row.new_no))
-            .child(code(&row.new_text, row.new_changed, true))
+            .child(code(&row.new_text, row.new_changed, true, language))
     }
 }
 
@@ -276,8 +282,13 @@ impl RootView {
             uniform_list(
                 "commit-diff-lines",
                 lines.len(),
-                cx.processor(move |_, range: std::ops::Range<usize>, _, _| {
-                    range.map(|index| render_row(&lines[index], unified)).collect::<Vec<_>>()
+                cx.processor(move |this, range: std::ops::Range<usize>, _, _| {
+                    range
+                        .map(|index| {
+                            let row = &lines[index];
+                            render_row(row, unified, this.file_language(this.git.diff.file_at(row.source)))
+                        })
+                        .collect::<Vec<_>>()
                 }),
             )
             .w_full()

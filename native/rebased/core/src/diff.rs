@@ -199,9 +199,18 @@ pub struct RowPage {
     pub coordinates: Vec<(Option<usize>, Option<usize>)>,
     /// File labels keyed by the local row of each hunk header.
     pub files: std::collections::BTreeMap<usize, String>,
+    paths: std::collections::BTreeMap<usize, Option<std::path::PathBuf>>,
 }
 
 impl RowPage {
+    /// Return the work tree path, including on a page that starts inside a hunk.
+    pub fn file_at(&self, row: usize) -> Option<&std::path::Path> {
+        if row >= self.lines.len() {
+            return None;
+        }
+        self.paths.range(..=row).next_back()?.1.as_deref()
+    }
+
     /// True when the page holds no row.
     pub fn is_empty(&self) -> bool {
         self.lines.is_empty()
@@ -211,6 +220,51 @@ impl RowPage {
     pub fn len(&self) -> usize {
         self.lines.len()
     }
+}
+
+fn diff_path(raw: &str) -> Option<std::path::PathBuf> {
+    let name = raw.split('\t').next()?;
+    if name == "/dev/null" {
+        return None;
+    }
+    let decoded;
+    let text = if let Some(quoted) = name.strip_prefix('"') {
+        let mut bytes = quoted.strip_suffix('"')?.bytes();
+        let mut out = Vec::new();
+        while let Some(b) = bytes.next() {
+            if b != b'\\' {
+                out.push(b);
+                continue;
+            }
+            out.push(match bytes.next()? {
+                b'n' => b'\n',
+                b'r' => b'\r',
+                b't' => b'\t',
+                b'a' => 7,
+                b'b' => 8,
+                b'f' => 12,
+                b'v' => 11,
+                b'\\' => b'\\',
+                b'"' => b'"',
+                a @ b'0'..=b'3' => {
+                    let b = bytes.next()?.checked_sub(b'0')?;
+                    let c = bytes.next()?.checked_sub(b'0')?;
+                    if b > 7 || c > 7 {
+                        return None;
+                    }
+                    ((a - b'0') << 6) | (b << 3) | c
+                }
+                _ => return None,
+            });
+        }
+        decoded = String::from_utf8(out).ok()?;
+        decoded.as_str()
+    } else {
+        name
+    };
+    let path = text.strip_prefix("a/").or_else(|| text.strip_prefix("b/")).unwrap_or(text);
+    let path = std::path::Path::new(path);
+    (!path.as_os_str().is_empty() && path.components().all(|p| matches!(p, std::path::Component::Normal(_)))).then(|| path.to_owned())
 }
 
 /// Parse one page of rendered rows from a unified diff.
@@ -228,12 +282,26 @@ pub fn paged_rows(text: &str, first_row: usize, max_rows: usize) -> RowPage {
     let mut in_hunk = false;
     let (mut old, mut new) = (1usize, 1usize);
     let mut file = None;
+    let mut path = None;
+    let mut new_file = true;
 
     for raw in text.lines() {
         if let Some(label) = raw.strip_prefix("diff --git ") {
             in_hunk = false;
             file = Some(label);
+            path = None;
+            new_file = true;
             continue;
+        }
+        if !in_hunk {
+            if let Some(old_file) = raw.strip_prefix("--- ") {
+                path = diff_path(old_file);
+            }
+            if let Some(new_name) = raw.strip_prefix("+++ ") {
+                if new_name != "/dev/null" {
+                    path = diff_path(new_name);
+                }
+            }
         }
         if raw.starts_with("@@ ") {
             in_hunk = true;
@@ -241,6 +309,10 @@ pub fn paged_rows(text: &str, first_row: usize, max_rows: usize) -> RowPage {
                 (old, new) = (a, b);
             }
             if row >= first_row && row < end {
+                if new_file {
+                    page.paths.insert(page.len(), path.take());
+                    new_file = false;
+                }
                 if let Some(label) = file {
                     page.files.insert(page.lines.len(), label.to_owned());
                 }
@@ -260,6 +332,10 @@ pub fn paged_rows(text: &str, first_row: usize, max_rows: usize) -> RowPage {
             _ => continue,
         };
         if row >= first_row && row < end {
+            if new_file {
+                page.paths.insert(page.len(), path.take());
+                new_file = false;
+            }
             page.coordinates.push((left.then_some(old), right.then_some(new)));
             page.lines.push(make(raw[1..].to_string()));
         }
@@ -444,6 +520,27 @@ mod diff_page_tests {
             assert_eq!(page.lines, all.lines[start..start + page.len()]);
         }
         assert_eq!(paged_rows(text, 6, 3).files[&1], "a/b b/b");
+    }
+
+    #[test]
+    fn m5_diff_paths_follow_renames_deletions_unicode_and_partial_hunks() {
+        let text = concat!(
+            "diff --git a/old b/new name.py\n--- a/old\n+++ b/new name.py\t\n@@ -1 +1 @@\n-a\n+b\n",
+            "diff --git a/out.rs b/out.rs\n--- a/out.rs\n+++ /dev/null\n@@ -1 +0,0 @@\n--- a/also.txt\n",
+            "diff --git a/u b/u\n--- /dev/null\n+++ \"b/\\344\\270\\255.rs\"\n@@ -0,0 +1 @@\n+++ b/foo\n",
+        );
+        let all = paged_rows(text, 0, 20);
+        for (row, name) in ["new name.py", "new name.py", "new name.py", "out.rs", "out.rs", "中.rs", "中.rs"]
+            .iter()
+            .enumerate()
+        {
+            let expected = Some(std::path::Path::new(name));
+            assert_eq!(all.file_at(row), expected);
+            assert_eq!(paged_rows(text, row, 1).file_at(0), expected);
+        }
+        assert_eq!(all.file_at(7), None);
+        assert_eq!(diff_path("b/../other"), None);
+        assert_eq!(diff_path("\"b/\\555bad\""), None);
     }
 
     #[test]

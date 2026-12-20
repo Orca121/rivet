@@ -154,10 +154,14 @@ use gpui::component::input::{
 };
 use std::ops::Range;
 
-struct SourceHighlighter(Rope);
+use rebased_core::language::Language;
 
-pub(super) fn editor_highlighter(enabled: bool) -> InputHighlighterFactory {
-    std::rc::Rc::new(move |_| enabled.then(|| Box::new(SourceHighlighter(Rope::new())) as Box<dyn InputHighlighter>))
+struct SourceHighlighter(Rope, Language);
+
+pub(super) fn editor_highlighter(enabled: bool, language: Language) -> InputHighlighterFactory {
+    std::rc::Rc::new(move |_| {
+        (enabled && language != Language::Plain).then(|| Box::new(SourceHighlighter(Rope::new(), language)) as Box<dyn InputHighlighter>)
+    })
 }
 
 impl InputHighlighter for SourceHighlighter {
@@ -170,7 +174,7 @@ impl InputHighlighter for SourceHighlighter {
     }
 
     fn styles(&self, range: &Range<usize>, _: &dyn HighlightStyleResolver) -> Vec<(Range<usize>, gpui::HighlightStyle)> {
-        source_styles(&self.0, range.clone(), ui::editor())
+        source_styles(&self.0, range.clone(), ui::editor(), self.1)
     }
 
     fn fold_ranges(&self, _: &Rope) -> Vec<FoldRange> {
@@ -178,7 +182,7 @@ impl InputHighlighter for SourceHighlighter {
     }
 }
 
-fn source_styles(text: &Rope, range: Range<usize>, editor: Editor) -> Vec<(Range<usize>, gpui::HighlightStyle)> {
+fn source_styles(text: &Rope, range: Range<usize>, editor: Editor, language: Language) -> Vec<(Range<usize>, gpui::HighlightStyle)> {
     let mut result = Vec::new();
     let mut next = range.start;
     if !range.is_empty() && range.end <= text.len() {
@@ -189,7 +193,7 @@ fn source_styles(text: &Rope, range: Range<usize>, editor: Editor) -> Vec<(Range
             if text.line_len(line) > 16384 {
                 continue;
             }
-            for (run, style) in spans(&text.slice_line(line).to_string(), editor) {
+            for (run, style) in language_spans(&text.slice_line(line).to_string(), editor, language) {
                 let start = (offset + run.start).max(range.start);
                 let end = (offset + run.end).min(range.end);
                 if start >= end {
@@ -209,12 +213,43 @@ fn source_styles(text: &Rope, range: Range<usize>, editor: Editor) -> Vec<(Range
     result
 }
 
-fn spans(text: &str, e: Editor) -> Vec<(std::ops::Range<usize>, gpui::HighlightStyle)> {
+fn keyword(language: Language, word: &str) -> bool {
+    use Language::*;
+    let list = match language {
+        Plain | Markdown | Xml | Html => "",
+        Rust => "as async await break const continue crate dyn else enum extern false fn for if impl in let loop match mod move mut pub ref return self Self static struct super trait true type unsafe use where while Some None Ok Err",
+        Javascript | Typescript => "as async await boolean break case catch class const continue debugger declare default delete do else enum export extends false finally for from function get if implements import in instanceof interface let new null of private protected public readonly return set static super switch this throw true try type typeof undefined var void while with yield",
+        Python => "False None True and as assert async await break class continue def del elif else except finally for from global if import in is lambda nonlocal not or pass raise return try while with yield match case",
+        Json | Jsonc | Toml => "true false null",
+        Yaml => "true false True False null Null yes no",
+        Shell => "case do done elif else esac export fi for function if in local return set then until while",
+        Go => "break case chan const continue default defer else fallthrough for func go goto if import interface map package range return select struct switch type var true false nil",
+        Sql => return "SELECT FROM WHERE AND OR NOT JOIN LEFT RIGHT CROSS OUTER GROUP ORDER BY LIMIT AS DESC ASC INTO VALUES INSERT UPDATE SET DELETE CREATE TABLE PRIMARY KEY NULL DEFAULT ON INNER HAVING UNION IS IN DISTINCT DROP ALTER COUNT TRUE FALSE".split_whitespace().any(|key| key.eq_ignore_ascii_case(word)),
+        Lua => "and break do else elseif end false for function if in local nil not or repeat return then true until while",
+        Ruby => "class module def if elsif else end begin rescue do while unless when case then yield return break next require true false self nil",
+        Css => "important inherit initial unset auto none",
+        _ => "fun if else while for in var const enum struct type return break continue new true false import from export self static async await class public private protected override final abstract void int float bool null val as package try catch switch case extends throw throws this super interface include namespace using auto",
+    };
+    list.split_ascii_whitespace().any(|candidate| candidate == word)
+}
+
+fn language_spans(text: &str, e: Editor, language: Language) -> Vec<(Range<usize>, gpui::HighlightStyle)> {
+    use Language::*;
+    if language == Plain {
+        return vec![];
+    }
     let mut out = Vec::new();
     let mut chars = text.char_indices().peekable();
+    let marker = language.comment();
+    let markup = matches!(language, Html | Xml);
+    let mut in_tag = false;
     let mut declaration = false;
     while let Some((start, c)) = chars.next() {
-        let tint = if c == '/' && chars.peek().is_some_and(|x| x.1 == '/') || c == '#' && !text[start..].starts_with("#[") {
+        let rest = &text[start..];
+        if markup && c == '>' {
+            in_tag = false;
+        }
+        let tint = if marker.is_some_and(|token| rest.starts_with(token)) || (markup && rest.starts_with("<!--")) {
             out.push((
                 start..text.len(),
                 gpui::HighlightStyle {
@@ -223,7 +258,28 @@ fn spans(text: &str, e: Editor) -> Vec<(std::ops::Range<usize>, gpui::HighlightS
                 },
             ));
             break;
-        } else if c == '"' || c == '\'' || c == '\u{60}' {
+        } else if language == Markdown && c == '#' && start == text.len() - text.trim_start().len() {
+            while chars.peek().is_some() {
+                chars.next();
+            }
+            e.keyword
+        } else if markup && c == '<' {
+            declaration = true;
+            in_tag = true;
+            continue;
+        } else if markup && !in_tag {
+            continue;
+        } else if c == '"'
+            || (c == '\'' && !matches!(language, Json | Jsonc))
+            || (c == '\u{60}' && matches!(language, Javascript | Typescript | Go | Markdown | Sql | Shell))
+        {
+            if language == Rust
+                && c == '\''
+                && chars.peek().is_some_and(|v| v.1.is_alphabetic() || v.1 == '_')
+                && rest.chars().nth(2) != Some('\'')
+            {
+                continue;
+            }
             let mut escape = false;
             for (_, ch) in chars.by_ref() {
                 if ch == c && !escape {
@@ -249,16 +305,13 @@ fn spans(text: &str, e: Editor) -> Vec<(std::ops::Range<usize>, gpui::HighlightS
                 declaration = false;
                 e.function
             } else {
-                match word {
-                    "fn" | "fun" | "def" | "function" => {
-                        declaration = true;
-                        e.keyword
-                    }
-                    "use" | "mod" | "if" | "else" | "while" | "for" | "in" | "match" | "loop" | "pub" | "let" | "mut" | "var" | "const"
-                    | "enum" | "trait" | "struct" | "impl" | "type" | "return" | "break" | "continue" | "new" | "true" | "false"
-                    | "None" | "Some" | "import" | "from" | "export" | "self" | "static" | "async" | "await" | "class" | "public"
-                    | "private" | "void" | "int" | "null" | "val" | "as" | "where" | "package" | "try" | "catch" => e.keyword,
-                    _ => continue,
+                if keyword(language, word) {
+                    declaration = matches!(word, "fn" | "func" | "fun" | "def" | "function" | "class" | "struct" | "enum");
+                    e.keyword
+                } else if in_tag {
+                    e.keyword
+                } else {
+                    continue;
                 }
             }
         } else {
@@ -275,10 +328,14 @@ fn spans(text: &str, e: Editor) -> Vec<(std::ops::Range<usize>, gpui::HighlightS
     }
     out
 }
-pub(super) fn source(text: String, e: Editor, options: &Preferences) -> gpui::StyledText {
+pub(super) fn source(text: String, e: Editor, options: &Preferences, language: Language) -> gpui::StyledText {
     let text = text.replace('\t', &" ".repeat(options.tab_size as usize));
     let text = if options.whitespace { text.replace(' ', "·") } else { text };
-    let highlights = if options.highlight_syntax { spans(&text, e) } else { Vec::new() };
+    let highlights = if options.highlight_syntax && text.len() <= 16384 {
+        language_spans(&text, e, language)
+    } else {
+        Vec::new()
+    };
     gpui::StyledText::new(text).with_highlights(highlights)
 }
 
@@ -313,7 +370,7 @@ mod tests {
         let text = "fn 测试() {\n    // 你好\n    let x = 42;\n}";
         let rope = Rope::from(text);
         let region = text.find('测').unwrap()..text.find(';').unwrap();
-        let runs = source_styles(&rope, region.clone(), Editor::from_name("Islands Dark"));
+        let runs = source_styles(&rope, region.clone(), Editor::from_name("Islands Dark"), Language::Rust);
         let mut cursor = region.start;
         let mut colored = Vec::new();
         for (range, style) in runs {
@@ -328,9 +385,27 @@ mod tests {
     }
 
     #[test]
+    fn m5_language_highlights_distinguish_operators_comments_and_markup() {
+        let e = Editor::from_name("Islands Dark");
+        let parts = |line: &str, lang| {
+            language_spans(line, e, lang)
+                .into_iter()
+                .map(|(r, _)| line[r].to_owned())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(parts("v = 8 // 2 # result", Language::Python), ["8", "2", "# result"]);
+        assert_eq!(parts("let x = 5; // ok", Language::Rust), ["let", "5", "// ok"]);
+        assert_eq!(parts("select '中' -- 你好", Language::Sql), ["select", "'中'", "-- 你好"]);
+        assert_eq!(parts("<div id=\"x\">if</div>", Language::Html), ["div", "id", "\"x\"", "div"]);
+        assert_eq!(parts("let v = true", Language::Json), ["true"]);
+        assert_eq!(parts("&'a str // borrowed", Language::Rust), ["// borrowed"]);
+        assert!(parts("foo() 123 # abc", Language::Plain).is_empty());
+    }
+
+    #[test]
     fn m5_preview_colors_use_character_boundaries() {
         let line = "fn 名字() { let 值 = \"👋\"; } // 说明";
-        let items = spans(line, Editor::from_name("Islands Dark"));
+        let items = language_spans(line, Editor::from_name("Islands Dark"), Language::Rust);
         assert_eq!(
             items.into_iter().map(|(r, _)| &line[r]).collect::<Vec<_>>(),
             ["fn", "名字", "let", "\"👋\"", "// 说明"]

@@ -52,7 +52,7 @@ impl Line {
         left..right
     }
 
-    fn actions(&self, file: &Path, prefs: &Preferences) -> Vec<Edit> {
+    fn actions(&self, language: Language, prefs: &Preferences) -> Vec<Edit> {
         let mut edits = Vec::new();
         let target = self.target();
         let word = &self.text[target.clone()];
@@ -70,7 +70,7 @@ impl Line {
             }
         }
         if prefs.intent_comment && !self.text.trim().is_empty() {
-            if let Some(symbol) = comment_marker(file) {
+            if let Some(symbol) = language.comment() {
                 let content = self.text.trim_start();
                 let start = self.text.len() - content.len();
                 if let Some(rest) = content.strip_prefix(symbol) {
@@ -91,7 +91,7 @@ impl Line {
         edits
     }
 
-    fn hint(&self, file: &Path, prefs: &Preferences) -> Option<String> {
+    fn hint(&self, file: &Path, language: Language, prefs: &Preferences) -> Option<String> {
         if !self.selection.is_empty() || self.selection.end != self.text.len() {
             return None;
         }
@@ -108,7 +108,7 @@ impl Line {
             }
         }
         if prefs.inlay_types {
-            return literal_hint(&self.text, file);
+            return literal_hint(&self.text, language);
         }
         None
     }
@@ -118,25 +118,14 @@ fn word_char(ch: char) -> bool {
     ch.is_alphanumeric() || ch == '_'
 }
 
-fn comment_marker(file: &Path) -> Option<&'static str> {
-    match file.extension()?.to_str()?.to_ascii_lowercase().as_str() {
-        "rs" | "java" | "kt" | "kts" | "js" | "ts" | "jsx" | "tsx" | "c" | "h" | "cpp" | "cc" | "cxx" | "cs" | "hpp" | "swift" | "go"
-        | "dart" | "scala" | "php" | "jsonc" => Some("//"),
-        "py" | "sh" | "rb" | "yml" | "yaml" | "toml" | "ps1" | "properties" | "pl" | "r" | "zsh" | "bash" => Some("#"),
-        "sql" | "lua" | "hs" => Some("--"),
-        _ => None,
-    }
-}
-
-fn literal_hint(line: &str, file: &Path) -> Option<String> {
+fn literal_hint(line: &str, language: Language) -> Option<String> {
     let (name, value) = line.trim().split_once('=')?;
-    let extension = file.extension()?.to_str()?;
-    let rust = extension == "rs";
-    let python = extension == "py";
+    let rust = language == Language::Rust;
+    let python = language == Language::Python;
     let name = if rust {
         let name = name.trim().strip_prefix("let ")?;
         name.strip_prefix("mut ").unwrap_or(name)
-    } else if matches!(extension, "js" | "ts" | "mjs" | "jsx" | "tsx") {
+    } else if matches!(language, Language::Javascript | Language::Typescript) {
         let name = name.trim();
         name.strip_prefix("let ")
             .or_else(|| name.strip_prefix("const "))
@@ -274,7 +263,7 @@ impl RootView {
         if active.field != editor.field {
             return None;
         }
-        let hint = Line::read(editor.field.read(cx))?.hint(file, prefs)?;
+        let hint = Line::read(editor.field.read(cx))?.hint(file, editor.options.language, prefs)?;
         let field = editor.field.clone();
         Some(
             canvas(
@@ -321,13 +310,13 @@ impl RootView {
     }
 
     pub(super) fn show_intentions(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let Some((editor, file)) = self.action_target() else { return false };
+        let Some((editor, _)) = self.action_target() else { return false };
         let options = editor.field.update(cx, |state, cx| {
             if state.marked_text_range(window, cx).is_some() {
                 return None;
             }
             let line = Line::read(state)?;
-            let actions = line.actions(file, &self.settings.preferences);
+            let actions = line.actions(editor.options.language, &self.settings.preferences);
             if actions.is_empty() {
                 return None;
             }
@@ -471,7 +460,7 @@ mod tests {
 
     #[test]
     fn m5_context_actions_use_utf8_ranges_and_respect_disabled_items() {
-        let rust = Path::new("app.rs");
+        let rust = Language::Rust;
         let mut prefs = Preferences::default();
         let text = "  straße中文()";
         let cursor = text.find('中').unwrap();
@@ -489,7 +478,7 @@ mod tests {
         assert_eq!(line.actions(rust, &prefs)[0].text, "\"你\"");
         prefs.intent_duplicate = false;
         prefs.intent_quote = false;
-        assert!(line.actions(Path::new("sample.json"), &prefs).is_empty());
+        assert!(line.actions(Language::Json, &prefs).is_empty());
         let edits = line.actions(rust, &prefs);
         assert_eq!(edits.len(), 1);
         assert_eq!(edits[0].label, "intent.uncomment");
@@ -504,11 +493,11 @@ mod tests {
         let mut prefs = Preferences::default();
         let literal = "let 名字 = true;";
         let assignment = line(literal, literal.len()..literal.len());
-        assert!(assignment.hint(file, &prefs).is_none());
+        assert!(assignment.hint(file, Language::Rust, &prefs).is_none());
         prefs.inlay_types = true;
-        assert_eq!(assignment.hint(file, &prefs).as_deref(), Some("名字: bool"));
-        assert_eq!(literal_hint("const x = -1.5;", Path::new("index.js")).as_deref(), Some("x: number"));
-        assert_eq!(literal_hint("n = 'vue'", Path::new("a.py")).as_deref(), Some("n: str"));
+        assert_eq!(assignment.hint(file, Language::Rust, &prefs).as_deref(), Some("名字: bool"));
+        assert_eq!(literal_hint("const x = -1.5;", Language::Javascript).as_deref(), Some("x: number"));
+        assert_eq!(literal_hint("n = 'vue'", Language::Python).as_deref(), Some("n: str"));
         for bogus in [
             "let a = 1 + 2;",
             "let a = ;",
@@ -516,14 +505,14 @@ mod tests {
             "let a: u64 = 3;",
             "let b == true;",
         ] {
-            assert_eq!(literal_hint(bogus, file), None, "{bogus}");
+            assert_eq!(literal_hint(bogus, Language::Rust), None, "{bogus}");
         }
         let eligible = line("todo", 4..4);
-        assert!(eligible.hint(file, &prefs).unwrap().contains("TODO:"));
+        assert!(eligible.hint(file, Language::Rust, &prefs).unwrap().contains("TODO:"));
         assert!(line("todo", 0..4).abbreviation(file, &prefs).is_none());
         assert!(line("todoList", 4..4).abbreviation(file, &prefs).is_none());
         prefs.inlay_templates = false;
-        assert!(eligible.hint(file, &prefs).is_none());
+        assert!(eligible.hint(file, Language::Rust, &prefs).is_none());
         assert!(eligible.abbreviation(file, &prefs).is_some());
     }
 }

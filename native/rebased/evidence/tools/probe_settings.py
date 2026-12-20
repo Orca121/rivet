@@ -61,6 +61,10 @@ def exercise(exe, out, root, mode):
         git("tag", "v1.0")
         git("branch", "release")
         head = git("rev-parse", "HEAD").decode().strip()
+    if mode == "--languages":
+        sample = repo / "sample.txt"
+        language_bytes = 'fn greet() { let value = 7; } // 中文\nlet v = "hello";\n'.encode()
+        sample.write_bytes(language_bytes)
     if mode == "--build":
         script = repo / "Cargo.toml"
         script.write_bytes(b"[workspace]\nmembers = []\n")
@@ -204,6 +208,99 @@ def exercise(exe, out, root, mode):
                 if settings().get("log_preview_right") != "false":
                     raise RuntimeError("The compact Log toolbar could not restore the bottom preview")
                 report["compact_restore"] = True
+                continue
+
+            if mode == "--languages":
+                def mapping():
+                    rows = [line.split("=", 2) for line in config.read_text(encoding="utf8").splitlines()
+                            if line.startswith("template_language=")]
+                    return {Path(row[2]): row[1] for row in rows}
+
+                def choose(y, name, steps, from_end=False):
+                    pick(824, y)
+                    frame("choices-" + name)
+                    for _ in range(steps+1):
+                        key(hwnd, 0x26 if from_end else 0x28)
+                    frame("selection-" + name)
+                    key(hwnd, 0x0D)
+                    frame(name)
+
+                def open_template():
+                    layout = config.with_suffix(".editor.dock.json")
+                    project_visible = False
+                    if layout.exists():
+                        left = json.loads(layout.read_bytes())["left_dock"]
+                        pane = left["panel"]
+                        active = pane["info"]["tabs"]["active_index"]
+                        project_visible = left["open"] and pane["children"][active]["panel_name"] == "RivetProject"
+                    if not project_visible:
+                        click(hwnd, 20, 112)
+                    click(hwnd, 138, 220, twice=True)
+                    user.PostMessageW(hwnd, 0x200, 0, round(710*scale) | (round(461*scale) << 16))
+                    time.sleep(0.8)
+
+                def syntax_colors(name):
+                    with Image.open(out/(name+".png")) as shot:
+                        rect = tuple(round(v*scale) for v in (450, 114, 1030, 168))
+                        colors = shot.crop(rect).convert("RGB").getcolors(500000)
+                        palette = Path(__file__).resolve().parents[2] / "app/assets/appearance.json"
+                        scheme = json.loads(palette.read_bytes())["schemes"]["Islands Dark"]
+                        syntax = {tuple(bytes.fromhex(scheme[key])) for key in
+                                  ["DEFAULT_KEYWORD", "DEFAULT_STRING", "DEFAULT_FUNCTION_DECLARATION"]}
+                        return sum(n for n, color in colors if color in syntax)
+
+                select_page("template data languages", False)
+                frame(f"languages-{iteration}")
+                root_row = 168
+                if not iteration:
+                    pick(315, root_row+48)
+                    frame("language-expanded")
+                    pick(315, root_row+48)
+                    choose(root_row+120, "rust", 6, True)
+                    choose(root_row, "keep", 1)
+                    key(hwnd, 0x0D)
+                    frame("kept")
+                    if mapping():
+                        raise RuntimeError("Mappings reached disk before Apply")
+                    pick(668, 669)
+                    if mapping() != {repo:"plaintext", sample:"rust"}:
+                        raise RuntimeError(f"Language selection was not saved: {mapping()}")
+                    open_template()
+                    frame("rust-editor")
+                    count = syntax_colors("rust-editor")
+                    if count < 100:
+                        raise RuntimeError(f"Expected Rust syntax in a txt file: {count}")
+                    report.update(kept=True, rust_pixels=count)
+                else:
+                    if mapping() != {repo:"plaintext", sample:"rust"}:
+                        raise RuntimeError("Mapping lost after restart")
+                    choose(root_row, "discard", 1)
+                    key(hwnd, 0x1B)
+                    frame("language-cancelled")
+                    pick(756, 669)
+                    if mapping() != {repo:"plaintext", sample:"rust"}:
+                        raise RuntimeError("Discarding a draft changed the saved rules")
+                    open_template()
+                    frame("reopened-editor")
+                    if syntax_colors("reopened-editor") < 100:
+                        raise RuntimeError("Lost Rust syntax after restarting")
+                    click(hwnd, 1265, 839)
+                    time.sleep(0.65)
+                    frame("status-language")
+                    choose(root_row, "replace", 1)
+                    click(hwnd, 836, 457)
+                    frame("replaced")
+                    pick(669, 669)
+                    frame("plain-editor")
+                    if mapping() != {repo:"plaintext"}:
+                        raise RuntimeError(f"Nested overrides did not clear: {mapping()}")
+                    count = syntax_colors("plain-editor")
+                    if count > report["rust_pixels"] // 3:
+                        raise RuntimeError(f"Editor syntax is stale: {count}")
+                    report.update(replaced=True, cancel=True, restart=True, plain_pixels=count, status_link=True)
+                if sample.read_bytes() != language_bytes:
+                    raise RuntimeError("Assigning a language changed file contents")
+                report["file_unchanged"] = True
                 continue
 
             if mode == "--build":

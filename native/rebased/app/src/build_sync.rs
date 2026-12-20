@@ -22,22 +22,15 @@ impl Monitor {
 }
 
 impl RootView {
-    pub(super) fn build_project(&self) -> Option<PathBuf> {
-        self.git.session.as_ref()?;
-        std::path::absolute(&self.git.repo_path)
-            .ok()
-            .filter(|path| rebased_core::locations::valid_folder(path))
-    }
-
     pub(super) fn build_policy(&self, settings: &Settings) -> BuildSync {
-        self.build_project()
+        self.settings_project()
             .and_then(|path| settings.preferences.build_sync.get(&path).copied())
             .unwrap_or_default()
     }
 
     pub(super) fn watch_build_files(&mut self, manual: bool, cx: &mut Context<Self>) {
         self.build_monitor = Monitor::default();
-        let Some(repo) = self.build_project() else { return };
+        let Some(repo) = self.settings_project() else { return };
         let policy = self.build_policy(&self.settings);
         self.build_monitor.watch = Some(cx.spawn(async move |owner, cx| {
             let mut manual = manual;

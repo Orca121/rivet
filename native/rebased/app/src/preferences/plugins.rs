@@ -178,12 +178,11 @@ impl Dialog {
     }
 
     pub(super) fn requirements_page(&self, mut body: Div, root: &RootView, cx: &Context<RootView>) -> Div {
-        if root.git.session.is_none() {
+        let Some(project) = root.settings_project() else {
             return body
                 .child(note("pluginProject"))
                 .child(row().child(visit("plugins", "plugins", cx)));
-        }
-        let project = std::path::absolute(&root.git.repo_path).unwrap_or_else(|_| root.git.repo_path.clone());
+        };
         let prefs = &self.draft.preferences;
         let local = prefs.required_plugins.get(&project);
         let required = &root.git.requirements;

@@ -756,6 +756,7 @@ impl RootView {
     fn change_diff_panel(&self, view: &FileTab, page: &rebased_core::RowPage, cx: &mut Context<Self>) -> AnyElement {
         let unified = self.unified_diff;
         let rows = commit_diff::rows(page, unified);
+        let language = self.file_language(view.file.as_deref());
         let mut toolbar = div().flex().items_center().gap_1().h(px(m::ACTION_BAR)).px_3().flex_none().child(
             div()
                 .flex_1()
@@ -798,7 +799,9 @@ impl RootView {
                     "changes-diff",
                     rows.len(),
                     cx.processor(move |_, range: std::ops::Range<usize>, _, _| {
-                        range.map(|i| commit_diff::render_row(&rows[i], unified)).collect::<Vec<_>>()
+                        range
+                            .map(|i| commit_diff::render_row(&rows[i], unified, language))
+                            .collect::<Vec<_>>()
                     }),
                 )
                 .track_scroll(&view.lines)
@@ -859,11 +862,12 @@ impl RootView {
                         let Some(Ok(Preview::Text { file, .. })) = &tab.content else {
                             return Vec::new();
                         };
+                        let language = this.file_language(tab.file.as_deref());
                         range
                             .filter(|&i| i < file.line_count())
                             .map(|i| {
                                 let line = file.line(i);
-                                let text = ui::source(line.chars().take(4096).collect::<String>());
+                                let text = ui::source(line.chars().take(4096).collect::<String>(), language);
                                 div()
                                     .id(("project-line", i))
                                     .w_full()

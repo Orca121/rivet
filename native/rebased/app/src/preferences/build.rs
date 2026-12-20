@@ -20,7 +20,7 @@ fn radio(selected: bool) -> Div {
 
 impl Dialog {
     pub(super) fn build_page(&self, mut body: Div, root: &RootView, cx: &Context<RootView>) -> Div {
-        let Some(project) = root.build_project() else {
+        let Some(project) = root.settings_project() else {
             return body.child(note("buildOpen"));
         };
         let policy = root.build_policy(&self.draft);

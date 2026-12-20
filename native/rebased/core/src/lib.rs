@@ -17,6 +17,7 @@ pub mod git_compat;
 pub mod graph_lanes;
 pub mod index;
 pub mod intellij_history;
+pub mod language;
 pub mod local_history;
 pub mod locations;
 pub mod log;

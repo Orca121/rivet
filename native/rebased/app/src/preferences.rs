@@ -1,7 +1,9 @@
 //! Settings dialog with a draft, searchable tree, navigation history and live appearance.
 mod build;
 mod fields;
+mod languages;
 mod locations;
+pub(super) use languages::language_name;
 mod plugins;
 mod shortcuts;
 use super::*;
@@ -138,6 +140,7 @@ const GROUPS: &[(&str, &[&str])] = &[
             "gitlab",
         ],
     ),
+    ("languages", &["templateLanguages"]),
     ("tools", &["terminal"]),
 ];
 fn children(page: &str) -> &'static [&'static str] {
@@ -173,6 +176,7 @@ fn project_page(key: &str) -> bool {
             | "gitlab"
             | "build"
             | "languages"
+            | "templateLanguages"
             | "tools"
     )
 }
@@ -181,6 +185,7 @@ fn matches_query(key: &'static str, query: &str) -> bool {
         return true;
     }
     let tokens = match key {
+        "templateLanguages" => tr("searchLanguages"),
         "build" => tr("searchBuild"),
         "plugins" => tr("searchPlugins"),
         "required" => tr("searchRequired"),
@@ -230,6 +235,7 @@ pub(super) struct Dialog {
     search: Option<Search>,
     plugin_search: Option<Search>,
     plugin: integrations::Integration,
+    language_browser: languages::Browser,
     directory: Option<locations::Editor>,
     pub(super) fields: BTreeMap<&'static str, Search>,
     pub(super) issue_delay: Option<Search>,
@@ -260,6 +266,7 @@ impl Dialog {
             search: None,
             plugin_search: None,
             plugin: Default::default(),
+            language_browser: Default::default(),
             directory: None,
             fields: BTreeMap::new(),
             issue_delay: None,
@@ -393,6 +400,12 @@ impl Dialog {
 }
 
 impl RootView {
+    pub(super) fn settings_project(&self) -> Option<PathBuf> {
+        self.git.session.as_ref()?;
+        let root = &self.git.settings_root;
+        rebased_core::locations::valid_folder(root).then(|| root.clone())
+    }
+
     pub(super) fn open_settings(&mut self, page: &'static str, cx: &mut Context<Self>) {
         if let Some(p) = &mut self.preferences {
             p.visit(page);
@@ -537,6 +550,7 @@ impl RootView {
         }
     }
     pub(super) fn sync_preferences(&mut self, os_dark: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.load_language_tree(cx);
         let Some(d) = self.preferences.as_mut() else { return };
         d.os_dark = os_dark;
         d.sync_fields(window, cx);
@@ -608,6 +622,15 @@ impl RootView {
             return;
         }
         let key = event.keystroke.key.as_str();
+        if d.language_browser.override_pending() {
+            if key == "escape" || key == "enter" {
+                d.language_browser.finish(&mut d.draft, (key == "enter").then_some(false));
+                window.focus(&self.focus_handle, cx);
+                cx.notify();
+            }
+            cx.stop_propagation();
+            return;
+        }
         if d.directory.is_some() {
             match key {
                 "escape" => self.finish_location(false, window, cx),
@@ -1351,7 +1374,7 @@ impl Dialog {
                                 .child((i + 1).to_string()),
                         )
                     })
-                    .child(colors::source(text, e, opts)),
+                    .child(colors::source(text, e, opts, rebased_core::language::Language::Rust)),
             );
         }
         preview
@@ -1924,6 +1947,7 @@ impl Dialog {
                 .child(note("issueNote"))
                 .child(row().child(visit("log", "log", cx))),
             "github" | "gitlab" => self.review_page(root, body, cx),
+            "languages" | "templateLanguages" => self.languages_page(body, root, cx),
             "build" => self.build_page(body, root, cx),
             "plugins" => self.plugins_page(body, cx),
             "required" => self.requirements_page(body, root, cx),
@@ -2311,6 +2335,7 @@ impl RootView {
             .items_center()
             .child(dialog)
             .when_some(d.directory.as_ref(), |el, editor| el.child(editor.overlay(cx)))
+            .when(d.language_browser.override_pending(), |el| el.child(d.language_browser.confirm(cx)))
             .on_mouse_move(cx.listener(|this, ev: &gpui::MouseMoveEvent, window, cx| {
                 if let Some(d) = &mut this.preferences {
                     if ev.pressed_button != Some(MouseButton::Left) {

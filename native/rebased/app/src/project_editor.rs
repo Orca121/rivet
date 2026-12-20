@@ -5,6 +5,7 @@ use super::*;
 pub(crate) use assists::Intentions;
 use gpui::component::input::{Editor, EditorState, GutterStyle, InputEvent, TabSize};
 use gpui::{AnyElement, Entity, Subscription};
+use rebased_core::language::Language;
 use rebased_core::project::{BuildScripts, Document, SaveError};
 use ui::message as tr;
 
@@ -33,6 +34,7 @@ struct Options {
     whitespace: bool,
     tab: usize,
     syntax: bool,
+    language: Language,
     wrap: bool,
     guides: bool,
     hard_tabs: bool,
@@ -68,6 +70,12 @@ fn save_error(error: SaveError) -> String {
 }
 
 impl RootView {
+    pub(super) fn file_language(&self, path: Option<&Path>) -> Language {
+        let options = self.style.as_ref().map_or(&self.settings.preferences, |style| &style.options);
+        path.map(|file| options.languages.resolve(&self.git.settings_root, file))
+            .unwrap_or(Language::Plain)
+    }
+
     pub(super) fn sync_project_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.project.leave.is_some() {
             if !self.focus_handle.is_focused(window) {
@@ -81,12 +89,20 @@ impl RootView {
             whitespace: prefs.whitespace,
             tab: prefs.tab_size as usize,
             syntax: prefs.highlight_syntax,
+            language: Language::Plain,
             wrap: prefs.soft_wrap,
             guides: prefs.indent_guides,
             hard_tabs: prefs.hard_tabs,
         };
         let mut focus = false;
+        let root = &self.git.settings_root;
         for (index, tab) in self.project.all_tabs_mut().enumerate() {
+            let language = tab
+                .file
+                .as_deref()
+                .map(|path| prefs.languages.resolve(root, path))
+                .unwrap_or(Language::Plain);
+            let options = Options { language, ..options };
             let created = Self::sync_file_editor(tab, options, window, cx);
             if index == 0 && created {
                 focus = true;
@@ -112,7 +128,7 @@ impl RootView {
                     state.set_soft_wrap(options.wrap, window, cx);
                     state.set_show_whitespaces(options.whitespace, window, cx);
                     state.set_tab_size(options.tabs(), cx);
-                    state.set_highlighter_factory(colors::editor_highlighter(options.syntax), cx);
+                    state.set_highlighter_factory(colors::editor_highlighter(options.syntax, options.language), cx);
                 });
                 editor.options = options;
             }
@@ -131,7 +147,7 @@ impl RootView {
                 .indent_guides(options.guides)
                 .soft_wrap(options.wrap)
                 .searchable(true);
-            state.set_highlighter_factory(colors::editor_highlighter(options.syntax), cx);
+            state.set_highlighter_factory(colors::editor_highlighter(options.syntax, options.language), cx);
             state
         });
         let changes = cx.subscribe(&field, |this, field, event: &InputEvent, cx| {
@@ -536,6 +552,11 @@ impl RootView {
             .flex()
             .items_center()
             .gap_3()
+            .child(
+                ui::interactive("project-language")
+                    .child(preferences::language_name(editor.options.language))
+                    .on_click(cx.listener(|this, _, _, cx| this.open_settings("templateLanguages", cx))),
+            )
             .when(
                 prefs.intent_case || prefs.intent_quote || prefs.intent_comment || prefs.intent_duplicate,
                 |el| {

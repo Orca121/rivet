@@ -700,6 +700,7 @@ impl Drop for RootView {
 struct GitPanel {
     requirements: integrations::Requirements,
     repo_path: PathBuf,
+    settings_root: PathBuf,
     repo_source: &'static str,
     session: Option<RepositorySession>,
     error: Option<String>,
@@ -813,6 +814,7 @@ impl GitPanel {
     fn empty() -> Self {
         Self {
             repo_path: PathBuf::new(),
+            settings_root: PathBuf::new(),
             requirements: Default::default(),
             repo_source: "welcome",
             session: None,
@@ -925,6 +927,7 @@ impl GitPanel {
     fn open(path: &Path, source: &'static str) -> Self {
         let mut panel = Self::empty();
         panel.repo_path = path.to_path_buf();
+        panel.settings_root = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
         panel.repo_source = source;
         match RepositorySession::open(path) {
             Ok(session) => {

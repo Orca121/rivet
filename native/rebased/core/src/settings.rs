@@ -207,6 +207,7 @@ pub struct Preferences {
     pub show_toolbars: bool,
     pub locations: crate::locations::Locations,
     pub terminal_directory: String,
+    pub languages: crate::language::Languages,
     pub build_sync: std::collections::BTreeMap<PathBuf, BuildSync>,
     pub terminal_enabled: bool,
     pub github_enabled: bool,
@@ -325,6 +326,7 @@ impl Default for Preferences {
             show_toolbars: true,
             locations: Default::default(),
             terminal_directory: String::new(),
+            languages: Default::default(),
             build_sync: Default::default(),
             terminal_enabled: true,
             github_enabled: true,
@@ -467,6 +469,15 @@ impl Preferences {
             "terminal_enabled" => self.terminal_enabled = value.parse().unwrap_or(self.terminal_enabled),
             "github_enabled" => self.github_enabled = value.parse().unwrap_or(self.github_enabled),
             "gitlab_enabled" => self.gitlab_enabled = value.parse().unwrap_or(self.gitlab_enabled),
+            "template_language" => {
+                if let Some((id, path)) = value.split_once('=') {
+                    if let Some(lang) =
+                        crate::language::Language::parse(id).filter(|_| crate::language::Languages::valid_path(Path::new(path)))
+                    {
+                        self.languages.0.insert(path.into(), lang);
+                    }
+                }
+            }
             "build_sync" => {
                 if let Some((name, path)) = value.split_once('=') {
                     if let Some(policy) = BuildSync::parse(name).filter(|_| crate::locations::valid_folder(Path::new(path))) {
@@ -654,6 +665,9 @@ impl Preferences {
         let _ = writeln!(text, "terminal_enabled={}", self.terminal_enabled);
         let _ = writeln!(text, "github_enabled={}", self.github_enabled);
         let _ = writeln!(text, "gitlab_enabled={}", self.gitlab_enabled);
+        for (path, lang) in &self.languages.0 {
+            let _ = writeln!(text, "template_language={}={}", lang.id(), path.display());
+        }
         for (path, policy) in &self.build_sync {
             let _ = writeln!(text, "build_sync={}={}", policy.name(), path.display());
         }
@@ -730,6 +744,11 @@ impl Preferences {
             .iter()
             .all(|s| valid_input(s))
             && self.locations.valid()
+            && self
+                .languages
+                .0
+                .iter()
+                .all(|(path, lang)| crate::language::Languages::valid_path(path) && crate::language::Language::CHOICES.contains(lang))
             && self.build_sync.keys().all(|path| crate::locations::valid_folder(path))
             && self
                 .required_plugins
@@ -1071,6 +1090,22 @@ mod tests {
         let mut bad = prefs;
         bad.preferences.ui_font = "Font\nrecent=/danger".into();
         assert!(bad.save(&std::env::temp_dir().join("rivet-must-not-exist")).is_err());
+    }
+
+    #[test]
+    fn m5_template_language_choices_are_persistent_and_bounded_to_valid_paths() {
+        let root = std::env::temp_dir().join("files=模板");
+        let mut s = Settings::default();
+        s.preferences
+            .languages
+            .assign(root.clone(), Some(crate::language::Language::Html), false);
+        assert_eq!(s, Settings::parse(&s.render()));
+        let ignored = Settings::parse(&format!(
+            "template_language=nope={}\ntemplate_language=html=relative\ntemplate_language=json={}/../demo",
+            root.display(),
+            root.display()
+        ));
+        assert!(ignored.preferences.languages.0.is_empty());
     }
 
     #[test]

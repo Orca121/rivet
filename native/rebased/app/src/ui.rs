@@ -230,8 +230,8 @@ pub fn editor_height() -> f32 {
 pub fn editor() -> crate::colors::Editor {
     STYLE.with_borrow(|s| s.editor)
 }
-pub fn source(text: String) -> gpui::StyledText {
-    STYLE.with_borrow(|s| crate::colors::source(text, s.editor, &s.options))
+pub fn source(text: String, language: rebased_core::language::Language) -> gpui::StyledText {
+    STYLE.with_borrow(|s| crate::colors::source(text, s.editor, &s.options, language))
 }
 pub fn smooth_scrolling() -> bool {
     STYLE.with_borrow(|s| s.options.smooth_scrolling)
