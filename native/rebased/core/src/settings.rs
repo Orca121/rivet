@@ -11,6 +11,41 @@ use std::path::{Path, PathBuf};
 /// Current settings schema version.
 pub const SCHEMA_VERSION: u32 = 1;
 
+/// Automatic project refresh after a build script changes.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct BuildSync {
+    pub enabled: bool,
+    pub any: bool,
+}
+
+impl Default for BuildSync {
+    fn default() -> Self {
+        Self { enabled: true, any: false }
+    }
+}
+
+impl BuildSync {
+    fn parse(name: &str) -> Option<Self> {
+        let (enabled, any) = match name {
+            "external" => (true, false),
+            "all" => (true, true),
+            "off_external" => (false, false),
+            "off_all" => (false, true),
+            _ => return None,
+        };
+        Some(Self { enabled, any })
+    }
+
+    fn name(self) -> &'static str {
+        match (self.enabled, self.any) {
+            (true, false) => "external",
+            (true, true) => "all",
+            (false, false) => "off_external",
+            (false, true) => "off_all",
+        }
+    }
+}
+
 /// The colour mode of the application.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ThemeMode {
@@ -172,6 +207,7 @@ pub struct Preferences {
     pub show_toolbars: bool,
     pub locations: crate::locations::Locations,
     pub terminal_directory: String,
+    pub build_sync: std::collections::BTreeMap<PathBuf, BuildSync>,
     pub terminal_enabled: bool,
     pub github_enabled: bool,
     pub gitlab_enabled: bool,
@@ -289,6 +325,7 @@ impl Default for Preferences {
             show_toolbars: true,
             locations: Default::default(),
             terminal_directory: String::new(),
+            build_sync: Default::default(),
             terminal_enabled: true,
             github_enabled: true,
             gitlab_enabled: true,
@@ -430,6 +467,13 @@ impl Preferences {
             "terminal_enabled" => self.terminal_enabled = value.parse().unwrap_or(self.terminal_enabled),
             "github_enabled" => self.github_enabled = value.parse().unwrap_or(self.github_enabled),
             "gitlab_enabled" => self.gitlab_enabled = value.parse().unwrap_or(self.gitlab_enabled),
+            "build_sync" => {
+                if let Some((name, path)) = value.split_once('=') {
+                    if let Some(policy) = BuildSync::parse(name).filter(|_| crate::locations::valid_folder(Path::new(path))) {
+                        self.build_sync.insert(path.into(), policy);
+                    }
+                }
+            }
             "required_plugin" => {
                 if let Some((id, path)) = value.split_once('=') {
                     if valid_plugin_id(id) && crate::locations::valid_folder(Path::new(path)) {
@@ -610,6 +654,9 @@ impl Preferences {
         let _ = writeln!(text, "terminal_enabled={}", self.terminal_enabled);
         let _ = writeln!(text, "github_enabled={}", self.github_enabled);
         let _ = writeln!(text, "gitlab_enabled={}", self.gitlab_enabled);
+        for (path, policy) in &self.build_sync {
+            let _ = writeln!(text, "build_sync={}={}", policy.name(), path.display());
+        }
         for (path, ids) in &self.required_plugins {
             for id in ids {
                 let _ = writeln!(text, "required_plugin={id}={}", path.display());
@@ -683,6 +730,7 @@ impl Preferences {
             .iter()
             .all(|s| valid_input(s))
             && self.locations.valid()
+            && self.build_sync.keys().all(|path| crate::locations::valid_folder(path))
             && self
                 .required_plugins
                 .iter()
@@ -1023,6 +1071,33 @@ mod tests {
         let mut bad = prefs;
         bad.preferences.ui_font = "Font\nrecent=/danger".into();
         assert!(bad.save(&std::env::temp_dir().join("rivet-must-not-exist")).is_err());
+    }
+
+    #[test]
+    fn m5_build_sync_preserves_per_project_selection_while_off() {
+        let mut settings = Settings::default();
+        let root = std::env::temp_dir().join("测试=a");
+        for (name, policy) in [
+            ("one", BuildSync::default()),
+            ("two", BuildSync { enabled: true, any: true }),
+            ("three", BuildSync { enabled: false, any: true }),
+            (
+                "four",
+                BuildSync {
+                    enabled: false,
+                    any: false,
+                },
+            ),
+        ] {
+            settings.preferences.build_sync.insert(root.join(name), policy);
+        }
+        assert_eq!(settings, Settings::parse(&settings.render()));
+        assert!(
+            Settings::parse(&format!("build_sync=all=relative\nbuild_sync=unknown={}", root.display()))
+                .preferences
+                .build_sync
+                .is_empty()
+        );
     }
 
     #[test]

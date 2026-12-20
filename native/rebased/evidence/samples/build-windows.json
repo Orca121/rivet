@@ -1,0 +1,21 @@
+{
+  "head": "d7c0638a563e6d723aad1cdb356ddfe6956700fc",
+  "dpi": 192,
+  "client": [
+    2880,
+    1704
+  ],
+  "untracked_color": true,
+  "save_external_delta": 0,
+  "local_edits": true,
+  "external_tree_delta": 6859,
+  "unrelated_ignored": true,
+  "applied": true,
+  "off_tree_delta": 0,
+  "restart": true,
+  "manual_tree_delta": 7923,
+  "save_any_delta": 7127,
+  "tracked_and_index_unchanged": true,
+  "fixture": "project-tabs/project-sample.manifest.json",
+  "release_sha256": "277bfa23e997b4bd3437473b8beb5277d5a471e021a888761e9416eff09ae7b2"
+}

@@ -30,6 +30,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Instant;
 
+mod build_sync;
 mod changes;
 mod colors;
 mod commit;
@@ -664,6 +665,9 @@ struct RootView {
     console_tab: usize,
     terminal: Option<gpui::Entity<terminal::Terminal>>,
     indexing: Option<rebased_core::CancelToken>,
+    index_again: bool,
+    build_monitor: build_sync::Monitor,
+    status_read: Option<gpui::Task<()>>,
     welcome: welcome::Welcome,
     input: Option<InputKind>,
     input_text: String,
@@ -700,6 +704,8 @@ struct GitPanel {
     session: Option<RepositorySession>,
     error: Option<String>,
     status: Vec<StatusEntry>,
+    status_revision: u64,
+    status_by_path: std::collections::HashMap<String, usize>,
     status_changes: Vec<usize>,
     status_untracked: Vec<usize>,
     changes: changes::ChangeList,
@@ -812,6 +818,8 @@ impl GitPanel {
             session: None,
             error: None,
             status: Vec::new(),
+            status_revision: 0,
+            status_by_path: Default::default(),
             status_changes: Vec::new(),
             status_untracked: Vec::new(),
             changes: changes::ChangeList::default(),
@@ -1764,7 +1772,9 @@ impl GitPanel {
     fn rebuild_status_groups(&mut self) {
         self.status_changes.clear();
         self.status_untracked.clear();
+        self.status_by_path.clear();
         for (index, entry) in self.status.iter().enumerate() {
+            self.status_by_path.entry(entry.path.clone()).or_insert(index);
             if entry.index == '?' || entry.worktree == '?' {
                 self.status_untracked.push(index);
             } else {
@@ -1797,19 +1807,22 @@ impl GitPanel {
             return;
         };
         self.error = None;
-        let previous_path = self.selected_status_path();
+        self.status_revision = self.status_revision.wrapping_add(1);
         match session.status() {
-            Ok(status) => {
-                self.update_changes(|panel| {
-                    panel.status = status;
-                    panel.rebuild_status_groups();
-                    panel.status_selected = previous_path
-                        .and_then(|path| panel.status.iter().position(|entry| entry.path == path))
-                        .or_else(|| (!panel.status.is_empty()).then_some(0));
-                });
-            }
+            Ok(status) => self.install_status(status),
             Err(error) => self.error = Some(format!("status: {error}")),
         }
+    }
+
+    fn install_status(&mut self, status: Vec<StatusEntry>) {
+        let previous_path = self.selected_status_path();
+        self.update_changes(|panel| {
+            panel.status = status;
+            panel.rebuild_status_groups();
+            panel.status_selected = previous_path
+                .and_then(|path| panel.status_by_path.get(&path).copied())
+                .or_else(|| (!panel.status.is_empty()).then_some(0));
+        });
     }
 
     fn refresh_log(&mut self, preserve: bool) {
@@ -2635,6 +2648,9 @@ impl RootView {
             console_tab: 1,
             terminal: None,
             indexing: None,
+            index_again: false,
+            build_monitor: Default::default(),
+            status_read: None,
             welcome: welcome::Welcome::default(),
             input: None,
             input_text: String::new(),
@@ -2656,6 +2672,7 @@ impl RootView {
             write_diff_scroll: UniformListScrollHandle::new(),
             merge_scroll: ScrollHandle::new(),
         };
+        view.watch_build_files(false, cx);
         if let Some(command) = std::env::var_os("REBASED_TERMINAL_COMMAND").filter(|_| view.settings.preferences.terminal_enabled) {
             view.console_tab = 2;
             view.workspace_target = Some(WorkspacePanelKind::Console);
@@ -2729,6 +2746,7 @@ impl RootView {
     }
 
     fn cancel_indexing(&mut self) {
+        self.index_again = false;
         if let Some(token) = self.indexing.take() {
             token.cancel();
         }
@@ -2768,6 +2786,9 @@ impl RootView {
                         this.refresh_search(cx);
                     }
                     Err(error) => this.git.text_index_note = Some(format!("Index: {error}")),
+                }
+                if std::mem::take(&mut this.index_again) {
+                    this.start_indexing(true, cx);
                 }
                 cx.notify();
             });
@@ -3579,7 +3600,9 @@ impl RootView {
         self.cancel_indexing();
         self.project = project::ProjectView::default();
         self.finder = search::Finder::default();
+        self.status_read = None;
         self.git = git;
+        self.watch_build_files(false, cx);
         self.git.apply_review_preferences(&self.settings.preferences);
         if self.log_layout == LogLayout::EditorArea {
             self.git.clear_commit_selection();

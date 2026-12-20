@@ -1,4 +1,5 @@
 //! Settings dialog with a draft, searchable tree, navigation history and live appearance.
+mod build;
 mod fields;
 mod locations;
 mod plugins;
@@ -180,6 +181,7 @@ fn matches_query(key: &'static str, query: &str) -> bool {
         return true;
     }
     let tokens = match key {
+        "build" => tr("searchBuild"),
         "plugins" => tr("searchPlugins"),
         "required" => tr("searchRequired"),
         "paths" => tr("searchPaths"),
@@ -499,7 +501,11 @@ impl RootView {
         }
         let refresh = self.settings.preferences.show_hidden != settings.preferences.show_hidden
             || self.settings.preferences.ignored_names != settings.preferences.ignored_names;
+        let changed_policy = self.build_policy(&self.settings) != self.build_policy(&settings);
         self.settings = settings;
+        if changed_policy {
+            self.watch_build_files(false, cx);
+        }
         if !integrations::enabled_for(self.surface, &self.settings.preferences) {
             self.set_surface(Surface::Status, cx);
         }
@@ -1918,6 +1924,7 @@ impl Dialog {
                 .child(note("issueNote"))
                 .child(row().child(visit("log", "log", cx))),
             "github" | "gitlab" => self.review_page(root, body, cx),
+            "build" => self.build_page(body, root, cx),
             "plugins" => self.plugins_page(body, cx),
             "required" => self.requirements_page(body, root, cx),
             "paths" | "trusted" => self.locations_page(body, cx),

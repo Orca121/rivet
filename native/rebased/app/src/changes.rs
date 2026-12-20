@@ -965,6 +965,22 @@ mod tests {
     };
 
     #[test]
+    fn m5_project_status_refresh_keeps_the_active_path_and_drops_missing_files() {
+        let mut panel = panel_with(&[(' ', 'M', "src/one"), (' ', 'M', "src/two"), ('?', '?', "old")]);
+        panel.select_change(2);
+        let selected = panel.selected_status_path().unwrap();
+        let next = panel_with(&[(' ', 'M', "src/two"), (' ', 'M', "src/one"), ('?', '?', "new")]);
+        panel.install_status(next.status.clone());
+        assert_eq!(panel.selected_status_path().as_deref(), Some(selected.as_str()));
+        assert_eq!(panel.status_by_path.get(&selected), panel.status_selected.as_ref());
+        assert!(!panel.status_by_path.contains_key("old"));
+        assert_eq!(panel.status_by_path["new"], 2);
+        panel.install_status(vec![]);
+        assert!(panel.status_by_path.is_empty());
+        assert!(panel.selected_status_path().is_none());
+    }
+
+    #[test]
     fn m3_change_ranges_shrink_and_preserve_the_anchor_after_reordering() {
         let mut panel = panel_with(&[(' ', 'M', "a"), ('M', ' ', "b"), (' ', 'M', "c"), (' ', 'D', "d")]);
         panel.select_change(4);

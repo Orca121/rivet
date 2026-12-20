@@ -5,7 +5,7 @@ use super::*;
 pub(crate) use assists::Intentions;
 use gpui::component::input::{Editor, EditorState, GutterStyle, InputEvent, TabSize};
 use gpui::{AnyElement, Entity, Subscription};
-use rebased_core::project::{Document, SaveError};
+use rebased_core::project::{BuildScripts, Document, SaveError};
 use ui::message as tr;
 
 pub(super) enum Leave {
@@ -323,6 +323,12 @@ impl RootView {
         }
     }
 
+    pub(super) fn saving_build_script(&self) -> bool {
+        self.project
+            .tabs()
+            .any(|t| t.editor.as_ref().is_some_and(|editor| editor.saving) && t.file.as_deref().and_then(BuildScripts::name).is_some())
+    }
+
     pub(super) fn save_project_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(editor) = &mut self.project.active.editor else { return };
         if editor.saving {
@@ -336,6 +342,8 @@ impl RootView {
             editor.field.update(cx, |state, cx| state.focus(window, cx));
         }
         let tracked_root = self.project.active.file.as_ref().is_some_and(|path| !path.is_absolute());
+        let script = self.project.active.file.as_deref().and_then(BuildScripts::name);
+        let repo = self.git.repo_path.clone();
         let document = editor.document.clone();
         let text = editor.field.read(cx).text().clone();
         let field = editor.field.clone();
@@ -345,7 +353,11 @@ impl RootView {
         cx.spawn_in(window, async move |owner, cx| {
             let result = cx
                 .background_executor()
-                .spawn(async move { document.save(&text.to_string()) })
+                .spawn(async move {
+                    let document = document.save(&text.to_string())?;
+                    let saved = script.and_then(|name| BuildScripts::stamp(&repo, name).ok().map(|stamp| (name, stamp)));
+                    Ok((document, saved))
+                })
                 .await;
             let _ = owner.update_in(cx, |this, window, cx| {
                 let active = this.project.active.editor.as_ref().is_some_and(|e| e.field == field);
@@ -359,13 +371,13 @@ impl RootView {
                 };
                 editor.saving = false;
                 match result {
-                    Ok(document) => {
+                    Ok((document, saved)) => {
                         editor.document = document;
                         editor.dirty = editor.modified(cx);
                         let clean = !editor.dirty;
                         if tracked_root {
-                            this.git.refresh_status();
-                            this.start_indexing(true, cx);
+                            this.refresh_file_status(cx);
+                            this.after_project_save(saved, cx);
                         }
                         if clean && active {
                             this.finish_leave(window, cx);

@@ -61,6 +61,9 @@ def exercise(exe, out, root, mode):
         git("tag", "v1.0")
         git("branch", "release")
         head = git("rev-parse", "HEAD").decode().strip()
+    if mode == "--build":
+        script = repo / "Cargo.toml"
+        script.write_bytes(b"[workspace]\nmembers = []\n")
     if mode == "--integrations":
         declaration = repo / ".idea/externalDependencies.xml"
         declaration.parent.mkdir()
@@ -201,6 +204,107 @@ def exercise(exe, out, root, mode):
                 if settings().get("log_preview_right") != "false":
                     raise RuntimeError("The compact Log toolbar could not restore the bottom preview")
                 report["compact_restore"] = True
+                continue
+
+            if mode == "--build":
+                def tree_delta(a, b):
+                    rect = tuple(round(n*scale) for n in (50, 95, 325, 365))
+                    with Image.open(out/(a+".png")) as x, Image.open(out/(b+".png")) as y:
+                        return sum(ImageChops.difference(x.crop(rect).convert("RGB"),
+                                                         y.crop(rect).convert("RGB")).convert("L").histogram()[35:])
+
+                def save_build_script(any_changes):
+                    (repo/f"extra-save-{iteration}.txt").write_bytes(b"pending")
+                    original = script.read_bytes()
+                    click(hwnd, 133, 196, twice=True)
+                    user.PostMessageW(hwnd, 0x200, 0, round(710*scale) | (round(461*scale) << 16))
+                    time.sleep(0.8)
+                    type_text("# rivet ")
+                    frame(f"before-save-{iteration}")
+                    if script.read_bytes() != original:
+                        raise RuntimeError("Rivet saved without a request")
+                    click(hwnd, 1375, 839)
+                    time.sleep(3.6)
+                    frame(f"after-save-{iteration}")
+                    if script.read_bytes() != b"# rivet " + original:
+                        raise RuntimeError("Save did not write the expected script")
+                    delta = tree_delta(f"before-save-{iteration}", f"after-save-{iteration}")
+                    if (any_changes and delta < 300) or (not any_changes and delta > 80):
+                        raise RuntimeError(f"Unexpected project sync for a local save: {delta}")
+                    report[f"save_{'any' if any_changes else 'external'}_delta"] = delta
+                    report["local_edits"] = True
+
+                def untracked(name):
+                    rect = tuple(round(n*scale) for n in (106, 209, 207, 230))
+                    with Image.open(out/(name+".png")) as image:
+                        colors = image.crop(rect).convert("RGB").getcolors(500000)
+                        return sum(n for n, (r, g, b) in colors if r > 180 and r > g + 60 and r > b + 60)
+
+                select_page("build tools", False)
+                frame(f"build-{iteration}")
+                pick(753, 669)
+                layout = config.with_suffix(".editor.dock.json")
+                def project_open():
+                    if not layout.exists():
+                        return False
+                    left = json.loads(layout.read_bytes())["left_dock"]
+                    pane = left["panel"]
+                    active = pane["info"]["tabs"]["active_index"]
+                    return left["open"] and pane["children"][active]["panel_name"] == "RivetProject"
+                if not project_open():
+                    click(hwnd, 20, 112)
+                time.sleep(1)
+                frame(f"tree-{iteration}")
+                if not project_open():
+                    raise RuntimeError("Project tool window is not active")
+                (repo/f"extra-{iteration}.txt").write_bytes(b"another file")
+                time.sleep(2.5)
+                frame(f"ordinary-{iteration}")
+                if tree_delta(f"tree-{iteration}", f"ordinary-{iteration}") > 40:
+                    raise RuntimeError("Unrelated changes refreshed the project")
+                script.write_bytes(script.read_bytes() + b"# external change\n")
+                time.sleep(3.2)
+                frame(f"external-{iteration}")
+                changed = tree_delta(f"ordinary-{iteration}", f"external-{iteration}")
+                if (iteration and changed > 40) or (not iteration and changed < 300):
+                    raise RuntimeError(f"Unexpected project refresh, pass {iteration}, delta {changed}")
+                if not iteration:
+                    if untracked("external-0") < 45:
+                        raise RuntimeError("The new file did not have the untracked color")
+                    report["untracked_color"] = True
+                    save_build_script(False)
+                click(hwnd, 1275, 22)
+                select_page("build tools", False)
+                frame(f"build-after-{iteration}")
+                if not iteration:
+                    pick(296, 126)
+                    pick(267, 98)
+                    pick(294, 153)
+                    frame("off-all")
+                    if settings().get("build_sync"):
+                        raise RuntimeError("Stored the draft before accepting it")
+                    pick(668, 669)
+                    if settings().get("build_sync") != f"off_all={repo}":
+                        raise RuntimeError(f"Expected disabled synchronization with Any selected: {settings().get('build_sync')}")
+                    report.update(external_tree_delta=changed, unrelated_ignored=True, applied=True)
+                else:
+                    pick(302, 305)
+                    time.sleep(0.7)
+                    frame("manual")
+                    pick(753, 669)
+                    time.sleep(0.9)
+                    frame("resynced")
+                    manual = tree_delta("external-1", "resynced")
+                    if manual < 300:
+                        raise RuntimeError(f"Manual sync did not update the project: {manual}")
+                    click(hwnd, 1275, 22)
+                    select_page("build tools", False)
+                    pick(267, 98)
+                    pick(669, 669)
+                    if settings().get("build_sync") != f"all={repo}":
+                        raise RuntimeError("Restart did not preserve Any changes while disabled")
+                    report.update(off_tree_delta=changed, restart=True, manual_tree_delta=manual)
+                    save_build_script(True)
                 continue
 
             if mode == "--integrations":
@@ -836,7 +940,7 @@ def exercise(exe, out, root, mode):
         if process.returncode:
             raise RuntimeError("Terminal window exited with an error")
     after = state()
-    if mode in ("--files", "--assists"):
+    if mode in ("--files", "--assists", "--build"):
         if after[:2] != before[:2] or after[3] != before[3]:
             raise RuntimeError("Creating the new file modified existing files or the index")
         report["tracked_and_index_unchanged"] = True

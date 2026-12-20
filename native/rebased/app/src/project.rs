@@ -485,7 +485,7 @@ impl RootView {
         } else {
             relative
                 .as_ref()
-                .and_then(|key| self.git.status.iter().find(|s| &s.path == key))
+                .and_then(|key| self.git.status_by_path.get(key).and_then(|&i| self.git.status.get(i)))
                 .map_or(p.fg, ui::status_color)
         };
         let tip = error.map_or_else(|| full.clone(), |reason| format!("{full}\n{reason}"));

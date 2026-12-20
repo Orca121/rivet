@@ -1,6 +1,8 @@
 //! On-demand work tree directories, previews and text documents.
 
+mod build_scripts;
 mod document;
+pub use build_scripts::{BuildScripts, ScriptStamp};
 mod templates;
 pub use document::{Document, SaveError};
 pub use templates::initial_bytes;
@@ -299,6 +301,33 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn m5_build_script_scans_ignore_folders_and_track_root_changes() {
+        let root = TempDir::new();
+        let file = root.0.join("Cargo.toml");
+        fs::create_dir(root.0.join("build.gradle")).unwrap();
+        fs::write(root.0.join("notes.txt"), "other").unwrap();
+        fs::write(root.0.join("build.gradle/package.json"), "{}").unwrap();
+        let empty = BuildScripts::read(&root.0).unwrap();
+        assert_eq!(empty.files().count(), 0);
+        assert!(BuildScripts::name(Path::new("src/Cargo.toml")).is_none());
+        fs::write(&file, "first").unwrap();
+        let mut initial = BuildScripts::read(&root.0).unwrap();
+        assert_eq!(empty.changes(&initial), ["Cargo.toml"]);
+        fs::write(&file, "second").unwrap();
+        let modified = BuildScripts::read(&root.0).unwrap();
+        assert_eq!(initial.changes(&modified), ["Cargo.toml"]);
+        let name = BuildScripts::name(Path::new("Cargo.toml")).unwrap();
+        initial.record(name, BuildScripts::stamp(&root.0, name).unwrap());
+        assert_eq!(initial, modified);
+        fs::remove_file(&file).unwrap();
+        fs::write(root.0.join("settings.gradle.kts"), "").unwrap();
+        assert_eq!(
+            modified.changes(&BuildScripts::read(&root.0).unwrap()),
+            ["Cargo.toml", "settings.gradle.kts"]
+        );
     }
 
     fn open_text(root: &TempDir, data: &[u8]) -> Option<Document> {
