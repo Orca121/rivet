@@ -34,6 +34,7 @@ pub(super) struct ProjectView {
     return_to_diff: bool,
 }
 
+pub(super) mod image_view;
 mod tabs;
 pub(super) use tabs::CloseTabs;
 
@@ -49,6 +50,8 @@ pub(super) struct FileTab {
     pub(crate) file: Option<PathBuf>,
     pub(crate) diff: Option<rebased_core::RowPage>,
     content: Option<Result<Preview, String>>,
+    picture: Option<image_view::Picture>,
+    parked_image: Option<image_view::View>,
     pub(crate) editor: Option<FileEditor>,
     pub(crate) pending: Option<rebased_core::project::Document>,
     line: usize,
@@ -268,12 +271,9 @@ impl RootView {
     }
 
     pub(super) fn read_project_file(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        self.project.active.editor = None;
-        self.project.active.pending = None;
         let repo = self.git.repo_path.clone();
-        self.project.active.diff = None;
-        self.project.active.file = Some(path.clone());
-        self.project.active.content = None;
+        let renderer = cx.svg_renderer();
+        let target = Some(path.clone());
         let (repo, path) = if path.is_absolute() && path.parent() == Some(self.project.scratch_root.as_path()) {
             (
                 self.project.scratch_root.clone(),
@@ -282,17 +282,28 @@ impl RootView {
         } else {
             (repo, path)
         };
-        let target = self.project.active.file.clone();
-        self.project.active.read = Some(cx.spawn(async move |owner, cx| {
-            let (data, document) = cx
+        let Some(tab) = self.project.all_tabs_mut().find(|t| !t.change && t.file == target) else {
+            return;
+        };
+        tab.editor = None;
+        tab.pending = None;
+        let previous = tab.parked_image.take().or_else(|| tab.picture.take().map(|pic| pic.snapshot()));
+        tab.diff = None;
+        tab.content = None;
+        tab.read = Some(cx.spawn(async move |owner, cx| {
+            let (data, document, image) = cx
                 .background_executor()
                 .spawn(async move {
-                    let data = preview(&repo, &path).map_err(|e| e.to_string());
+                    let mut data = preview(&repo, &path).map_err(|e| e.to_string());
+                    let image = match &mut data {
+                        Ok(Preview::Image(raster)) => image_view::Decoded::read(raster, renderer),
+                        _ => None,
+                    };
                     let document = data
                         .as_ref()
                         .ok()
                         .and_then(|view| rebased_core::project::Document::from_preview(&repo, &path, view));
-                    (document.is_none().then_some(data), document)
+                    (document.is_none().then_some(data), document, image)
                 })
                 .await;
             let _ = owner.update(cx, |this, cx| {
@@ -304,8 +315,10 @@ impl RootView {
                     tab.lines.scroll_to_item(tab.line, ScrollStrategy::Center);
                 }
                 tab.pending = document;
+                tab.picture = image.map(|decoded| image_view::Picture::new(decoded, previous, cx));
                 tab.content = data;
                 tab.read = None;
+                this.project.trim_images(cx);
                 cx.notify();
             });
         }));
@@ -337,6 +350,9 @@ impl RootView {
         }
         if self.shortcut_action(event, cx) == Some("menu.reload") {
             self.refresh_project(cx);
+            return true;
+        }
+        if self.surface == Surface::ProjectFile && self.image_key(event, cx) {
             return true;
         }
         if key == "tab" || mods.alt {
@@ -729,6 +745,7 @@ impl RootView {
         self.project.active.editor = None;
         self.project.active.pending = None;
         self.project.active.file = Some(path.clone().into());
+        self.project.active.picture = None;
         self.project.active.content = None;
         self.project.active.diff = None;
         let root = self.git.repo_path.clone();
@@ -812,7 +829,15 @@ impl RootView {
             .into_any_element()
     }
 
-    pub(super) fn project_file_panel(&self, right: bool, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn project_file_panel(&mut self, right: bool, cx: &mut Context<Self>) -> AnyElement {
+        if let Some(path) = self
+            .project
+            .front(right)
+            .filter(|t| t.parked_image.is_some())
+            .and_then(|t| t.file.clone())
+        {
+            self.read_project_file(path, cx);
+        }
         let Some(view) = self.project.front(right) else {
             return div().into_any_element();
         };
@@ -844,7 +869,11 @@ impl RootView {
                     cx.notify();
                 }),
             );
+        if let Some(picture) = &view.picture {
+            return container.child(self.image_panel(picture, cx)).into_any_element();
+        }
         let note = match &view.content {
+            Some(Ok(Preview::Image(_))) => tr("image.invalid").to_owned(),
             None => tr("project.loading").to_owned(),
             Some(Err(reason)) => format!("{}  {reason}", tr("project.read.error")),
             Some(Ok(Preview::Binary { bytes })) => format!("{}  {bytes} B", tr("project.binary")),

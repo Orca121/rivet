@@ -1,0 +1,27 @@
+{
+  "head": "d7c0638a563e6d723aad1cdb356ddfe6956700fc",
+  "dpi": 192,
+  "client": [
+    2880,
+    1704
+  ],
+  "apply": true,
+  "zoom": true,
+  "fit": true,
+  "actual": true,
+  "checker_pixels": [
+    9104,
+    9384
+  ],
+  "grid_pixels": 659247,
+  "pan_pixels": 1377593,
+  "restart": true,
+  "invalid": true,
+  "jpeg_pixels": 640000,
+  "tabs": true,
+  "bmp": true,
+  "large_tabs": true,
+  "unchanged": true,
+  "fixture": "project-tabs/project-sample.manifest.json",
+  "release_sha256": "ffb9723bc52cdf753b87742aa405eab031f79cdac0b1044aa01398177649006f"
+}

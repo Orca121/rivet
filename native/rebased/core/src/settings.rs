@@ -320,6 +320,8 @@ pub struct Preferences {
     pub presentation_position: u8,
     pub tree_guides: bool,
     pub single_click: bool,
+    pub image_chessboard: bool,
+    pub image_grid: bool,
     pub show_hidden: bool,
     pub line_numbers: bool,
     pub ligatures: bool,
@@ -445,6 +447,8 @@ impl Default for Preferences {
             presentation_position: 4,
             tree_guides: false,
             single_click: false,
+            image_chessboard: false,
+            image_grid: false,
             show_hidden: false,
             line_numbers: true,
             ligatures: false,
@@ -626,6 +630,8 @@ impl Preferences {
             "menu_icons" => self.menu_icons = value.parse().unwrap_or(self.menu_icons),
             "tree_guides" => self.tree_guides = value.parse().unwrap_or(self.tree_guides),
             "single_click" => self.single_click = value.parse().unwrap_or(self.single_click),
+            "image_chessboard" => self.image_chessboard = value.parse().unwrap_or(self.image_chessboard),
+            "image_grid" => self.image_grid = value.parse().unwrap_or(self.image_grid),
             "show_hidden" => self.show_hidden = value.parse().unwrap_or(self.show_hidden),
             "line_numbers" => self.line_numbers = value.parse().unwrap_or(self.line_numbers),
             "ligatures" => self.ligatures = value.parse().unwrap_or(self.ligatures),
@@ -864,6 +870,8 @@ impl Preferences {
         let _ = writeln!(text, "presentation_position={}", self.presentation_position);
         let _ = writeln!(text, "tree_guides={}", self.tree_guides);
         let _ = writeln!(text, "single_click={}", self.single_click);
+        let _ = writeln!(text, "image_chessboard={}", self.image_chessboard);
+        let _ = writeln!(text, "image_grid={}", self.image_grid);
         let _ = writeln!(text, "show_hidden={}", self.show_hidden);
         let _ = writeln!(text, "line_numbers={}", self.line_numbers);
         let _ = writeln!(text, "ligatures={}", self.ligatures);
@@ -1272,6 +1280,20 @@ mod tests {
         let path = std::env::temp_dir().join(format!("rebased_settings_{label}_{}_{count}_{nanos}", std::process::id()));
         fs::create_dir_all(&path).unwrap();
         path
+    }
+
+    #[test]
+    fn m5_image_editor_toggles_and_scheme_colors_restore_together() {
+        let value = Settings::parse("image_chessboard=true\nimage_grid=true\nscheme_rgb=IMAGES_GRID_LINE_COLOR=13579B=Islands Dark\n");
+        assert!(value.preferences.image_chessboard && value.preferences.image_grid);
+        assert_eq!(
+            value.preferences.scheme_colors.get("Islands Dark", "IMAGES_GRID_LINE_COLOR"),
+            Some(0x13579b)
+        );
+        let restored = Settings::parse(&value.render());
+        assert_eq!(restored.preferences, value.preferences);
+        let defaults = Settings::parse("image_chessboard=maybe\nimage_grid=3\n");
+        assert!(!defaults.preferences.image_chessboard && !defaults.preferences.image_grid);
     }
 
     #[test]

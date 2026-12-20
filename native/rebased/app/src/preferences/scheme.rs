@@ -78,6 +78,15 @@ fn attributes(page: &str) -> Vec<Attribute> {
             items.extend(colors::ANSI_KEYS.into_iter().zip(c.ansi).map(|(key, color)| (key, key, color)));
             items
         }
+        "images" => {
+            let c = ui::image_colors();
+            vec![
+                ("IMAGES_BACKGROUND", "backgroundColor", c.background),
+                ("IMAGES_GRID_LINE_COLOR", "imageGrid", c.grid),
+                ("IMAGES_WHITE_CELL_COLOR", "imageWhite", c.white),
+                ("IMAGES_BLACK_CELL_COLOR", "imageBlack", c.black),
+            ]
+        }
         "codeReview" => vec![
             ("review.open", "reviewOpen", ui::review_color("open")),
             ("review.closed", "reviewClosed", ui::review_color("closed")),
@@ -101,6 +110,7 @@ fn is_background(key: &str) -> bool {
         key,
         "background" | "GUTTER_BACKGROUND" | "CARET_ROW_COLOR" | "SELECTION_BACKGROUND" | "console.background" | "search.background"
     ) || key.starts_with("DIFF_")
+        || key.starts_with("IMAGES_")
 }
 
 impl RootView {
@@ -379,6 +389,7 @@ impl Dialog {
             .text_size(px(ui::editor_size()))
             .line_height(px(ui::editor_height()));
         match self.page {
+            "images" => preview.bg(rgb(ui::image_colors().background)).child(project::image_view::sample()),
             "consoleColors" => {
                 let c = ui::console();
                 let face = ui::console_face(cx);
@@ -508,6 +519,7 @@ mod tests {
             "diff",
             "scope",
             "codeReview",
+            "images",
             "regex",
         ] {
             let entries = attributes(page);

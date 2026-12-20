@@ -538,6 +538,23 @@ pub fn secondary() -> u32 {
 fn scheme_color(key: &str, fallback: u32) -> u32 {
     STYLE.with_borrow(|s| s.options.scheme_colors.get(s.scheme, key).unwrap_or(fallback))
 }
+#[derive(Clone, Copy)]
+pub struct ImageColors {
+    pub background: u32,
+    pub grid: u32,
+    pub white: u32,
+    pub black: u32,
+}
+
+pub fn image_colors() -> ImageColors {
+    ImageColors {
+        background: scheme_color("IMAGES_BACKGROUND", panel()),
+        grid: scheme_color("IMAGES_GRID_LINE_COLOR", if is_dark() { 0xb0b0b0 } else { 0x404040 }),
+        white: scheme_color("IMAGES_WHITE_CELL_COLOR", 0xffffff),
+        black: scheme_color("IMAGES_BLACK_CELL_COLOR", 0xc0c0c0),
+    }
+}
+
 pub fn review_color(state: &str) -> u32 {
     if state.eq_ignore_ascii_case("merged") {
         scheme_color("review.merged", if is_dark() { 0xb99bf8 } else { 0x8250df })

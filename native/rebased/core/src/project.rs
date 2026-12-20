@@ -2,7 +2,9 @@
 
 mod build_scripts;
 mod document;
+mod raster;
 pub use build_scripts::{BuildScripts, ScriptStamp};
+pub use raster::{Raster, RasterFormat};
 mod templates;
 pub use document::{Document, SaveError};
 pub use templates::initial_bytes;
@@ -39,6 +41,7 @@ impl ProjectEntry {
 pub enum Preview {
     Text { file: LargeFile, truncated: bool },
     Binary { bytes: u64 },
+    Image(Raster),
     Link,
     Other,
 }
@@ -151,7 +154,11 @@ pub fn preview(root: &Path, path: &Path) -> io::Result<Preview> {
         EntryKind::File => {}
     }
     let mut bytes = Vec::new();
-    fs::File::open(full)?.take(PREVIEW_LIMIT as u64 + 1).read_to_end(&mut bytes)?;
+    let mut input = fs::File::open(full)?;
+    (&mut input).take(PREVIEW_LIMIT as u64 + 1).read_to_end(&mut bytes)?;
+    if let Some(image) = raster::complete(&mut bytes, input, meta.len())? {
+        return Ok(Preview::Image(image));
+    }
     let truncated = bytes.len() > PREVIEW_LIMIT;
     bytes.truncate(PREVIEW_LIMIT);
     if bytes.contains(&0) {

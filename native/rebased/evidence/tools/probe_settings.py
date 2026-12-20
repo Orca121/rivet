@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -72,6 +73,27 @@ def exercise(exe, out, root, mode):
         with config.open("a") as file:
             file.write("scheme_rgb=console.background=223355=Islands Dark\n")
             file.write("scheme_rgb=console.foreground=E3E5F7=Islands Dark\n")
+    if mode == "--images":
+        sample = repo / "sample.png"
+        original = (Path(__file__).parents[1]/"screenshots/m0-rebased-logo.png").read_bytes()
+        sample.write_bytes(original)
+        (repo / "z-broken.png").write_bytes(original[:33])
+        jpeg = Path(__file__).resolve().parents[4]/"platform/platform-tests/testData/ui/jetbrains_logo.jpg"
+        (repo / "z-picture.jpg").write_bytes(jpeg.read_bytes())
+
+        def palette_fixture(code):
+            pixels = 2048*2048
+            header = struct.pack("<2sIHHI",b"BM",62+pixels,0,0,62)
+            dib = struct.pack("<IiiHHIIiiII",40,2048,2048,1,8,0,pixels,0,0,2,0)
+            palette = bytes(4)+bytes.fromhex(code)[::-1]+bytes(1)
+            return header+dib+palette+bytes([1])*pixels
+
+        planes = ("902050","226699","903C11")
+        for i,code in enumerate(planes):
+            (repo/f"z-zoom-{i}.bmp").write_bytes(palette_fixture(code))
+        with config.open("a") as file:
+            for color_key, color in (("WHITE_CELL_COLOR","D3DEEA"),("BLACK_CELL_COLOR","8FA0B5"),("GRID_LINE_COLOR","71C6A3")):
+                file.write(f"scheme_rgb=IMAGES_{color_key}={color}=Islands Dark\n")
     if mode == "--colors":
         sample = repo / "sample.rs"
         original = b'pub fn greet() { let answer = 42; let msg = "Hi"; }\nfn main() { let value = true; }\n'
@@ -218,6 +240,130 @@ def exercise(exe, out, root, mode):
                 click(hwnd, 138, 220, twice=True)
                 user.PostMessageW(hwnd, 0x200, 0, round(710*scale) | (round(461*scale) << 16))
                 time.sleep(0.8)
+
+            if mode == "--images":
+                def snapshot(name):
+                    with Image.open(out/(name+".png")) as im:
+                        return im.convert("RGB")
+
+                def mask(im, color):
+                    channels = [band.point([255 if i == v else 0 for i in range(256)])
+                                for band,v in zip(im.split(),bytes.fromhex(color))]
+                    return ImageChops.darker(channels[0],ImageChops.darker(channels[1],channels[2]))
+
+                def count(im,color):
+                    return mask(im,color).histogram()[255]
+
+                def changes(first, second, box):
+                    diff = ImageChops.difference(snapshot(first).crop(box),snapshot(second).crop(box))
+                    return sum(diff.convert("L").histogram()[26:])
+
+                select_page("images",False)
+                frame("images-"+str(iteration))
+                background = "274359"
+                if not iteration:
+                    pick(644,189)
+                    frame("picker")
+                    type_text(background)
+                    key(hwnd,0x0D)
+                    frame("custom")
+                    if count(snapshot("custom"),background)<54000:
+                        raise RuntimeError("The image background did not preview")
+                    pick(831,669)
+                if "scheme_rgb=IMAGES_BACKGROUND=274359=Islands Dark" not in config.read_text(encoding="utf8"):
+                    raise RuntimeError("The image scheme did not persist")
+                pick(754,669)
+                open_sample()
+                label = "photo-"+str(iteration)
+                frame(label)
+                photo = snapshot(label)
+                box = mask(photo,background).getbbox()
+                if not box or box[2]-box[0] < 600 or box[3]-box[1] < 300:
+                    raise RuntimeError(f"Missing image background in the Project editor {box}")
+                x,y = box[0]/scale,box[1]/scale-17
+
+                def tool(offset,name):
+                    click(hwnd,x+offset,y)
+                    user.PostMessageW(hwnd,0x200,0,(box[0]+box[2])//2 | (((box[1]+box[3])//2)<<16))
+                    time.sleep(0.28)
+                    frame(name)
+
+                if not iteration:
+                    tool(19,"chess")
+                    tiled = snapshot("chess").crop(box)
+                    counts = [count(tiled,code) for code in ("D3DEEA","8FA0B5")]
+                    if min(counts)<2200 or settings().get("image_chessboard")!="true":
+                        raise RuntimeError(f"Missing transparency cells {counts}")
+                    tool(47,"grid")
+                    if settings().get("image_grid")!="true" or count(snapshot("grid").crop(box),"71C6A3")>100:
+                        raise RuntimeError("Grid must wait until zoom reaches 300%")
+                    tool(88,"twice")
+                    tool(88,"four")
+                    lines = count(snapshot("four").crop(box),"71C6A3")
+                    if lines < 35000 or changes("grid","twice",box)<12000:
+                        raise RuntimeError(f"Zoom or pixel grid failed {lines}")
+                    center=((box[0]+box[2])/(2*scale),(box[1]+box[3])/(2*scale))
+                    drag(hwnd,center,(center[0]+115,center[1]-124))
+                    frame("panned")
+                    moved=changes("four","panned",box)
+                    if moved<15000:
+                        raise RuntimeError("Dragging did not move the enlarged picture")
+                    tool(116,"smaller")
+                    if count(snapshot("smaller").crop(box),"71C6A3")>100:
+                        raise RuntimeError("Grid remained visible at 200%")
+                    tool(144,"actual")
+                    if changes("grid","actual",box)>200:
+                        raise RuntimeError("Actual Size did not restore the picture")
+                    tool(88,"enlarged")
+                    tool(172,"fit")
+                    if changes("grid","fit",box)>200:
+                        raise RuntimeError("Fit did not restore the initial view")
+                    report.update(apply=True,zoom=True,fit=True,actual=True,checker_pixels=counts,
+                                  grid_pixels=lines,pan_pixels=moved)
+                else:
+                    if any(settings().get(k)!="true" for k in ("image_grid","image_chessboard")):
+                        raise RuntimeError("Image preferences did not restore")
+                    if min(count(photo.crop(box),code) for code in ("D3DEEA","8FA0B5"))<2200:
+                        raise RuntimeError("Saved transparency colors did not restore")
+                    click(hwnd,138,244,twice=True)
+                    frame("broken")
+                    if count(snapshot("broken").crop(box),background)>1000:
+                        raise RuntimeError("A truncated PNG retained the previous preview")
+                    click(hwnd,138,268,twice=True)
+                    frame("jpeg")
+                    new_area = snapshot("jpeg").crop(box)
+                    pixels = new_area.width*new_area.height - count(new_area,background)
+                    if abs(pixels - 400*400*scale**2)>5000:
+                        raise RuntimeError(f"Wrong JPEG dimensions {pixels}")
+                    click(hwnd,138,220,twice=True)
+                    frame("back")
+                    if changes(label,"back",box)>200:
+                        raise RuntimeError("Returning to the PNG changed its view")
+                    report.update(restart=True,invalid=True,jpeg_pixels=pixels,tabs=True)
+                    for i,code in enumerate(planes):
+                        click(hwnd,138,292+i*24,twice=True)
+                        name = "plane-"+str(i)
+                        frame(name)
+                        if count(snapshot(name).crop(box),code)<1000000:
+                            raise RuntimeError(f"Missing test plane {i}")
+                        if i==0:
+                            tool(144,"large-actual")
+                    click(hwnd,138,292,twice=True)
+                    time.sleep(0.6)
+                    frame("large-restored")
+                    if changes("large-actual","large-restored",box)>200:
+                        raise RuntimeError("Large image tab did not restore its zoom")
+                    if count(snapshot("large-restored").crop(box),planes[0]) < 0.95*new_area.width*new_area.height:
+                        raise RuntimeError("Large image did not fill the viewport at actual size")
+                    report.update(bmp=True,large_tabs=True)
+                for i,code in enumerate(planes):
+                    if (repo/f"z-zoom-{i}.bmp").read_bytes()!=palette_fixture(code):
+                        raise RuntimeError("Preview changed a test plane")
+                if (repo/"z-picture.jpg").read_bytes() != jpeg.read_bytes():
+                    raise RuntimeError("Preview changed the JPEG")
+                if sample.read_bytes()!=original or (repo/"z-broken.png").read_bytes()!=original[:33]:
+                    raise RuntimeError("Preview modified an image")
+                continue
 
             if mode == "--font-scroll":
                 select_page("color scheme font", False)

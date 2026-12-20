@@ -242,7 +242,7 @@ impl RootView {
             if let Some(path) = git_path(&path) {
                 self.read_change_diff(path, cx);
             }
-        } else if tab.editor.is_none() && tab.pending.is_none() && tab.read.is_none() {
+        } else if tab.editor.is_none() && tab.pending.is_none() && tab.read.is_none() && tab.picture.is_none() {
             self.read_project_file(path, cx);
         }
         self.workspace_selected(self.project.file_panel(), window, cx);
