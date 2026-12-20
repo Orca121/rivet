@@ -61,6 +61,29 @@ def exercise(exe, out, root, mode):
         git("tag", "v1.0")
         git("branch", "release")
         head = git("rev-parse", "HEAD").decode().strip()
+    if mode == "--textmate":
+        bundle = root / "语法=Cedar"
+        bundle.mkdir()
+        data = {
+            "package.json": {"displayName": "Cedar", "main": "unused.js", "contributes": {
+                "languages": [{"id": "cedar", "extensions": [".cedar"], "aliases": ["Cedar"]}],
+                "grammars": [{"language": "cedar", "path": "syntax.json"}],
+                "snippets": [{"language": "cedar", "path": "snippets.json"}]}},
+            "syntax.json": {"scopeName": "source.cedar", "patterns": [
+                {"match": "leaf", "name": "keyword.control"},
+                {"match": "apple", "name": "string.unquoted"},
+                {"match": "(?=look)", "name": "keyword.other"}]},
+            "snippets.json": {"Greet": {"prefix": "greet", "body": "leaf hello($0)"}},
+        }
+        for name, contents in data.items():
+            (bundle/name).write_text(json.dumps(contents), encoding="utf8")
+        blocked = root / "unreadable"
+        blocked.mkdir()
+        (blocked/"package.json").write_text(json.dumps({"contributes":{"grammars":[
+            {"language":"other", "path":"../outside.json"}]}}))
+        sample = repo / "sample.cedar"
+        original = b"\nleaf apple leaf apple leaf apple\n"
+        sample.write_bytes(original)
     if mode == "--languages":
         sample = repo / "sample.txt"
         language_bytes = 'fn greet() { let value = 7; } // 中文\nlet v = "hello";\n'.encode()
@@ -208,6 +231,99 @@ def exercise(exe, out, root, mode):
                 if settings().get("log_preview_right") != "false":
                     raise RuntimeError("The compact Log toolbar could not restore the bottom preview")
                 report["compact_restore"] = True
+                continue
+
+            if mode == "--textmate":
+                def count_syntax(name):
+                    with Image.open(out/(name+".png")) as shot:
+                        rect = tuple(round(v*scale) for v in (450, 114, 1030, 176))
+                        colors = shot.crop(rect).convert("RGB").getcolors(500000)
+                        return sum(n for n, color in colors if color in [(207,142,109),(106,171,115)])
+
+                def add(folder, name):
+                    pick(279, 160)
+                    type_text(str(folder))
+                    frame(name+"-input")
+                    key(hwnd, 0x0D)
+                    time.sleep(0.7)
+                    frame(name)
+
+                select_page("textmate bundles", False)
+                frame(f"bundles-{iteration}")
+                if not iteration:
+                    add(blocked, "rejected")
+                    with Image.open(out/"rejected.png") as shot:
+                        rect = tuple(round(v*scale) for v in (476, 418, 980, 480))
+                        colors = shot.crop(rect).convert("RGB").getcolors(1000000)
+                        if sum(n for n,(r,g,b) in colors if r > 170 and r > g+60 and r > b+60) < 80:
+                            raise RuntimeError("Missing the error for an invalid relative path")
+                    report["outside_rejected"] = True
+                    key(hwnd, 0x1B)
+                    frame("after-rejection")
+                    add(bundle, "installed")
+                    add(bundle, "duplicate")
+                    if settings().get("textmate_bundle") is not None:
+                        raise RuntimeError("Saved a bundle before applying settings")
+                    pick(277, 261)
+                    frame("builtin-off")
+                    pick(666, 669)
+                    expected = f"true={bundle}"
+                    if settings().get("textmate_bundle") != expected or settings().get("textmate_disabled") != "git":
+                        raise RuntimeError(f"Bundle switches not saved: {settings().get('textmate_bundle')}, {settings().get('textmate_disabled')}")
+                    click(hwnd, 20, 112)
+                    click(hwnd, 140, 220, twice=True)
+                    user.PostMessageW(hwnd, 0x200, 0, round(715*scale) | (round(463*scale) << 16))
+                    time.sleep(0.8)
+                    frame("highlight")
+                    active = count_syntax("highlight")
+                    if active < 100:
+                        raise RuntimeError("The bundle did not color the editor")
+                    type_text("greet")
+                    key(hwnd, 0x09)
+                    type_text("test")
+                    frame("snippet")
+                    if sample.read_bytes() != original:
+                        raise RuntimeError("Expanding a snippet saved the file")
+                    click(hwnd, 1375, 839)
+                    time.sleep(0.8)
+                    frame("saved")
+                    if sample.read_bytes() != b"leaf hello(test)"+original:
+                        raise RuntimeError(f"Unexpected snippet: {sample.read_bytes()!r}")
+                    if sum(line.startswith("textmate_bundle=") for line in config.read_text(encoding="utf8").splitlines())!=1:
+                        raise RuntimeError("Adding the same bundle registered a duplicate")
+                    report.update(syntax_pixels=active, snippet=True, draft=True, builtin_switch=True, deduplicated=True)
+                else:
+                    if settings().get("textmate_bundle") != f"true={bundle}":
+                        raise RuntimeError("Lost the enabled bundle on restart")
+                    pick(754, 669)
+                    click(hwnd, 140, 220, twice=True)
+                    time.sleep(0.7)
+                    frame("restart")
+                    if count_syntax("restart") < 100:
+                        raise RuntimeError("No highlights after restart")
+                    click(hwnd, 1275, 22)
+                    select_page("textmate bundles", False)
+                    pick(280, 201)
+                    frame("custom-off")
+                    pick(666, 669)
+                    time.sleep(0.8)
+                    frame("disabled")
+                    if settings().get("textmate_bundle") != f"false={bundle}" or count_syntax("disabled") != 0:
+                        raise RuntimeError("Disabling the grammar left stale highlights")
+                    click(hwnd, 1275, 22)
+                    select_page("textmate bundles", False)
+                    pick(847, 201)
+                    frame("remove")
+                    key(hwnd, 0x1B)
+                    frame("cancel-remove")
+                    if settings().get("textmate_bundle") != f"false={bundle}":
+                        raise RuntimeError("Cancel did not preserve the registration")
+                    pick(847, 201)
+                    key(hwnd, 0x0D)
+                    pick(666, 669)
+                    if "textmate_bundle" in settings() or any(json.loads((bundle / name).read_bytes()) != value for name,value in data.items()):
+                        raise RuntimeError("Removing a registration changed source files or left settings behind")
+                    report.update(restart=True, disabled=True, cancel=True, removed=True, bundle_unchanged=True)
                 continue
 
             if mode == "--languages":

@@ -1,0 +1,38 @@
+{
+  "name": "Git",
+  "scopeName": "source.git",
+  "filenames": [
+    ".gitignore",
+    ".gitattributes",
+    ".gitmodules",
+    "COMMIT_EDITMSG",
+    "git-rebase-todo",
+    "MERGE_MSG"
+  ],
+  "patterns": [
+    {
+      "name": "comment.line.git",
+      "match": "^\\s*#.*$"
+    },
+    {
+      "name": "keyword.control.git",
+      "match": "^(?:pick|reword|edit|squash|fixup|drop|exec|label|reset|merge|break|update-ref)\\b"
+    },
+    {
+      "name": "string.unquoted.git",
+      "match": "^!.*$"
+    },
+    {
+      "name": "constant.numeric.git",
+      "match": "\\b[0-9a-f]{7,40}\\b"
+    },
+    {
+      "name": "entity.name.git",
+      "match": "^\\s*\\[.*\\]"
+    },
+    {
+      "name": "keyword.other.git",
+      "match": "\\*\\*?|\\?"
+    }
+  ]
+}

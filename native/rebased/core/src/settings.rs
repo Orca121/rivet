@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 
 /// Current settings schema version.
 pub const SCHEMA_VERSION: u32 = 1;
+pub const MAX_BUNDLES: usize = 12;
 
 /// Automatic project refresh after a build script changes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -207,6 +208,9 @@ pub struct Preferences {
     pub show_toolbars: bool,
     pub locations: crate::locations::Locations,
     pub terminal_directory: String,
+    pub textmate_enabled: bool,
+    pub textmate_disabled: std::collections::BTreeSet<String>,
+    pub textmate_bundles: std::collections::BTreeMap<PathBuf, bool>,
     pub languages: crate::language::Languages,
     pub build_sync: std::collections::BTreeMap<PathBuf, BuildSync>,
     pub terminal_enabled: bool,
@@ -326,6 +330,9 @@ impl Default for Preferences {
             show_toolbars: true,
             locations: Default::default(),
             terminal_directory: String::new(),
+            textmate_enabled: true,
+            textmate_disabled: Default::default(),
+            textmate_bundles: Default::default(),
             languages: Default::default(),
             build_sync: Default::default(),
             terminal_enabled: true,
@@ -469,6 +476,27 @@ impl Preferences {
             "terminal_enabled" => self.terminal_enabled = value.parse().unwrap_or(self.terminal_enabled),
             "github_enabled" => self.github_enabled = value.parse().unwrap_or(self.github_enabled),
             "gitlab_enabled" => self.gitlab_enabled = value.parse().unwrap_or(self.gitlab_enabled),
+            "textmate_enabled" => self.textmate_enabled = value.parse().unwrap_or(self.textmate_enabled),
+            "textmate_disabled" => {
+                self.textmate_disabled = value
+                    .split(',')
+                    .filter(|id| valid_plugin_id(id))
+                    .take(32)
+                    .map(str::to_owned)
+                    .collect();
+            }
+            "textmate_bundle" => {
+                if let Some((flag, path)) = value.split_once('=') {
+                    let path = Path::new(path);
+                    if let Ok(enable) = flag.parse::<bool>() {
+                        if crate::language::Languages::valid_path(path)
+                            && (self.textmate_bundles.len() < MAX_BUNDLES || self.textmate_bundles.contains_key(path))
+                        {
+                            self.textmate_bundles.insert(path.into(), enable);
+                        }
+                    }
+                }
+            }
             "template_language" => {
                 if let Some((id, path)) = value.split_once('=') {
                     if let Some(lang) =
@@ -665,6 +693,15 @@ impl Preferences {
         let _ = writeln!(text, "terminal_enabled={}", self.terminal_enabled);
         let _ = writeln!(text, "github_enabled={}", self.github_enabled);
         let _ = writeln!(text, "gitlab_enabled={}", self.gitlab_enabled);
+        let _ = writeln!(text, "textmate_enabled={}", self.textmate_enabled);
+        let _ = writeln!(
+            text,
+            "textmate_disabled={}",
+            self.textmate_disabled.iter().map(String::as_str).collect::<Vec<_>>().join(",")
+        );
+        for (path, enabled) in &self.textmate_bundles {
+            let _ = writeln!(text, "textmate_bundle={enabled}={}", path.display());
+        }
         for (path, lang) in &self.languages.0 {
             let _ = writeln!(text, "template_language={}={}", lang.id(), path.display());
         }
@@ -744,6 +781,13 @@ impl Preferences {
             .iter()
             .all(|s| valid_input(s))
             && self.locations.valid()
+            && self.textmate_disabled.len() <= 32
+            && self.textmate_disabled.iter().all(|id| valid_plugin_id(id))
+            && self.textmate_bundles.len() <= MAX_BUNDLES
+            && self
+                .textmate_bundles
+                .keys()
+                .all(|folder| crate::language::Languages::valid_path(folder))
             && self
                 .languages
                 .0
@@ -1090,6 +1134,21 @@ mod tests {
         let mut bad = prefs;
         bad.preferences.ui_font = "Font\nrecent=/danger".into();
         assert!(bad.save(&std::env::temp_dir().join("rivet-must-not-exist")).is_err());
+    }
+
+    #[test]
+    fn m5_textmate_local_bundles_restore_flags_and_limit_paths() {
+        let base = std::env::temp_dir().join("语法=包");
+        let mut incoming = String::from("textmate_enabled=false\ntextmate_disabled=git,editorconfig\ntextmate_bundle=true=relative\n");
+        for i in 0..MAX_BUNDLES + 1 {
+            incoming.push_str(&format!("textmate_bundle={}={}\n", i % 2 == 0, base.join(i.to_string()).display()));
+        }
+        let settings = Settings::parse(&incoming);
+        assert!(!settings.preferences.textmate_enabled);
+        assert_eq!(settings.preferences.textmate_bundles.len(), MAX_BUNDLES);
+        assert!(settings.preferences.textmate_bundles[&base.join("0")]);
+        assert!(!settings.preferences.textmate_bundles[&base.join("1")]);
+        assert_eq!(Settings::parse(&settings.render()), settings);
     }
 
     #[test]

@@ -1,0 +1,29 @@
+{
+  "name": "EditorConfig",
+  "scopeName": "source.editorconfig",
+  "filenames": [
+    ".editorconfig"
+  ],
+  "patterns": [
+    {
+      "name": "comment.line.editorconfig",
+      "match": "^\\s*[#;].*"
+    },
+    {
+      "name": "entity.name.editorconfig",
+      "match": "^\\s*\\[.*\\]"
+    },
+    {
+      "name": "keyword.control.editorconfig",
+      "match": "^\\s*[\\w.-]+\\s*="
+    },
+    {
+      "name": "constant.numeric.editorconfig",
+      "match": "\\b\\d+\\b"
+    },
+    {
+      "name": "string.unquoted.editorconfig",
+      "match": "\\b(?:tab|space|true|false|unset|lf|crlf|utf-8)\\b"
+    }
+  ]
+}

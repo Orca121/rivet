@@ -62,6 +62,7 @@ mod shell;
 mod shell_menu;
 mod skin;
 mod terminal;
+mod textmate;
 mod ui;
 mod welcome;
 mod wheel;
@@ -667,6 +668,7 @@ struct RootView {
     indexing: Option<rebased_core::CancelToken>,
     index_again: bool,
     build_monitor: build_sync::Monitor,
+    textmate: textmate::Registry,
     status_read: Option<gpui::Task<()>>,
     welcome: welcome::Welcome,
     input: Option<InputKind>,
@@ -2653,6 +2655,7 @@ impl RootView {
             indexing: None,
             index_again: false,
             build_monitor: Default::default(),
+            textmate: Default::default(),
             status_read: None,
             welcome: welcome::Welcome::default(),
             input: None,
@@ -2676,6 +2679,7 @@ impl RootView {
             merge_scroll: ScrollHandle::new(),
         };
         view.watch_build_files(false, cx);
+        view.load_textmate(cx);
         if let Some(command) = std::env::var_os("REBASED_TERMINAL_COMMAND").filter(|_| view.settings.preferences.terminal_enabled) {
             view.console_tab = 2;
             view.workspace_target = Some(WorkspacePanelKind::Console);

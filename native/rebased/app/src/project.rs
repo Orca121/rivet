@@ -800,7 +800,7 @@ impl RootView {
                     rows.len(),
                     cx.processor(move |_, range: std::ops::Range<usize>, _, _| {
                         range
-                            .map(|i| commit_diff::render_row(&rows[i], unified, language))
+                            .map(|i| commit_diff::render_row(&rows[i], unified, &language))
                             .collect::<Vec<_>>()
                     }),
                 )
@@ -867,7 +867,7 @@ impl RootView {
                             .filter(|&i| i < file.line_count())
                             .map(|i| {
                                 let line = file.line(i);
-                                let text = ui::source(line.chars().take(4096).collect::<String>(), language);
+                                let text = ui::source(line.chars().take(4096).collect::<String>(), &language);
                                 div()
                                     .id(("project-line", i))
                                     .w_full()

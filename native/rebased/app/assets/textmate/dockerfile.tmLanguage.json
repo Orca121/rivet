@@ -1,0 +1,30 @@
+{
+  "name": "Dockerfile",
+  "scopeName": "source.dockerfile",
+  "filenames": [
+    "Dockerfile",
+    "Containerfile"
+  ],
+  "patterns": [
+    {
+      "name": "comment.line.dockerfile",
+      "match": "^\\s*#.*$"
+    },
+    {
+      "name": "keyword.control.dockerfile",
+      "match": "(?i)^\\s*(?:FROM|RUN|COPY|ADD|CMD|ENTRYPOINT|SHELL|EXPOSE|ENV|ARG|USER|WORKDIR|VOLUME|LABEL|ONBUILD|STOPSIGNAL|HEALTHCHECK)\\b"
+    },
+    {
+      "name": "string.quoted.dockerfile",
+      "match": "\"[^\"]*\""
+    },
+    {
+      "name": "entity.name.dockerfile",
+      "match": "\\$[{]?[A-Za-z_][A-Za-z_0-9]*[}]?"
+    },
+    {
+      "name": "constant.numeric.dockerfile",
+      "match": "\\b\\d+\\b"
+    }
+  ]
+}

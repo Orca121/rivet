@@ -1,5 +1,6 @@
 //! Settings dialog with a draft, searchable tree, navigation history and live appearance.
 mod build;
+mod bundles;
 mod fields;
 mod languages;
 mod locations;
@@ -185,6 +186,7 @@ fn matches_query(key: &'static str, query: &str) -> bool {
         return true;
     }
     let tokens = match key {
+        "textmate" => tr("searchBundles"),
         "templateLanguages" => tr("searchLanguages"),
         "build" => tr("searchBuild"),
         "plugins" => tr("searchPlugins"),
@@ -236,6 +238,7 @@ pub(super) struct Dialog {
     plugin_search: Option<Search>,
     plugin: integrations::Integration,
     language_browser: languages::Browser,
+    bundles: bundles::State,
     directory: Option<locations::Editor>,
     pub(super) fields: BTreeMap<&'static str, Search>,
     pub(super) issue_delay: Option<Search>,
@@ -267,6 +270,7 @@ impl Dialog {
             plugin_search: None,
             plugin: Default::default(),
             language_browser: Default::default(),
+            bundles: Default::default(),
             directory: None,
             fields: BTreeMap::new(),
             issue_delay: None,
@@ -424,7 +428,7 @@ impl RootView {
     }
     fn apply_settings(&mut self, close: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(dialog) = &self.preferences else { return };
-        if dialog.directory.is_some() {
+        if dialog.directory.is_some() || dialog.bundles.active() || dialog.language_browser.override_pending() {
             return;
         }
         if let Some(delay) = &dialog.issue_delay {
@@ -514,8 +518,12 @@ impl RootView {
         }
         let refresh = self.settings.preferences.show_hidden != settings.preferences.show_hidden
             || self.settings.preferences.ignored_names != settings.preferences.ignored_names;
+        let reload_bundles = old.textmate_enabled != new.textmate_enabled || old.textmate_bundles != new.textmate_bundles;
         let changed_policy = self.build_policy(&self.settings) != self.build_policy(&settings);
         self.settings = settings;
+        if reload_bundles {
+            self.load_textmate(cx);
+        }
         if changed_policy {
             self.watch_build_files(false, cx);
         }
@@ -622,6 +630,15 @@ impl RootView {
             return;
         }
         let key = event.keystroke.key.as_str();
+        if d.bundles.active() {
+            match key {
+                "escape" => self.finish_bundle(false, window, cx),
+                "enter" => self.finish_bundle(true, window, cx),
+                _ => return,
+            }
+            cx.stop_propagation();
+            return;
+        }
         if d.language_browser.override_pending() {
             if key == "escape" || key == "enter" {
                 d.language_browser.finish(&mut d.draft, (key == "enter").then_some(false));
@@ -1374,7 +1391,12 @@ impl Dialog {
                                 .child((i + 1).to_string()),
                         )
                     })
-                    .child(colors::source(text, e, opts, rebased_core::language::Language::Rust)),
+                    .child(colors::source(
+                        text,
+                        e,
+                        opts,
+                        &colors::Syntax::native(rebased_core::language::Language::Rust),
+                    )),
             );
         }
         preview
@@ -1947,6 +1969,7 @@ impl Dialog {
                 .child(note("issueNote"))
                 .child(row().child(visit("log", "log", cx))),
             "github" | "gitlab" => self.review_page(root, body, cx),
+            "textmate" => self.textmate_page(body, root, cx),
             "languages" | "templateLanguages" => self.languages_page(body, root, cx),
             "build" => self.build_page(body, root, cx),
             "plugins" => self.plugins_page(body, cx),
@@ -2336,6 +2359,7 @@ impl RootView {
             .child(dialog)
             .when_some(d.directory.as_ref(), |el, editor| el.child(editor.overlay(cx)))
             .when(d.language_browser.override_pending(), |el| el.child(d.language_browser.confirm(cx)))
+            .when(d.bundles.active(), |el| el.child(d.bundles.overlay(cx)))
             .on_mouse_move(cx.listener(|this, ev: &gpui::MouseMoveEvent, window, cx| {
                 if let Some(d) = &mut this.preferences {
                     if ev.pressed_button != Some(MouseButton::Left) {

@@ -163,7 +163,7 @@ impl Dialog {
         .child(
             div()
                 .flex()
-                .h(px(430.))
+                .h(px(442.))
                 .w_full()
                 .flex_none()
                 .border_1()

@@ -1,0 +1,22 @@
+{
+  "head": "d7c0638a563e6d723aad1cdb356ddfe6956700fc",
+  "dpi": 192,
+  "client": [
+    2880,
+    1704
+  ],
+  "outside_rejected": true,
+  "syntax_pixels": 1067,
+  "snippet": true,
+  "draft": true,
+  "builtin_switch": true,
+  "deduplicated": true,
+  "restart": true,
+  "disabled": true,
+  "cancel": true,
+  "removed": true,
+  "bundle_unchanged": true,
+  "unchanged": true,
+  "fixture": "project-tabs/project-sample.manifest.json",
+  "release_sha256": "63aa44c733096580bf46ba33943f21ce1a3c2da7a8b9d50925b703a5c26cb933"
+}

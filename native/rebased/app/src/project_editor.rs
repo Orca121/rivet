@@ -28,20 +28,20 @@ pub(super) struct FileEditor {
     _subscription: Subscription,
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, PartialEq)]
 struct Options {
     numbers: bool,
     whitespace: bool,
     tab: usize,
     syntax: bool,
-    language: Language,
+    language: colors::Syntax,
     wrap: bool,
     guides: bool,
     hard_tabs: bool,
 }
 
 impl Options {
-    fn tabs(self) -> TabSize {
+    fn tabs(&self) -> TabSize {
         TabSize {
             tab_size: self.tab,
             hard_tabs: self.hard_tabs,
@@ -70,10 +70,9 @@ fn save_error(error: SaveError) -> String {
 }
 
 impl RootView {
-    pub(super) fn file_language(&self, path: Option<&Path>) -> Language {
+    pub(super) fn file_language(&self, path: Option<&Path>) -> colors::Syntax {
         let options = self.style.as_ref().map_or(&self.settings.preferences, |style| &style.options);
-        path.map(|file| options.languages.resolve(&self.git.settings_root, file))
-            .unwrap_or(Language::Plain)
+        colors::Syntax::resolve(path, &self.git.settings_root, options, &self.textmate)
     }
 
     pub(super) fn sync_project_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -89,7 +88,7 @@ impl RootView {
             whitespace: prefs.whitespace,
             tab: prefs.tab_size as usize,
             syntax: prefs.highlight_syntax,
-            language: Language::Plain,
+            language: colors::Syntax::native(Language::Plain),
             wrap: prefs.soft_wrap,
             guides: prefs.indent_guides,
             hard_tabs: prefs.hard_tabs,
@@ -97,12 +96,11 @@ impl RootView {
         let mut focus = false;
         let root = &self.git.settings_root;
         for (index, tab) in self.project.all_tabs_mut().enumerate() {
-            let language = tab
-                .file
-                .as_deref()
-                .map(|path| prefs.languages.resolve(root, path))
-                .unwrap_or(Language::Plain);
-            let options = Options { language, ..options };
+            let language = colors::Syntax::resolve(tab.file.as_deref(), root, prefs, &self.textmate);
+            let options = Options {
+                language,
+                ..options.clone()
+            };
             let created = Self::sync_file_editor(tab, options, window, cx);
             if index == 0 && created {
                 focus = true;
@@ -128,7 +126,7 @@ impl RootView {
                     state.set_soft_wrap(options.wrap, window, cx);
                     state.set_show_whitespaces(options.whitespace, window, cx);
                     state.set_tab_size(options.tabs(), cx);
-                    state.set_highlighter_factory(colors::editor_highlighter(options.syntax, options.language), cx);
+                    state.set_highlighter_factory(colors::editor_highlighter(options.syntax, options.language.clone()), cx);
                 });
                 editor.options = options;
             }
@@ -147,7 +145,7 @@ impl RootView {
                 .indent_guides(options.guides)
                 .soft_wrap(options.wrap)
                 .searchable(true);
-            state.set_highlighter_factory(colors::editor_highlighter(options.syntax, options.language), cx);
+            state.set_highlighter_factory(colors::editor_highlighter(options.syntax, options.language.clone()), cx);
             state
         });
         let changes = cx.subscribe(&field, |this, field, event: &InputEvent, cx| {
@@ -554,7 +552,7 @@ impl RootView {
             .gap_3()
             .child(
                 ui::interactive("project-language")
-                    .child(preferences::language_name(editor.options.language))
+                    .child(editor.options.language.name().to_owned())
                     .on_click(cx.listener(|this, _, _, cx| this.open_settings("templateLanguages", cx))),
             )
             .when(

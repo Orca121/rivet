@@ -11,10 +11,11 @@ pub(super) enum Integration {
     Gitlab,
     Terminal,
     Emmet,
+    TextMate,
 }
 
 impl Integration {
-    pub const ALL: [Self; 5] = [Self::Git, Self::Github, Self::Gitlab, Self::Terminal, Self::Emmet];
+    pub const ALL: [Self; 6] = [Self::Git, Self::Github, Self::Gitlab, Self::Terminal, Self::Emmet, Self::TextMate];
 
     pub fn id(self) -> &'static str {
         match self {
@@ -23,6 +24,7 @@ impl Integration {
             Self::Gitlab => "org.jetbrains.plugins.gitlab",
             Self::Terminal => "org.jetbrains.plugins.terminal",
             Self::Emmet => "rivet.emmet",
+            Self::TextMate => "org.jetbrains.plugins.textmate",
         }
     }
     pub fn page(self) -> &'static str {
@@ -32,6 +34,7 @@ impl Integration {
             Self::Gitlab => "gitlab",
             Self::Terminal => "terminal",
             Self::Emmet => "emmet",
+            Self::TextMate => "textmate",
         }
     }
     pub fn description(self) -> &'static str {
@@ -41,6 +44,7 @@ impl Integration {
             Self::Gitlab => "integrationLab",
             Self::Terminal => "integrationTerminal",
             Self::Emmet => "integrationEmmet",
+            Self::TextMate => "integrationTextMate",
         }
     }
     pub fn icon(self) -> &'static str {
@@ -50,6 +54,7 @@ impl Integration {
             Self::Gitlab => "icons/merge.svg",
             Self::Terminal => "icons/terminal.svg",
             Self::Emmet => "icons/ft-html.svg",
+            Self::TextMate => "icons/ft-properties.svg",
         }
     }
     pub fn enabled(self, prefs: &Preferences) -> bool {
@@ -59,6 +64,7 @@ impl Integration {
             Self::Gitlab => prefs.gitlab_enabled,
             Self::Terminal => prefs.terminal_enabled,
             Self::Emmet => prefs.emmet_enabled,
+            Self::TextMate => prefs.textmate_enabled,
         }
     }
     pub fn set_enabled(self, prefs: &mut Preferences, enabled: bool) {
@@ -68,6 +74,7 @@ impl Integration {
             Self::Gitlab => prefs.gitlab_enabled = enabled,
             Self::Terminal => prefs.terminal_enabled = enabled,
             Self::Emmet => prefs.emmet_enabled = enabled,
+            Self::TextMate => prefs.textmate_enabled = enabled,
         }
     }
     pub fn from_id(id: &str) -> Option<Self> {

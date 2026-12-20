@@ -156,11 +156,78 @@ use std::ops::Range;
 
 use rebased_core::language::Language;
 
-struct SourceHighlighter(Rope, Language);
+#[derive(Clone)]
+pub(crate) struct Syntax {
+    pub base: Language,
+    pub profile: Option<std::sync::Arc<crate::textmate::Profile>>,
+}
 
-pub(super) fn editor_highlighter(enabled: bool, language: Language) -> InputHighlighterFactory {
+impl PartialEq for Syntax {
+    fn eq(&self, other: &Self) -> bool {
+        self.base == other.base
+            && match (&self.profile, &other.profile) {
+                (Some(a), Some(b)) => std::sync::Arc::ptr_eq(a, b),
+                (None, None) => true,
+                _ => false,
+            }
+    }
+}
+
+impl Syntax {
+    pub fn native(base: Language) -> Self {
+        Self { base, profile: None }
+    }
+
+    pub(super) fn resolve(
+        path: Option<&std::path::Path>,
+        root: &std::path::Path,
+        prefs: &Preferences,
+        bundles: &crate::textmate::Registry,
+    ) -> Self {
+        let Some(file) = path else {
+            return Self::native(Language::Plain);
+        };
+        if let Some(mapped) = prefs.languages.configured(root, file) {
+            return Self::native(mapped);
+        }
+        Self {
+            base: Language::detect(file),
+            profile: bundles.profile(file, prefs),
+        }
+    }
+
+    pub fn name(&self) -> &str {
+        self.profile
+            .as_ref()
+            .map(|p| p.name.as_str())
+            .unwrap_or_else(|| crate::preferences::language_name(self.base))
+    }
+
+    pub fn comment(&self) -> Option<&str> {
+        self.profile
+            .as_ref()
+            .and_then(|p| p.line_comment.as_deref())
+            .or_else(|| self.base.comment())
+    }
+
+    fn highlights(&self) -> bool {
+        self.base != Language::Plain || self.profile.as_ref().is_some_and(|p| p.has_rules())
+    }
+
+    fn spans(&self, text: &str, e: Editor) -> Vec<(Range<usize>, gpui::HighlightStyle)> {
+        if let Some(profile) = self.profile.as_ref().filter(|p| p.has_rules()) {
+            profile.spans(text, e)
+        } else {
+            language_spans(text, e, self.base)
+        }
+    }
+}
+
+struct SourceHighlighter(Rope, Syntax);
+
+pub(super) fn editor_highlighter(enabled: bool, language: Syntax) -> InputHighlighterFactory {
     std::rc::Rc::new(move |_| {
-        (enabled && language != Language::Plain).then(|| Box::new(SourceHighlighter(Rope::new(), language)) as Box<dyn InputHighlighter>)
+        (enabled && language.highlights()).then(|| Box::new(SourceHighlighter(Rope::new(), language.clone())) as Box<dyn InputHighlighter>)
     })
 }
 
@@ -174,7 +241,7 @@ impl InputHighlighter for SourceHighlighter {
     }
 
     fn styles(&self, range: &Range<usize>, _: &dyn HighlightStyleResolver) -> Vec<(Range<usize>, gpui::HighlightStyle)> {
-        source_styles(&self.0, range.clone(), ui::editor(), self.1)
+        source_styles(&self.0, range.clone(), ui::editor(), &self.1)
     }
 
     fn fold_ranges(&self, _: &Rope) -> Vec<FoldRange> {
@@ -182,7 +249,7 @@ impl InputHighlighter for SourceHighlighter {
     }
 }
 
-fn source_styles(text: &Rope, range: Range<usize>, editor: Editor, language: Language) -> Vec<(Range<usize>, gpui::HighlightStyle)> {
+fn source_styles(text: &Rope, range: Range<usize>, editor: Editor, language: &Syntax) -> Vec<(Range<usize>, gpui::HighlightStyle)> {
     let mut result = Vec::new();
     let mut next = range.start;
     if !range.is_empty() && range.end <= text.len() {
@@ -193,7 +260,7 @@ fn source_styles(text: &Rope, range: Range<usize>, editor: Editor, language: Lan
             if text.line_len(line) > 16384 {
                 continue;
             }
-            for (run, style) in language_spans(&text.slice_line(line).to_string(), editor, language) {
+            for (run, style) in language.spans(&text.slice_line(line).to_string(), editor) {
                 let start = (offset + run.start).max(range.start);
                 let end = (offset + run.end).min(range.end);
                 if start >= end {
@@ -328,11 +395,11 @@ fn language_spans(text: &str, e: Editor, language: Language) -> Vec<(Range<usize
     }
     out
 }
-pub(super) fn source(text: String, e: Editor, options: &Preferences, language: Language) -> gpui::StyledText {
+pub(super) fn source(text: String, e: Editor, options: &Preferences, language: &Syntax) -> gpui::StyledText {
     let text = text.replace('\t', &" ".repeat(options.tab_size as usize));
     let text = if options.whitespace { text.replace(' ', "·") } else { text };
     let highlights = if options.highlight_syntax && text.len() <= 16384 {
-        language_spans(&text, e, language)
+        language.spans(&text, e)
     } else {
         Vec::new()
     };
@@ -370,7 +437,12 @@ mod tests {
         let text = "fn 测试() {\n    // 你好\n    let x = 42;\n}";
         let rope = Rope::from(text);
         let region = text.find('测').unwrap()..text.find(';').unwrap();
-        let runs = source_styles(&rope, region.clone(), Editor::from_name("Islands Dark"), Language::Rust);
+        let runs = source_styles(
+            &rope,
+            region.clone(),
+            Editor::from_name("Islands Dark"),
+            &Syntax::native(Language::Rust),
+        );
         let mut cursor = region.start;
         let mut colored = Vec::new();
         for (range, style) in runs {

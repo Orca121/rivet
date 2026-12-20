@@ -85,7 +85,7 @@ fn gutter(number: Option<usize>) -> impl IntoElement {
         .child(number.map(|n| n.to_string()).unwrap_or_default())
 }
 
-fn code(text: &str, changed: bool, added: bool, language: Language) -> impl IntoElement {
+fn code(text: &str, changed: bool, added: bool, language: &colors::Syntax) -> impl IntoElement {
     let bg = match (changed, added) {
         (false, _) => ui::editor().bg,
         (true, true) => ui::editor().added,
@@ -101,9 +101,10 @@ fn code(text: &str, changed: bool, added: bool, language: Language) -> impl Into
         .child(ui::source(text.to_owned(), language))
 }
 
-pub(super) fn render_row(row: &SideRow, unified: bool, language: Language) -> impl IntoElement {
+pub(super) fn render_row(row: &SideRow, unified: bool, language: &colors::Syntax) -> impl IntoElement {
+    let plain = colors::Syntax::native(Language::Plain);
     let language = if row.old_no.is_none() && row.new_no.is_none() {
-        Language::Plain
+        &plain
     } else {
         language
     };
@@ -286,7 +287,7 @@ impl RootView {
                     range
                         .map(|index| {
                             let row = &lines[index];
-                            render_row(row, unified, this.file_language(this.git.diff.file_at(row.source)))
+                            render_row(row, unified, &this.file_language(this.git.diff.file_at(row.source)))
                         })
                         .collect::<Vec<_>>()
                 }),

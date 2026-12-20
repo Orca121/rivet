@@ -5084,6 +5084,7 @@ dependencies = [
  "lz4_flex",
  "portable-pty",
  "rebased-core",
+ "regex",
  "resvg",
  "roxmltree",
  "serde_json",
