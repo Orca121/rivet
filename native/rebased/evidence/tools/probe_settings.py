@@ -27,6 +27,11 @@ def exercise(exe, out, root, mode):
                  "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"):
         env.pop(name, None)
     repo, state, head = setup(root, env)
+    if mode in ("--git-options", "--git-update"):
+        from probe_git_settings import GitOptions
+        git_options = GitOptions(repo,root,env)
+        if mode == "--git-update":
+            git_options.prepare_update(config,root)
     if mode == "--layout":
         for number in range(1970, 2000):
             subprocess.run(["git", "commit", "--quiet", "--allow-empty", "-m", f"commit {number:06}"],
@@ -142,7 +147,7 @@ def exercise(exe, out, root, mode):
     def settings():
         return dict(line.split("=", 1) for line in config.read_text(encoding="utf-8").splitlines() if "=" in line)
 
-    for iteration in range(1 if mode in ("--layout", "--font-scroll") else 2):
+    for iteration in range(1 if mode in ("--layout", "--font-scroll", "--git-update") else 2):
         process = subprocess.Popen([exe, repo], env=env)
         hwnd = None
         try:
@@ -240,6 +245,14 @@ def exercise(exe, out, root, mode):
                 click(hwnd, 138, 220, twice=True)
                 user.PostMessageW(hwnd, 0x200, 0, round(710*scale) | (round(461*scale) << 16))
                 time.sleep(0.8)
+
+            if mode == "--git-update":
+                git_options.update(out,hwnd,scale,frame,pick,report)
+                continue
+
+            if mode == "--git-options":
+                git_options.exercise(config,out,hwnd,scale,frame,pick,select_page,type_text,iteration,report)
+                continue
 
             if mode == "--images":
                 def snapshot(name):
@@ -1685,7 +1698,9 @@ def exercise(exe, out, root, mode):
         if process.returncode:
             raise RuntimeError("Terminal window exited with an error")
     after = state()
-    if mode in ("--files", "--assists", "--build"):
+    if mode == "--git-update":
+        git_options.verify_update(after, report)
+    elif mode in ("--files", "--assists", "--build"):
         if after[:2] != before[:2] or after[3] != before[3]:
             raise RuntimeError("Creating the new file modified existing files or the index")
         report["tracked_and_index_unchanged"] = True

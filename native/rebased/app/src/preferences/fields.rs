@@ -21,6 +21,7 @@ macro_rules! field {
 }
 
 const FIELDS: &[Field] = &[
+    field!("git", "gitExecutable", git_executable),
     field!("terminal", "terminalDirectory", terminal_directory),
     field!("quickLists", "quickName", quick_name),
     field!("live", "liveKey", live_key),
@@ -47,10 +48,20 @@ impl Dialog {
                 continue;
             }
             let value = (field.value)(&self.draft.preferences).clone();
-            let state = cx.new(|cx| InputState::new(window, cx).default_value(value));
+            let state = cx.new(|cx| {
+                let input = InputState::new(window, cx).default_value(value);
+                if field.key == "gitExecutable" {
+                    input.placeholder(tr("gitDetect"))
+                } else {
+                    input
+                }
+            });
             let sub = cx.subscribe(&state, move |root, input, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
                     if let Some(dialog) = &mut root.preferences {
+                        if field.key == "gitExecutable" {
+                            dialog.git_test = Default::default();
+                        }
                         (field.store)(&mut dialog.draft.preferences, input.read(cx).value().to_string());
                         root.settings_note = dialog.invalid_field().map(|key| format!("{} {}", tr(key), tr("invalidField")));
                         cx.notify();

@@ -1,0 +1,19 @@
+{
+  "head": "d7c0638a563e6d723aad1cdb356ddfe6956700fc",
+  "dpi": 192,
+  "client": [
+    2880,
+    1704
+  ],
+  "review": true,
+  "update": true,
+  "upstream": "team/updates",
+  "tracking": "9d520dc6be3a4ec41a5f8fbbed5905a16396aa24",
+  "local": "0d042e673ecd199cf485ba572c1e153a7fdeeb6e",
+  "updated": "e2f4827602ec41acad4f24b1d301f5080191c38f",
+  "project_delta": 2109,
+  "oracle": true,
+  "local_preserved": true,
+  "fixture": "project-tabs/project-sample.manifest.json",
+  "release_sha256": "0722d7b5c5d5ffffd4eaa5123f5e7e7666fd9937d9dbf714eabd23ad2ec52d7e"
+}

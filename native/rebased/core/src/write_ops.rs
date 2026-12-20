@@ -1131,9 +1131,25 @@ pub fn remote_list(repo: &Path) -> Result<Vec<(String, String, String)>, String>
 /// The command is `git fetch <remote>`. It keeps the repository fetch refspec,
 /// the tag policy, the credential helper chain and the SSH configuration.
 pub fn fetch_remote(repo: &Path, remote: &str) -> Result<FetchResult, String> {
+    fetch_remote_with_tags(repo, remote, crate::settings::FetchTags::Auto)
+}
+
+pub fn fetch_remote_with_tags(repo: &Path, remote: &str, tags: crate::settings::FetchTags) -> Result<FetchResult, String> {
+    use crate::settings::FetchTags;
     validate_remote_token(remote, "remote name")?;
     let before = remote_ref_snapshot(repo, remote)?;
-    git_ok(repo, &["fetch", remote])?;
+    let mut args = vec!["fetch"];
+    match tags {
+        FetchTags::Auto => {}
+        FetchTags::Always => args.push("--tags"),
+        FetchTags::Never => args.push("--no-tags"),
+        FetchTags::Sync => args.push("--prune-tags"),
+    }
+    args.push(remote);
+    let result = run_git_with_env(repo, &args, &[("GIT_TERMINAL_PROMPT", "0")])?;
+    if !result.status.success() {
+        return Err(format!("git fetch failed: {}", String::from_utf8_lossy(&result.stderr).trim()));
+    }
     let after = remote_ref_snapshot(repo, remote)?;
     let mut updates = Vec::new();
     for (refname, new_oid) in &after {
@@ -1159,14 +1175,50 @@ pub fn fetch_remote(repo: &Path, remote: &str) -> Result<FetchResult, String> {
 /// blocking a merge commit. A conflict returns `MergeStatus::Conflicts` and
 /// leaves the unmerged index in place. Any other failure returns an error.
 pub fn pull_branch(repo: &Path, remote: &str, branch: &str) -> Result<PullResult, String> {
+    pull_branch_with_method(repo, remote, branch, crate::settings::UpdateMethod::BranchDefault)
+}
+
+pub fn upstream_branch(repo: &Path, branch: &str) -> Result<Option<(String, String)>, String> {
+    validate_branch_name(branch)?;
+    let value = git_stdout(
+        repo,
+        &[
+            "for-each-ref",
+            "--format=%(upstream:remotename)%00%(upstream:remoteref)",
+            "--",
+            &format!("refs/heads/{branch}"),
+        ],
+    )?;
+    if value.is_empty() || value == "\0" {
+        return Ok(None);
+    }
+    let (remote, reference) = value.split_once('\0').ok_or_else(|| "Invalid upstream reference".to_string())?;
+    let Some(name) = reference.strip_prefix("refs/heads/") else {
+        return Err("The upstream is not a branch".into());
+    };
+    validate_remote_token(remote, "upstream remote")?;
+    validate_branch_name(name)?;
+    Ok(Some((remote.to_owned(), name.to_owned())))
+}
+
+pub fn pull_branch_with_method(
+    repo: &Path,
+    remote: &str,
+    branch: &str,
+    method: crate::settings::UpdateMethod,
+) -> Result<PullResult, String> {
+    use crate::settings::UpdateMethod;
     validate_remote_token(remote, "remote name")?;
     validate_branch_name(branch)?;
     let before = git_stdout_optional(repo, &["rev-parse", "--verify", "HEAD"])?;
-    let output = run_git_with_env(
-        repo,
-        &["pull", remote, branch],
-        &[("GIT_EDITOR", "true"), ("GIT_TERMINAL_PROMPT", "0")],
-    )?;
+    let mut args = vec!["pull"];
+    match method {
+        UpdateMethod::BranchDefault => {}
+        UpdateMethod::Merge => args.push("--no-rebase"),
+        UpdateMethod::Rebase => args.push("--rebase"),
+    }
+    args.extend([remote, branch]);
+    let output = run_git_with_env(repo, &args, &[("GIT_EDITOR", "true"), ("GIT_TERMINAL_PROMPT", "0")])?;
     if !output.status.success() {
         let conflicted = conflicted_paths(repo)?;
         if !conflicted.is_empty() {
@@ -2443,6 +2495,69 @@ mod tests {
         assert_eq!(stash_list(repo.path()).unwrap().len(), 1);
         stash_drop(repo.path(), 0).unwrap();
         assert!(stash_list(repo.path()).unwrap().is_empty());
+    }
+
+    #[test]
+    fn m5_fetch_tag_modes_and_tracking_branch_follow_native_git() {
+        use crate::settings::FetchTags;
+        let remote = TempRepo::new("m5_fetch_tag_source");
+        let local = TempRepo::new("m5_fetch_tag_destination");
+        let upstream = remote.path();
+        let repo = local.path();
+        raw_git(upstream, &["switch", "-c", "updates"]);
+        raw_git(upstream, &["commit", "--allow-empty", "-m", "base"]);
+        raw_git(upstream, &["tag", "v1"]);
+        raw_git(repo, &["remote", "add", "peer", upstream.to_str().unwrap()]);
+        fetch_remote_with_tags(repo, "peer", FetchTags::Never).unwrap();
+        assert_eq!(git_stdout(repo, &["tag", "--list"]).unwrap(), "");
+        raw_git(repo, &["switch", "--track", "-c", "local-name", "peer/updates"]);
+        assert_eq!(
+            upstream_branch(repo, "local-name").unwrap(),
+            Some(("peer".into(), "updates".into()))
+        );
+        let before = git_stdout(repo, &["rev-parse", "HEAD"]).unwrap();
+        fetch_remote_with_tags(repo, "peer", FetchTags::Always).unwrap();
+        assert_eq!(git_stdout(repo, &["tag", "--list"]).unwrap(), "v1");
+        raw_git(upstream, &["tag", "-d", "v1"]);
+        raw_git(repo, &["config", "fetch.prune", "true"]);
+        fetch_remote_with_tags(repo, "peer", FetchTags::Sync).unwrap();
+        assert_eq!(git_stdout(repo, &["tag", "--list"]).unwrap(), "");
+        assert_eq!(git_stdout(repo, &["rev-parse", "HEAD"]).unwrap(), before);
+        raw_git(repo, &["branch", "--unset-upstream"]);
+        assert!(upstream_branch(repo, "local-name").unwrap().is_none());
+        assert!(fetch_remote_with_tags(repo, "--upload-pack", FetchTags::Always).is_err());
+    }
+
+    #[test]
+    fn m5_update_methods_override_only_the_current_pull() {
+        use crate::settings::UpdateMethod;
+        let upstream = TempRepo::new("m5_updates_source");
+        let source = upstream.path();
+        raw_git(source, &["switch", "-c", "updates"]);
+        raw_git(source, &["commit", "--allow-empty", "-m", "base"]);
+        for (method, configuration, parents) in [(UpdateMethod::Merge, "true", 2), (UpdateMethod::Rebase, "false", 1)] {
+            let fixture = TempRepo::new("m5_update_target");
+            let repo = fixture.path();
+            raw_git(repo, &["remote", "add", "peer", source.to_str().unwrap()]);
+            fetch_remote(repo, "peer").unwrap();
+            raw_git(repo, &["switch", "-c", "work", "peer/updates"]);
+            raw_git(repo, &["config", "pull.rebase", configuration]);
+            raw_git(repo, &["config", "pull.ff", "true"]);
+            fs::write(repo.join("local.txt"), b"local\n").unwrap();
+            stage_path(repo, "local.txt", false).unwrap();
+            create_commit(repo, "work").unwrap();
+            let remote_file = format!("{}.txt", method.name());
+            fs::write(source.join(&remote_file), b"remote\n").unwrap();
+            stage_path(source, &remote_file, false).unwrap();
+            create_commit(source, "update").unwrap();
+            let result = pull_branch_with_method(repo, "peer", "updates", method).unwrap();
+            assert!(result.oid.is_some());
+            let actual = git_stdout(repo, &["show", "-s", "--format=%P", "HEAD"]).unwrap();
+            assert_eq!(actual.split_whitespace().count(), parents);
+            assert_eq!(fs::read(repo.join(remote_file)).unwrap(), b"remote\n");
+            assert_eq!(fs::read(repo.join("local.txt")).unwrap(), b"local\n");
+            assert_eq!(git_stdout(repo, &["config", "pull.rebase"]).unwrap(), configuration);
+        }
     }
 
     #[test]

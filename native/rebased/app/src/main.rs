@@ -2547,7 +2547,9 @@ impl RootView {
     fn new(session_marker: PathBuf, startup_note: Option<String>, restore_recent: bool, cx: &mut Context<Self>) -> Self {
         let settings_path = default_path();
         let mut settings = Settings::load(&settings_path);
-        let mut settings_note = None;
+        let mut settings_note = rebased_core::process::set_git_executable(&settings.preferences.git_executable)
+            .err()
+            .map(|_| preferences::tr("gitMissing").to_owned());
         let cli = std::env::args().nth(1);
         let env_repo = std::env::var("REBASED_REPO").ok();
         let cwd = std::env::current_dir().ok();
@@ -2569,7 +2571,7 @@ impl RootView {
         let (mut git, surface) = match resolved {
             Some(path) => {
                 settings.push_recent(path.clone());
-                settings_note = settings.save(&settings_path).err();
+                settings_note = settings.save(&settings_path).err().or(settings_note);
                 (GitPanel::open(&path, "repository"), Surface::Status)
             }
             None => (GitPanel::empty(), Surface::Welcome),

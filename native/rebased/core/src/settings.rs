@@ -114,6 +114,48 @@ impl MainMenu {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum UpdateMethod {
+    #[default]
+    BranchDefault,
+    Merge,
+    Rebase,
+}
+
+impl UpdateMethod {
+    pub const ALL: [Self; 3] = [Self::BranchDefault, Self::Merge, Self::Rebase];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::BranchDefault => "default",
+            Self::Merge => "merge",
+            Self::Rebase => "rebase",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FetchTags {
+    #[default]
+    Auto,
+    Sync,
+    Always,
+    Never,
+}
+
+impl FetchTags {
+    pub const ALL: [Self; 4] = [Self::Auto, Self::Sync, Self::Always, Self::Never];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Sync => "sync",
+            Self::Always => "always",
+            Self::Never => "never",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ReviewState {
     #[default]
     All,
@@ -312,6 +354,9 @@ pub struct Preferences {
     pub menu_mnemonics: bool,
     pub menu_icons: bool,
     pub keymap: crate::keymap::Keymap,
+    pub git_executable: String,
+    pub update_method: UpdateMethod,
+    pub fetch_tags: FetchTags,
     pub quick_name: String,
     pub quick_actions: Vec<String>,
     pub presentation: bool,
@@ -437,6 +482,9 @@ impl Default for Preferences {
             menu_mnemonics: true,
             menu_icons: true,
             keymap: Default::default(),
+            git_executable: String::new(),
+            update_method: Default::default(),
+            fetch_tags: Default::default(),
             quick_name: String::new(),
             quick_actions: ["project", "commit", "log", "branches", "terminal", "settings"]
                 .map(String::from)
@@ -606,6 +654,17 @@ impl Preferences {
             "shortcut" => {
                 if let Some((id, text)) = value.split_once('=') {
                     self.keymap.assign(id, text, true);
+                }
+            }
+            "git_executable" if valid_input(value) => self.git_executable = value.to_owned(),
+            "update_method" => {
+                if let Some(method) = UpdateMethod::ALL.into_iter().find(|method| method.name() == value) {
+                    self.update_method = method;
+                }
+            }
+            "fetch_tags" => {
+                if let Some(mode) = FetchTags::ALL.into_iter().find(|mode| mode.name() == value) {
+                    self.fetch_tags = mode;
                 }
             }
             "quick_name" if valid_input(value) => self.quick_name = value.to_owned(),
@@ -862,6 +921,9 @@ impl Preferences {
         for (id, shortcut) in self.keymap.overrides() {
             let _ = writeln!(text, "shortcut={id}={shortcut}");
         }
+        let _ = writeln!(text, "git_executable={}", self.git_executable);
+        let _ = writeln!(text, "update_method={}", self.update_method.name());
+        let _ = writeln!(text, "fetch_tags={}", self.fetch_tags.name());
         let _ = writeln!(text, "quick_name={}", self.quick_name);
         let _ = writeln!(text, "quick_actions={}", self.quick_actions.join(","));
         let _ = writeln!(text, "presentation={}", self.presentation);
@@ -1280,6 +1342,21 @@ mod tests {
         let path = std::env::temp_dir().join(format!("rebased_settings_{label}_{}_{count}_{nanos}", std::process::id()));
         fs::create_dir_all(&path).unwrap();
         path
+    }
+
+    #[test]
+    fn m5_git_preferences_restore_each_mode_and_leave_unknown_values_at_defaults() {
+        let mut s = Settings::default();
+        s.preferences.git_executable = r"D:\Programs=工具\Git\cmd\git.exe".into();
+        for method in UpdateMethod::ALL {
+            for mode in FetchTags::ALL {
+                s.preferences.update_method = method;
+                s.preferences.fetch_tags = mode;
+                assert_eq!(Settings::parse(&s.render()), s);
+            }
+        }
+        let invalid = Settings::parse("git_executable=a\0git\nupdate_method=reset\nfetch_tags=--force\n");
+        assert_eq!(invalid, Settings::default());
     }
 
     #[test]

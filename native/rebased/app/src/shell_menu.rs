@@ -34,6 +34,9 @@ pub(super) struct OpenMenu {
 enum MenuCommand {
     Group(Group),
     EditQuick,
+    Fetch,
+    Update,
+    Push,
     Visit(Surface),
     Save,
     Close,
@@ -108,6 +111,9 @@ pub(super) fn quick_keys() -> impl Iterator<Item = &'static str> {
         "project.save",
         "menu.close",
         "menu.reload",
+        "menu.fetch",
+        "menu.update",
+        "push",
     ])
 }
 
@@ -240,7 +246,19 @@ impl RootView {
                 entries.push(item("menu.status", "", C::StatusBar).checked(prefs.show_status_bar));
                 entries.push(item("log.editor", "", C::LogPlacement).checked(self.log_layout == LogLayout::EditorArea));
             }
-            Group::Git => entries.extend(shell::GIT_PAGES.iter().map(visit)),
+            Group::Git => {
+                let available = self.git.session.is_some() && !self.git.remote_running;
+                entries.push(item("menu.update", "", C::Update).enabled(available));
+                entries.push(item("push", "", C::Push).enabled(available));
+                entries.push(item("menu.fetch", "", C::Fetch).enabled(available));
+                entries.extend(
+                    shell::GIT_PAGES
+                        .iter()
+                        .map(visit)
+                        .enumerate()
+                        .map(|(i, entry)| if i == 0 { entry.divider() } else { entry }),
+                );
+            }
             Group::Tools => {
                 entries.push(item("quick.list", "", C::Group(Group::Quick)));
                 entries.extend(
@@ -282,6 +300,9 @@ impl RootView {
             MenuCommand::Visit(Surface::Status) => self.workspace_selected(WorkspacePanelKind::Commit, window, cx),
             MenuCommand::Visit(Surface::CommitLog) => self.workspace_selected(WorkspacePanelKind::Log, window, cx),
             MenuCommand::Visit(surface) => self.set_surface(surface, cx),
+            MenuCommand::Fetch => self.review_fetch(cx),
+            MenuCommand::Update => self.review_update(cx),
+            MenuCommand::Push => self.review_push(cx),
             MenuCommand::Save => self.save_project_editor(window, cx),
             MenuCommand::Close => self.close_project_file(window, cx),
             MenuCommand::Reload => self.reload_project_editor(cx),

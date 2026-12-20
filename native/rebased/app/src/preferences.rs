@@ -2,6 +2,7 @@
 mod build;
 mod bundles;
 mod fields;
+pub(crate) mod git;
 mod keymap;
 mod languages;
 mod locations;
@@ -212,6 +213,7 @@ fn matches_query(key: &'static str, query: &str) -> bool {
         "confirmation" => tr("searchConfirm"),
         "notifications" => tr("searchNotices"),
         "shelf" => tr("searchShelf"),
+        "git" => tr("searchGit"),
         "github" => tr("searchGithub"),
         "gitlab" => tr("searchGitlab"),
         "appearance" => tr("searchTheme"),
@@ -250,6 +252,7 @@ pub(super) struct Dialog {
     picker: Option<picker::Picker>,
     attributes: scheme::State,
     shortcuts: keymap::State,
+    git_test: git::Validation,
     directory: Option<locations::Editor>,
     pub(super) fields: BTreeMap<&'static str, Search>,
     pub(super) issue_delay: Option<Search>,
@@ -287,6 +290,7 @@ impl Dialog {
             picker: None,
             attributes: Default::default(),
             shortcuts: Default::default(),
+            git_test: Default::default(),
             directory: None,
             fields: BTreeMap::new(),
             issue_delay: None,
@@ -476,10 +480,30 @@ impl RootView {
             cx.notify();
             return;
         }
+        let changed_git = options.git_executable != self.settings.preferences.git_executable;
+        if changed_git {
+            if self.git.remote_running || self.git.remote_review.is_some() {
+                self.settings_note = Some(tr("gitBusy").into());
+                cx.notify();
+                return;
+            }
+            if !dialog.git_test.passed(&options.git_executable) {
+                self.check_git(Some(close), window, cx);
+                return;
+            }
+        }
         let mut draft = dialog.draft.clone();
         draft.recent.clone_from(&self.settings.recent);
         if self.settings != draft {
+            if changed_git && rebased_core::process::set_git_executable(&draft.preferences.git_executable).is_err() {
+                self.settings_note = Some(tr("gitTestFailed").into());
+                cx.notify();
+                return;
+            }
             if let Err(error) = draft.save(&self.settings_path) {
+                if changed_git && rebased_core::process::set_git_executable(&self.settings.preferences.git_executable).is_err() {
+                    let _ = rebased_core::process::set_git_executable("");
+                }
                 self.settings_note = Some(format!("{} · {error}", tr("saveError")));
                 cx.notify();
                 return;
@@ -2001,7 +2025,8 @@ impl Dialog {
                 .child(check("hidden", o.show_hidden, |s, v| s.preferences.show_hidden = v, cx))
                 .child(check("guides", o.tree_guides, |s, v| s.preferences.tree_guides = v, cx))
                 .child(check("single", o.single_click, |s, v| s.preferences.single_click = v, cx)),
-            "mappings" | "git" => body
+            "git" => self.git_page(body, cx),
+            "mappings" => body
                 .child(heading("repo"))
                 .child(root.git.repo_path.display().to_string())
                 .child(row().child(visit("log", "log", cx)))

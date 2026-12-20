@@ -60,6 +60,7 @@ pub(super) struct Amendment {
 enum Transfer {
     Push,
     Pull,
+    Fetch,
 }
 
 pub(super) struct RemoteReview {
@@ -67,12 +68,15 @@ pub(super) struct RemoteReview {
     repo: PathBuf,
     oid: String,
     branch: String,
+    upstream: Option<(String, String)>,
+    method: rebased_core::settings::UpdateMethod,
+    tags: rebased_core::settings::FetchTags,
     targets: Vec<(String, Vec<String>)>,
     selected: usize,
 }
 
 fn targets(repo: &Path, operation: Transfer) -> Result<Vec<(String, Vec<String>)>, String> {
-    let direction = if operation == Transfer::Pull { "fetch" } else { "push" };
+    let direction = if operation == Transfer::Push { "push" } else { "fetch" };
     let mut remotes = BTreeMap::new();
     for remote in list_remotes(repo)?.into_iter().filter(|remote| remote.direction == direction) {
         remotes.entry(remote.name).or_insert_with(Vec::new).push(remote.url);
@@ -82,30 +86,81 @@ fn targets(repo: &Path, operation: Transfer) -> Result<Vec<(String, Vec<String>)
 
 impl RemoteReview {
     fn new(panel: &GitPanel, oid: String, operation: Transfer) -> Result<Self, String> {
-        let branch = panel
-            .branches
-            .iter()
-            .find(|branch| branch.current && branch.oid == oid)
-            .ok_or_else(|| label("push.detached").to_string())?;
+        let branch = if operation == Transfer::Fetch {
+            String::new()
+        } else {
+            panel
+                .branches
+                .iter()
+                .find(|branch| branch.current && branch.oid == oid)
+                .map(|b| b.name.clone())
+                .ok_or_else(|| label("push.detached").to_owned())?
+        };
         let targets = targets(&panel.repo_path, operation)?;
         if targets.is_empty() {
             return Err(label("remote.none").into());
         }
-        let selected = targets.iter().position(|(name, _)| name == "origin").unwrap_or(0);
+        let upstream = if operation == Transfer::Pull {
+            rebased_core::write_ops::upstream_branch(&panel.repo_path, &branch).map_err(|_| label("remote.upstream.failed").to_string())?
+        } else {
+            None
+        };
+        let selected = if let Some((remote, _)) = &upstream {
+            targets
+                .iter()
+                .position(|(name, _)| name == remote)
+                .ok_or_else(|| label("remote.upstream.failed").to_string())?
+        } else {
+            targets.iter().position(|(name, _)| name == "origin").unwrap_or(0)
+        };
         Ok(Self {
             operation,
             repo: panel.repo_path.clone(),
             oid,
-            branch: branch.name.clone(),
+            branch,
+            upstream,
+            method: Default::default(),
+            tags: Default::default(),
             targets,
             selected,
         })
+    }
+
+    fn source_branch(&self) -> &str {
+        self.upstream
+            .as_ref()
+            .filter(|(name, _)| name == &self.targets[self.selected].0)
+            .map_or(&self.branch, |(_, branch)| branch)
+    }
+
+    fn description(&self) -> String {
+        let remote = &self.targets[self.selected].0;
+        let short = self.oid.get(..8).unwrap_or(&self.oid);
+        match self.operation {
+            Transfer::Push => format!("{short} → {remote}/{}", self.branch),
+            Transfer::Pull => format!(
+                "{short} ← {remote}/{} · {}",
+                self.source_branch(),
+                preferences::git::method_name(self.method)
+            ),
+            Transfer::Fetch => format!(
+                "{remote} · {} {}",
+                preferences::tr("gitFetchTags"),
+                preferences::git::tags_name(self.tags)
+            ),
+        }
     }
 
     fn confirm(self) -> String {
         let target = &self.targets[self.selected];
         if !targets(&self.repo, self.operation).is_ok_and(|remotes| remotes.contains(target)) {
             return label("push.changed").into();
+        }
+        if self.operation == Transfer::Fetch {
+            return match rebased_core::write_ops::fetch_remote_with_tags(&self.repo, &target.0, self.tags) {
+                Ok(info) => format!("{} {}", label("fetch.done"), info.remote),
+                Err(_) => label("fetch.failed").into(),
+            };
         }
         if self.operation == Transfer::Pull {
             let head_ok = RepositorySession::open(&self.repo)
@@ -114,9 +169,12 @@ impl RemoteReview {
             if !head_ok {
                 return label("remote.head.changed").into();
             }
-            return match rebased_core::write_ops::pull_branch(&self.repo, &target.0, &self.branch) {
+            if !rebased_core::write_ops::upstream_branch(&self.repo, &self.branch).is_ok_and(|current| current == self.upstream) {
+                return label("remote.upstream.changed").into();
+            }
+            return match rebased_core::write_ops::pull_branch_with_method(&self.repo, &target.0, self.source_branch(), self.method) {
                 Ok(result) if result.status == MergeStatus::Conflicts => label("pull.conflicts").into(),
-                Ok(_) => format!("{} {}/{}", label("pull.done"), target.0, self.branch),
+                Ok(_) => format!("{} {}/{}", label("pull.done"), target.0, self.source_branch()),
                 Err(_) => label("pull.failed").into(),
             };
         }
@@ -324,6 +382,9 @@ impl RootView {
     pub(super) fn review_push(&mut self, cx: &mut Context<Self>) {
         self.review_remote(Transfer::Push, cx);
     }
+    pub(super) fn review_fetch(&mut self, cx: &mut Context<Self>) {
+        self.review_remote(Transfer::Fetch, cx);
+    }
     pub(super) fn review_update(&mut self, cx: &mut Context<Self>) {
         self.review_remote(Transfer::Pull, cx);
     }
@@ -342,7 +403,11 @@ impl RootView {
             .unwrap_or_default();
         self.git.remote_review = None;
         match RemoteReview::new(&self.git, oid, operation) {
-            Ok(review) => self.git.remote_review = Some(review),
+            Ok(mut review) => {
+                review.method = self.settings.preferences.update_method;
+                review.tags = self.settings.preferences.fetch_tags;
+                self.git.remote_review = Some(review);
+            }
             Err(note) => self.git.last_write_note = Some(note),
         }
         cx.notify();
@@ -351,10 +416,20 @@ impl RootView {
     pub(super) fn remote_controls(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let mut bar = div().flex().flex_col().px_2().pb_2().gap_1().text_xs();
         if let Some(review) = &self.git.remote_review {
-            let remote = &review.targets[review.selected].0;
-            let pull = review.operation == Transfer::Pull;
-            let arrow = if pull { "←" } else { "→" };
-            let target = format!("{} {arrow} {}/{}", &review.oid[..8], remote, review.branch);
+            let target = review.description();
+            let command = match review.operation {
+                Transfer::Pull => "pull.action",
+                Transfer::Fetch => "fetch.action",
+                Transfer::Push => "push.action",
+            };
+            if review.operation == Transfer::Fetch && review.tags == rebased_core::settings::FetchTags::Sync {
+                bar = bar.child(
+                    div()
+                        .text_color(rgb(ui::error()))
+                        .whitespace_normal()
+                        .child(preferences::tr("gitSyncHint")),
+                );
+            }
             bar = bar
                 .child(ui::button("push-target", target, false).on_click(cx.listener(|this, _, _, cx| {
                     if let Some(review) = &mut this.git.remote_review {
@@ -367,7 +442,7 @@ impl RootView {
                         .flex()
                         .gap_2()
                         .child(
-                            ui::button("push-confirm", label(if pull { "pull.action" } else { "push.action" }), true)
+                            ui::button("push-confirm", label(command), true)
                                 .on_click(cx.listener(|this, _, _, cx| this.confirm_remote(cx))),
                         )
                         .child(
@@ -388,7 +463,7 @@ impl RootView {
     fn confirm_remote(&mut self, cx: &mut Context<Self>) {
         let Some(review) = self.git.remote_review.take() else { return };
         let path = review.repo.clone();
-        let pull = review.operation == Transfer::Pull;
+        let operation = review.operation;
         self.git.remote_running = true;
         cx.notify();
         cx.spawn(async move |this, cx| {
@@ -396,9 +471,11 @@ impl RootView {
             let _ = this.update(cx, |this, cx| {
                 if this.git.repo_path == path {
                     this.git.remote_running = false;
-                    if pull {
-                        this.git.refresh();
-                        this.git.load_branches();
+                    if operation != Transfer::Push {
+                        this.refresh_log_action(cx);
+                    }
+                    if operation == Transfer::Pull {
+                        this.refresh_project(cx);
                     }
                     this.git.last_write_note = Some(note);
                     cx.notify();
@@ -473,6 +550,41 @@ mod tests {
         assert!(panel.remote_review.is_none());
         assert_eq!(panel.session.as_ref().unwrap().commit_count().unwrap(), 3);
         std::fs::remove_dir_all(panel.repo_path).unwrap();
+    }
+
+    #[test]
+    fn m5_remote_review_selects_tracked_destination_and_rejects_late_changes() {
+        let mut panel = fixture();
+        let dir = panel.repo_path.clone();
+        fixture_git(&dir, &["remote", "add", "origin", "./unused.git"]).unwrap();
+        fixture_git(&dir, &["remote", "add", "team", "./other.git"]).unwrap();
+        panel.load_branches();
+        let head = panel.branches.iter().find(|b| b.current).unwrap();
+        let merge = format!("branch.{}.merge", head.name);
+        fixture_git(&dir, &["config", &format!("branch.{}.remote", head.name), "team"]).unwrap();
+        fixture_git(&dir, &["config", &merge, "refs/heads/release"]).unwrap();
+        let mut review = RemoteReview::new(&panel, head.oid.clone(), Transfer::Pull).unwrap();
+        assert_eq!(review.targets[review.selected].0, "team");
+        assert_eq!(review.source_branch(), "release");
+        assert!(review.description().contains("team/release"));
+        review.selected = 0;
+        assert_eq!(review.source_branch(), head.name);
+        review.selected = 1;
+        fixture_git(&dir, &["config", &merge, "refs/heads/main"]).unwrap();
+        assert_eq!(review.confirm(), label("remote.upstream.changed"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn m5_fetch_review_has_no_head_requirement_and_checks_the_url_again() {
+        let panel = fixture();
+        let dir = panel.repo_path.clone();
+        fixture_git(&dir, &["remote", "add", "origin", "./absent.git"]).unwrap();
+        let review = RemoteReview::new(&panel, String::new(), Transfer::Fetch).unwrap();
+        assert!(review.description().contains("origin"));
+        fixture_git(&dir, &["remote", "set-url", "origin", "./changed.git"]).unwrap();
+        assert_eq!(review.confirm(), label("push.changed"));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
