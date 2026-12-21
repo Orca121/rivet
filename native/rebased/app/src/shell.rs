@@ -28,6 +28,27 @@ pub(super) fn trigger(id: impl Into<ElementId>, tip: &'static str) -> Button {
         .tooltip(tip)
 }
 
+fn selector_label(text: String, max_width: f32) -> gpui::Div {
+    div()
+        .font_family(ui::font())
+        .text_size(px(ui::body()))
+        .line_height(px(ui::body() + 6.))
+        .pt(px(1.))
+        .max_w(px(max_width))
+        .truncate()
+        .child(text)
+}
+
+fn selector_content(icon: impl IntoElement, text: String, max_width: f32) -> gpui::Div {
+    div()
+        .flex()
+        .items_center()
+        .min_w_0()
+        .child(icon)
+        .child(selector_label(text, max_width).ml(px(6.)))
+        .child(div().ml(px(2.)).flex_none().child(ui::icon("icons/chevronDown.svg")))
+}
+
 fn target(root: &WeakEntity<RootView>, key: &'static str, page: Surface) -> Item {
     let root = root.clone();
     Item::new(tr(key)).on_click(move |_, window, cx| {
@@ -113,32 +134,27 @@ impl RootView {
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_else(|| "Rivet".to_string());
         let badge = div()
-            .size(px(m::STRIPE_ICON))
+            .size(px(m::ICON))
+            .mx(px(2.))
             .flex_none()
             .rounded(px(4.0))
             .flex()
             .items_center()
             .justify_center()
-            .text_size(px(ui::small()))
+            .text_size(px(10.))
             .text_color(rgb(0xffffff))
             .bg(rgb(0x3a9870))
             .child(project_initials(&project));
         let recent = self.settings.recent.clone();
         let root = cx.weak_entity();
         let selected = self.git.repo_path.clone();
+        let (label, width) = if self.settings.preferences.full_path {
+            (selected.display().to_string(), 360.)
+        } else {
+            (project, 180.)
+        };
         trigger("project-selector", tr("project"))
-            .child(badge)
-            .child(
-                div()
-                    .max_w(px(if self.settings.preferences.full_path { 360. } else { 180. }))
-                    .truncate()
-                    .child(if self.settings.preferences.full_path {
-                        self.git.repo_path.display().to_string()
-                    } else {
-                        project
-                    }),
-            )
-            .child(ui::icon("icons/chevronDown.svg"))
+            .child(selector_content(badge, label, width))
             .dropdown_menu(move |menu, _, _| {
                 let mut menu = menu.min_w(px(245.0)).item(target(&root, "open", Surface::Welcome));
                 if !recent.is_empty() {
@@ -166,7 +182,7 @@ impl RootView {
         if self.git.recovery.active() {
             return trigger("branch-recovery", tr("operation.open"))
                 .child(ui::icon("icons/vcs.svg"))
-                .child(div().max_w(px(256.)).truncate().child(self.git.recovery.title()))
+                .child(selector_label(self.git.recovery.title(), 256.))
                 .on_click(cx.listener(|this, _, window, cx| {
                     window.focus(&this.focus_handle, cx);
                     this.show_recovery(cx);
@@ -176,14 +192,11 @@ impl RootView {
         let current = self.git.branches.iter().find(|b| b.current).map(|b| b.name.clone());
         let root = cx.weak_entity();
         trigger("branch-selector", tr("branches"))
-            .child(ui::icon("icons/vcs.svg"))
-            .child(
-                div()
-                    .max_w(px(212.0))
-                    .truncate()
-                    .child(current.clone().unwrap_or_else(|| tr("branch.none").into())),
-            )
-            .child(ui::icon("icons/chevronDown.svg"))
+            .child(selector_content(
+                ui::icon("icons/vcs.svg"),
+                current.clone().unwrap_or_else(|| tr("branch.none").into()),
+                212.,
+            ))
             .dropdown_menu(move |menu, window, cx| {
                 let add = root.clone();
                 let mut menu = menu
@@ -563,6 +576,23 @@ impl RootView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn m0_toolbar_labels_follow_the_ui_font_inside_compact_buttons() {
+        let mut settings = rebased_core::Settings::default();
+        settings.preferences.custom_font = true;
+        settings.preferences.ui_font = "Segoe UI".into();
+        settings.preferences.ui_size = 16;
+        settings.preferences.editor_size = 22;
+        ui::set_style(colors::Style::resolve(&settings, false));
+        let mut label = selector_label("dev".into(), 212.);
+        ui::set_style(colors::Style::resolve(&rebased_core::Settings::default(), true));
+        let text = label.text_style();
+        assert_eq!(text.font_family.as_deref(), Some("Segoe UI"));
+        assert_eq!(text.font_size, Some(px(16.).into()));
+        assert_eq!(m::TOOLBAR, 40.);
+    }
+
     #[test]
     fn m1_project_badge_uses_initials_and_handles_non_latin_names() {
         assert_eq!(project_initials("p4-repo"), "PR");

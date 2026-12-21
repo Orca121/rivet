@@ -1,0 +1,56 @@
+{
+  "binary": "8539834d168198fb29561793e1f851face6f9e5e4dc66eb20fc4591c2964cc65",
+  "git": "git version 2.56.1.windows.1",
+  "light": {
+    "theme": "light",
+    "scenario": "log",
+    "head": "0554b52a88d72d5e3f5ba7b8ef4339f5d7cdf141",
+    "client": [
+      0,
+      0,
+      2880,
+      1704
+    ],
+    "dpi": 192,
+    "source": "window",
+    "exit_seconds": 0.078,
+    "project": [
+      240,
+      31,
+      287,
+      49
+    ],
+    "branch": [
+      583,
+      31,
+      622,
+      49
+    ]
+  },
+  "dark": {
+    "theme": "dark",
+    "scenario": "log",
+    "head": "0554b52a88d72d5e3f5ba7b8ef4339f5d7cdf141",
+    "client": [
+      0,
+      0,
+      2880,
+      1704
+    ],
+    "dpi": 192,
+    "source": "window",
+    "exit_seconds": 0.081,
+    "project": [
+      240,
+      31,
+      287,
+      49
+    ],
+    "branch": [
+      583,
+      31,
+      622,
+      49
+    ]
+  }
+}

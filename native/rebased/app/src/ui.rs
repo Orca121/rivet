@@ -25,7 +25,7 @@ pub const FONT_MONO: &str = "JetBrains Mono";
 
 /// Dimensions in logical pixels. The window applies the display scale.
 pub mod metrics {
-    pub const TOOLBAR: f32 = 43.0;
+    pub const TOOLBAR: f32 = 40.0;
     pub const STRIPE: f32 = 40.0;
     pub const STATUS: f32 = 30.0;
     pub const HEADER: f32 = 40.0;
