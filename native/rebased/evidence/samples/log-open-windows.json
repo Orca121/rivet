@@ -1,0 +1,92 @@
+{
+  "head": "d7c0638a563e6d723aad1cdb356ddfe6956700fc",
+  "dpi": 192,
+  "client": [
+    2880,
+    1704
+  ],
+  "startup_commit_diffs_0": 0,
+  "before": {
+    "dark": 1029116,
+    "white": 0,
+    "added": 781954,
+    "text": 674,
+    "numbers": 1856
+  },
+  "cancelled": {
+    "dark": 1029116,
+    "white": 0,
+    "added": 781954,
+    "text": 674,
+    "numbers": 1856
+  },
+  "light": {
+    "dark": 0,
+    "white": 1228580,
+    "added": 781954,
+    "text": 674,
+    "numbers": 1856
+  },
+  "unified": {
+    "dark": 0,
+    "white": 393284,
+    "added": 1619626,
+    "text": 1129,
+    "numbers": 1856
+  },
+  "split": {
+    "dark": 0,
+    "white": 1228580,
+    "added": 781954,
+    "text": 674,
+    "numbers": 1856
+  },
+  "log": {
+    "dark": 0,
+    "white": 216778,
+    "added": 161539,
+    "text": 411,
+    "numbers": 213
+  },
+  "selected_commit_diffs": 1,
+  "details": {
+    "dark": 0,
+    "white": 2012760,
+    "added": 198648,
+    "text": 787,
+    "numbers": 256
+  },
+  "editor": "Darcula",
+  "theme": "Islands Light",
+  "startup_commit_diffs_1": 0,
+  "restored": {
+    "dark": 0,
+    "white": 1228580,
+    "added": 781954,
+    "text": 674,
+    "numbers": 1856
+  },
+  "unchanged": true,
+  "fixture": "project-tabs/project-sample.manifest.json",
+  "release_sha256": "03931be0e1ccec1e6eb5b0b7f190bbf3eb2cd6ce5655939f794cec26b9e3b0b3",
+  "recovery": {
+    "head": "d7c0638a563e6d723aad1cdb356ddfe6956700fc",
+    "dpi": 192,
+    "client": [
+      2880,
+      1704
+    ],
+    "conflict": true,
+    "incoming": "13c201333f7f232ae3a1f83758e871916b53069c",
+    "local": "a1e26f7c17d82f921c304aadace544ef1dd096ee",
+    "cancel": true,
+    "abort": true,
+    "restart": true,
+    "preview": true,
+    "staged": true,
+    "resumed": true,
+    "updated": "14cf05b418a6d2624348bbf67dabedeae6c3b729",
+    "oracle": true,
+    "untracked": true
+  }
+}

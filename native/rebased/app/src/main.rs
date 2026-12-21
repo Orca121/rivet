@@ -703,6 +703,23 @@ impl Drop for RootView {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LogLoad {
+    Preserve,
+    SelectFirst,
+    Unselected,
+}
+
+impl LogLoad {
+    fn on_open(in_editor: bool, surface: Surface) -> Self {
+        if in_editor && matches!(surface, Surface::Status | Surface::Project | Surface::Settings) {
+            Self::Unselected
+        } else {
+            Self::SelectFirst
+        }
+    }
+}
+
 /// The read state of the M1 Git surfaces and the M3 write state.
 struct GitPanel {
     requirements: integrations::Requirements,
@@ -933,7 +950,7 @@ impl GitPanel {
         }
     }
 
-    fn open(path: &Path, source: &'static str) -> Self {
+    fn open(path: &Path, source: &'static str, initial: LogLoad) -> Self {
         let mut panel = Self::empty();
         panel.repo_path = path.to_path_buf();
         panel.settings_root = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
@@ -942,7 +959,8 @@ impl GitPanel {
             Ok(session) => {
                 panel.requirements = integrations::Requirements::load(path);
                 panel.session = Some(session);
-                panel.refresh();
+                panel.refresh_status();
+                panel.refresh_log(initial);
                 panel.load_branches();
                 panel.local_history = LocalHistory::open(&repo_history_dir(path)).ok();
                 panel.intellij_history = std::env::var_os("REBASED_INTELLIJ_HISTORY")
@@ -1143,7 +1161,7 @@ impl GitPanel {
     }
 
     fn reload_log_query(&mut self) {
-        self.refresh_log(false);
+        self.refresh_log(LogLoad::SelectFirst);
     }
 
     fn clear_log_filter(&mut self) {
@@ -1830,7 +1848,7 @@ impl GitPanel {
 
     fn refresh(&mut self) {
         self.refresh_status();
-        self.refresh_log(true);
+        self.refresh_log(LogLoad::Preserve);
     }
 
     fn refresh_status(&mut self) {
@@ -1857,11 +1875,12 @@ impl GitPanel {
         });
     }
 
-    fn refresh_log(&mut self, preserve: bool) {
+    fn refresh_log(&mut self, mode: LogLoad) {
         let Some(session) = &self.session else {
             return;
         };
-        let blank = preserve && self.selected.is_none() && self.log_total > 0;
+        let preserve = mode == LogLoad::Preserve;
+        let blank = mode == LogLoad::Unselected || (preserve && self.selected.is_none() && self.log_total > 0);
         let query = self.log_query();
         let count = if query.is_empty() {
             session.commit_count_fast()
@@ -2582,13 +2601,23 @@ impl RootView {
         if !welcome && resolved.is_none() && std::env::var_os("REBASED_FIXTURE").is_some() {
             resolved = create_fixture().ok();
         }
-        let (mut git, surface) = match resolved {
+        let surface = match std::env::var("REBASED_START").ok().as_deref() {
+            Some("project") => Surface::Project,
+            Some("log") => Surface::CommitLog,
+            Some("status") => Surface::Status,
+            Some("settings") => Surface::Settings,
+            _ if std::env::var_os("REBASED_FRAME_LOG").is_some() => Surface::Log,
+            _ if resolved.is_some() => Surface::Status,
+            _ => Surface::Welcome,
+        };
+
+        let mut git = match resolved {
             Some(path) => {
                 settings.push_recent(path.clone());
                 settings_note = settings.save(&settings_path).err().or(settings_note);
-                (GitPanel::open(&path, "repository"), Surface::Status)
+                GitPanel::open(&path, "repository", LogLoad::on_open(settings.log_in_editor, surface))
             }
-            None => (GitPanel::empty(), Surface::Welcome),
+            None => GitPanel::empty(),
         };
         git.set_indexing(settings.enable_indexing);
         git.apply_review_preferences(&settings.preferences);
@@ -2597,15 +2626,6 @@ impl RootView {
         } else {
             LogLayout::ToolWindow
         };
-        let surface = match std::env::var("REBASED_START").ok().as_deref() {
-            Some("project") => Surface::Project,
-            Some("log") => Surface::CommitLog,
-            Some("status") => Surface::Status,
-            Some("settings") => Surface::Settings,
-            _ if std::env::var_os("REBASED_FRAME_LOG").is_some() => Surface::Log,
-            _ => surface,
-        };
-
         let preferences = (surface == Surface::Settings).then(|| preferences::Dialog::new(&settings, "appearance"));
         let surface = if preferences.is_some() {
             if git.session.is_some() {
@@ -2616,9 +2636,6 @@ impl RootView {
         } else {
             surface
         };
-        if matches!(surface, Surface::Status | Surface::Project) && log_layout == LogLayout::EditorArea {
-            git.clear_commit_selection();
-        }
         git.changes.directories = settings.preferences.group_changes;
         git.changes.show_unversioned = settings.preferences.show_unversioned;
         git.rebuild_change_tree();
@@ -3598,10 +3615,14 @@ impl RootView {
         if self.protect_editor(project_editor::Leave::Repository(path.clone()), cx) {
             return;
         }
+        let initial = LogLoad::on_open(self.log_layout == LogLayout::EditorArea, Surface::Status);
         self.welcome.opening = Some((
             path.clone(),
             cx.spawn(async move |owner, cx| {
-                let git = cx.background_executor().spawn(async move { GitPanel::open(&path, "recent") }).await;
+                let git = cx
+                    .background_executor()
+                    .spawn(async move { GitPanel::open(&path, "recent", initial) })
+                    .await;
                 let _ = owner.update(cx, |this, cx| this.finish_opening(git, cx));
             }),
         ));

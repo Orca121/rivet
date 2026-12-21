@@ -29,3 +29,19 @@ The test checks source text, line numbers, inserted lines and the content backgr
 It compares HEAD, index, status and tracked changes before and after.
 The Rust test covers all eight UI themes with all eight editor schemes, system appearance changes and custom colors.
 These are native Rivet checks. They do not count as a paired comparison with Rebased.
+
+## Opening a repository with the Log tab in the editor
+
+Repeat the same probe with target/theme-lazy-start as the output directory.
+The [follow-up sample](../samples/log-open-windows.json) contains counts from Git Trace2 events in each isolated application process.
+The probe counts diff commands that name the fixture commit. The raw event files are removed with the temporary directory.
+
+No commit diff ran before selection on the first launch or restart.
+Clicking the first commit requested its diff. The window checks still cover split, unified, preview and standalone views.
+The test measures requests only. It does not compare elapsed time with Rebased.
+
+The [recovery probe](git-recovery.md) also ran on this build with output directory target/recovery-lazy-02.
+The session and restart both used a responsive 2880 by 1704 client area at 192 DPI.
+The capture helper retried three timeouts. Git results matched the reference run.
+An earlier attempt did not reach the requested window state within the startup timeout.
+Its cause remains unconfirmed.

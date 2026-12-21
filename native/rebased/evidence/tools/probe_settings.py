@@ -155,7 +155,11 @@ def exercise(exe, out, root, mode):
         return dict(line.split("=", 1) for line in config.read_text(encoding="utf-8").splitlines() if "=" in line)
 
     for iteration in range(1 if mode in ("--layout", "--font-scroll", "--git-update") else 2):
-        process = subprocess.Popen([exe, repo], env=env)
+        app_env = env
+        if mode == "--diff-theme":
+            trace = root / f"git-{iteration}.jsonl"
+            app_env = dict(env, GIT_TRACE2_EVENT=trace.as_posix())
+        process = subprocess.Popen([exe, repo], env=app_env)
         hwnd = None
         try:
             for _ in range(250):
@@ -165,29 +169,39 @@ def exercise(exe, out, root, mode):
                 time.sleep(0.1)
             if not hwnd:
                 raise RuntimeError("No test window")
-            user.ShowWindow(hwnd, 3)
+            user.ShowWindowAsync(hwnd, 3)
             time.sleep(2.4)
-            for attempt in range(36):
+            last_state = None
+            for attempt in range(60):
                 if process.poll() is not None or window_for(process.pid) != hwnd:
                     raise RuntimeError("The test window closed during startup")
-                if not user.IsHungAppWindow(hwnd):
-                    scale = user.GetDpiForWindow(hwnd) / 96
-                    client, outer = wintypes.RECT(), wintypes.RECT()
-                    if not user.GetClientRect(hwnd, ctypes.byref(client)):
-                        raise RuntimeError("No client area")
-                    w, h = round(1440*scale), round(852*scale)
-                    if (client.right, client.bottom) == (w,h):
+                scale = user.GetDpiForWindow(hwnd) / 96
+                client, outer = wintypes.RECT(), wintypes.RECT()
+                if not user.GetClientRect(hwnd, ctypes.byref(client)):
+                    raise RuntimeError("No client area")
+                w, h = round(1440*scale), round(852*scale)
+                responsive = bool(user.SendMessageTimeoutW(hwnd, 0, 0, 0, 3, 300, None))
+                state_now = (client.right, client.bottom, scale, responsive)
+                if state_now != last_state:
+                    print("startup", iteration, attempt, state_now, flush=True)
+                if responsive:
+                    if (client.right, client.bottom) == (w, h) and state_now == last_state:
                         break
+                    if (client.right, client.bottom) == (w, h):
+                        last_state = state_now
+                        time.sleep(0.2)
+                        continue
                     if attempt >= 4 and user.IsZoomed(hwnd):
-                        user.ShowWindow(hwnd, 9)
+                        user.ShowWindowAsync(hwnd, 9)
                     elif attempt >= 5 and user.GetWindowRect(hwnd, ctypes.byref(outer)):
                         width = w + outer.right - outer.left - client.right
                         height = h + outer.bottom - outer.top - client.bottom
                         if not user.SetWindowPos(hwnd,0,0,0,width,height,0x0016):
                             raise RuntimeError("Could not resize the test window")
+                last_state = state_now
                 time.sleep(0.5)
             else:
-                raise RuntimeError("Rivet did not reach the expected window size or stopped responding")
+                raise RuntimeError(f"Rivet did not become ready: {last_state}, expected {(w, h)}")
 
             def capture_ready(path, attempts):
                 for attempt in range(attempts):
@@ -255,7 +269,7 @@ def exercise(exe, out, root, mode):
 
             if mode == "--diff-theme":
                 from probe_diff_theme import exercise_theme
-                exercise_theme(hwnd, out, scale, frame, pick, iteration, report, settings)
+                exercise_theme(hwnd, out, scale, frame, pick, iteration, report, settings, trace)
                 continue
 
             if mode == "--git-recovery":

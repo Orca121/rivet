@@ -176,6 +176,33 @@ mod tests {
     }
 
     #[test]
+    fn m1_unselected_editor_does_not_run_the_diff_driver_before_a_selection() {
+        use crate::{LogLoad, Surface};
+        let repo = TempRepo(create_fixture().unwrap());
+        let driver = repo.0.join(".git/diff-requested");
+        std::fs::write(repo.0.join(".gitattributes"), "notes.txt diff=rivet-test\n").unwrap();
+        fixture_commit(&repo.0, "New head with a diff driver").unwrap();
+        fixture_git(
+            &repo.0,
+            &["config", "diff.rivet-test.command", "printf invoked > .git/diff-requested"],
+        )
+        .unwrap();
+        let mut panel = GitPanel::empty();
+        panel.session = Some(RepositorySession::open(&repo.0).unwrap());
+        for surface in [Surface::Status, Surface::Settings, Surface::Project] {
+            panel.refresh_log(LogLoad::on_open(true, surface));
+            assert_eq!(panel.commits.len(), 4);
+            assert!(panel.detail.is_none() && panel.selected.is_none() && panel.diff.is_empty());
+            assert!(!driver.exists());
+        }
+        panel.refresh_log(LogLoad::on_open(true, Surface::CommitLog));
+        assert_eq!(panel.selected, Some(0));
+        assert!(panel.detail.is_some());
+        assert!(driver.is_file(), "{:?}", panel.error);
+        assert!(LogLoad::on_open(false, Surface::Status) == LogLoad::SelectFirst);
+    }
+
+    #[test]
     fn m1_editor_log_stays_blank_until_selection_then_tracks_the_commit() {
         let (repo, mut panel) = fixture();
         panel.clear_commit_selection();

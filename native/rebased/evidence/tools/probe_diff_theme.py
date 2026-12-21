@@ -1,11 +1,24 @@
 """Change the shell theme while a work tree diff uses an explicit editor scheme."""
+import json
 import time
 
 from PIL import Image
 from probe_workspace import click
 
 
-def exercise_theme(hwnd, out, scale, frame, pick, iteration, report, settings):
+def commit_diff_count(trace, head):
+    starts = []
+    for line in trace.read_bytes().splitlines(keepends=True):
+        if line.endswith(b"\n"):
+            event = json.loads(line)
+            if event.get("event") == "start":
+                starts.append(event["argv"])
+    if not starts:
+        raise RuntimeError("Git did not provide the command trace")
+    return sum("diff" in args and head in args for args in starts)
+
+
+def exercise_theme(hwnd, out, scale, frame, pick, iteration, report, settings, trace):
     def inspect(name, light, area=(435, 186, 1390, 734)):
         frame(name)
         with Image.open(out / (name + ".png")) as source:
@@ -27,6 +40,10 @@ def exercise_theme(hwnd, out, scale, frame, pick, iteration, report, settings):
 
     pick(754, 669)
     frame(f"commit-{iteration}")
+    count = commit_diff_count(trace, report["head"])
+    report[f"startup_commit_diffs_{iteration}"] = count
+    if count:
+        raise RuntimeError("Startup read a commit diff before selection")
     click(hwnd, 154, 158, twice=True)
     time.sleep(0.8)
     if iteration:
@@ -52,9 +69,14 @@ def exercise_theme(hwnd, out, scale, frame, pick, iteration, report, settings):
     click(hwnd, 1285, 101)
     inspect("split", True)
     click(hwnd, 436, 61)
+    count = commit_diff_count(trace, report["head"])
     click(hwnd, 556, 134)
     time.sleep(1.8)
     inspect("log", True, (431, 630, 1380, 815))
+    delta = commit_diff_count(trace, report["head"]) - count
+    if delta < 1:
+        raise RuntimeError("Selecting a log entry did not request its diff")
+    report["selected_commit_diffs"] = delta
     click(hwnd, 556, 134, twice=True)
     time.sleep(1.6)
     inspect("details", True, (425, 138, 1380, 817))
