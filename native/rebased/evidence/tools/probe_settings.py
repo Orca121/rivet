@@ -27,6 +27,13 @@ def exercise(exe, out, root, mode):
                  "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"):
         env.pop(name, None)
     repo, state, head = setup(root, env)
+    if mode == "--reader":
+        sample = repo / "sample.rs"
+        original = b"pub fn greet() {}\npub fn build() {}\npub fn main() {}\n"
+        sample.write_bytes(original)
+        sample.chmod(0o444)
+        editable = repo / "writable.rs"
+        editable.write_bytes(original)
     if mode == "--diff-theme":
         with config.open("a") as stream:
             stream.write("theme_id=Islands Dark\ncolor_scheme=Darcula\nlog_preview=true\n")
@@ -561,6 +568,78 @@ def exercise(exe, out, root, mode):
                     report.update(restart=True,reassign=True,reset=True)
                 continue
 
+            def line_pitch(name, rect, color, expected):
+                with Image.open(out / (name + ".png")) as image:
+                    crop = image.crop(tuple(round(v * scale) for v in rect)).convert("RGB")
+                    target = tuple(bytes.fromhex(color))
+
+                    def colored(y):
+                        colors = crop.crop((0, y, crop.width, y + 1)).getcolors(crop.width)
+                        return sum(n for n, rgb in colors if rgb == target)
+
+                    rows = [y for y in range(crop.height) if colored(y) >= 12]
+                starts = [y for i, y in enumerate(rows) if not i or y - rows[i-1] > 6 * scale]
+                deltas = [round((b - a) / scale, 1) for a, b in zip(starts, starts[1:])]
+                if sum(abs(n - expected) < 1.5 for n in deltas) < 2:
+                    raise RuntimeError(f"Line spacing in {name} was {deltas}")
+                return next(n for n in deltas if abs(n - expected) < 1.5)
+
+            if mode == "--reader":
+                select_page("reader mode" if iteration else "reader ligatures", False)
+                frame(f"reader-{iteration}")
+                if not iteration:
+                    pick(292, 187)
+                    pick(292, 217)
+                    pick(268, 96)
+                    frame("reader-on")
+                    with Image.open(out / "reader-on.png") as shot:
+                        for y in (266, 296):
+                            box = tuple(round(v * scale) for v in (560, y - 6, 575, y + 6))
+                            colors = shot.crop(box).convert("RGB").getcolors(4096)
+                            if any(b - r > 100 for _, (r, _, b) in colors):
+                                raise RuntimeError("A disabled Reader mode option accepted a click")
+                    pick(292, 187)
+                    pick(292, 217)
+                    frame("reader-draft")
+                    if settings().get("reader_mode") == "true":
+                        raise RuntimeError("Reader mode saved before Apply")
+                    pick(831, 669)
+                    frame("reader-applied")
+                    pick(268, 96)
+                    pick(754, 669)
+                else:
+                    pick(667, 669)
+                saved = settings()
+                expected = dict(reader_mode="true", reader_ligatures="true", reader_line_spacing="true",
+                                ligatures="false", editor_size="13", line_spacing="12")
+                for name, value in expected.items():
+                    if saved.get(name) != value:
+                        raise RuntimeError(f"Expected {name}={value}, got {saved.get(name)}")
+                open_sample()
+
+                def measure_source(name, expected):
+                    frame(name)
+                    report[name] = line_pitch(name, (450, 90, 850, 212), "CF8E6D", expected)
+
+                measure_source(f"reader-source-{iteration}", 25)
+                if not iteration:
+                    click(hwnd, 138, 244, twice=True)
+                    time.sleep(0.8)
+                    measure_source("writable", 21)
+                else:
+                    click(hwnd, 1290, 96)
+                    frame("reader-link")
+                    pick(268, 96)
+                    pick(667, 669)
+                    measure_source("reader-disabled", 21)
+                    saved = settings()
+                    if (saved.get("reader_mode"), saved.get("reader_line_spacing"), saved.get("reader_ligatures")) != ("false", "true", "true"):
+                        raise RuntimeError("Disabling Reader mode lost its options")
+                    report.update(restart=True, apply=True, cancel=True, header_link=True)
+                if sample.read_bytes() != original or editable.read_bytes() != original:
+                    raise RuntimeError("Reader mode changed the file")
+                continue
+
             if mode == "--typography":
                 def choose_size(value, label):
                     pick(339,231)
@@ -570,20 +649,6 @@ def exercise(exe, out, root, mode):
                     frame(label+"-selection")
                     key(hwnd, 0x0D)
                     frame(label+"-size")
-
-                def line_pitch(name, rect, color, expected):
-                    with Image.open(out/(name+".png")) as image:
-                        crop = image.crop(tuple(round(v*scale) for v in rect)).convert("RGB")
-                        target = tuple(bytes.fromhex(color))
-                        def colored(y):
-                            colors = crop.crop((0,y,crop.width,y+1)).getcolors(crop.width)
-                            return sum(n for n,rgb in colors if rgb == target)
-                        rows = [y for y in range(crop.height) if colored(y)>=12]
-                    starts = [y for i,y in enumerate(rows) if not i or y-rows[i-1]>6*scale]
-                    deltas = [round((b-a)/scale,1) for a,b in zip(starts,starts[1:])]
-                    if sum(abs(n-expected)<1.5 for n in deltas)<2:
-                        raise RuntimeError(f"Line spacing in {name} was {deltas}")
-                    return next(n for n in deltas if abs(n-expected)<1.5)
 
                 select_page("color scheme font", False)
                 frame("scheme-"+str(iteration))

@@ -225,14 +225,31 @@ pub fn editor_font() -> SharedString {
     STYLE.with_borrow(|s| s.editor_face.family.clone().into())
 }
 pub fn editor_text<T: Styled>(element: T) -> T {
-    STYLE.with_borrow(|style| {
-        let face = &style.editor_face;
-        element
-            .font_family(face.family.clone())
-            .font_features(font_features(face.ligatures))
-            .text_size(px(face.size as f32))
-            .line_height(px(line_height(face)))
+    STYLE.with_borrow(|style| text_with_face(element, &style.editor_face, false, false))
+}
+
+fn text_with_face<T: Styled>(element: T, face: &rebased_core::settings::Typeface, ligatures: bool, spacious: bool) -> T {
+    element
+        .font_family(face.family.clone())
+        .font_features(font_features(face.ligatures || ligatures))
+        .text_size(px(face.size as f32))
+        .line_height(px(scaled_height(face, spacious)))
+}
+
+pub fn reader_text<T: Styled>(element: T) -> T {
+    STYLE.with_borrow(|s| {
+        let o = &s.options;
+        text_with_face(
+            element,
+            &s.editor_face,
+            o.reader_mode && o.reader_ligatures,
+            o.reader_mode && o.reader_line_spacing,
+        )
     })
+}
+
+pub fn reader_height() -> f32 {
+    STYLE.with_borrow(|s| scaled_height(&s.editor_face, s.options.reader_mode && s.options.reader_line_spacing))
 }
 pub fn fixed_font(name: &str, cx: &gpui::App) -> bool {
     let system = cx.text_system();
@@ -261,7 +278,11 @@ pub fn editor_height() -> f32 {
     STYLE.with_borrow(|s| line_height(&s.editor_face))
 }
 pub fn line_height(face: &rebased_core::settings::Typeface) -> f32 {
-    (face.size as f32 * 1.35 * face.spacing as f32 / 10.).round()
+    scaled_height(face, false)
+}
+fn scaled_height(face: &rebased_core::settings::Typeface, spacious: bool) -> f32 {
+    let scale = if spacious { 1.2 } else { 1.0 };
+    (face.size as f32 * 1.35 * face.spacing as f32 / 10. * scale).round()
 }
 pub fn editor() -> crate::colors::Editor {
     STYLE.with_borrow(|s| s.editor)
@@ -838,6 +859,35 @@ mod tests {
         assert_eq!(text.font_size, Some(px(18.).into()));
         assert_eq!(text.line_height, Some(px(36.).into()));
         assert_eq!(text.font_features, Some(font_features(false)));
+    }
+
+    #[test]
+    fn m5_reader_options_only_change_read_only_text() {
+        let mut settings = rebased_core::Settings::default();
+        settings.preferences.editor_size = 18;
+        settings.preferences.line_spacing = 15;
+        settings.preferences.reader_ligatures = true;
+        settings.preferences.reader_line_spacing = true;
+        let previous = STYLE.with(|style| style.replace(crate::colors::Style::resolve(&settings, false)));
+        let disabled = reader_text(div());
+        settings.preferences.reader_mode = true;
+        set_style(crate::colors::Style::resolve(&settings, false));
+        let mut reader = reader_text(div());
+        let editor = editor_text(div());
+        let height = reader_height();
+        settings.preferences.ligatures = true;
+        settings.preferences.reader_ligatures = false;
+        set_style(crate::colors::Style::resolve(&settings, false));
+        let mut inherited = reader_text(div());
+        set_style(previous);
+        assert_eq!(height, 44.);
+        assert_eq!(reader.text_style().line_height, Some(px(height).into()));
+        assert_eq!(reader.text_style().font_features, Some(font_features(true)));
+        assert_eq!(inherited.text_style().font_features, Some(font_features(true)));
+        for mut normal in [disabled, editor] {
+            assert_eq!(normal.text_style().line_height, Some(px(36.).into()));
+            assert_eq!(normal.text_style().font_features, Some(font_features(false)));
+        }
     }
 
     #[test]

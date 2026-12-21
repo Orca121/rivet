@@ -77,6 +77,39 @@ impl Scope {
 }
 
 impl Dialog {
+    pub(super) fn reader_page(&self, body: Div, cx: &Context<RootView>) -> Div {
+        let o = &self.draft.preferences;
+        let scheme = colors::scheme_name(&self.draft, self.os_dark);
+        let font = Scope::Scheme(scheme, FontTarget::Editor);
+        let inherited = font.face(o).ligatures;
+        let mut options = column()
+            .ml(px(24.))
+            .gap(px(7.))
+            .child(note("readerDescription"))
+            .child(heading("readerOptions").mt(px(10.)))
+            .child(check_enabled(
+                "readerLigatures",
+                inherited || o.reader_ligatures,
+                o.reader_mode && !inherited,
+                |s, v| s.preferences.reader_ligatures = v,
+                cx,
+            ));
+        if inherited {
+            let target = if font.enabled(o) { "schemeFont" } else { "font" };
+            options = options.child(row().gap_1().child(note("readerInherited")).child(visit(target, target, cx)));
+        }
+        body.child(check("readerEnabled", o.reader_mode, |s, v| s.preferences.reader_mode = v, cx))
+            .child(options.child(check_enabled(
+                "readerSpacing",
+                o.reader_line_spacing,
+                o.reader_mode,
+                |s, v| s.preferences.reader_line_spacing = v,
+                cx,
+            )))
+            .child(heading("preview").mt(px(12.)))
+            .child(self.preview())
+    }
+
     fn font_scope(&self) -> Scope {
         let name = colors::scheme_name(&self.draft, self.os_dark);
         match self.page {

@@ -372,6 +372,9 @@ pub struct Preferences {
     pub ligatures: bool,
     pub monospaced: bool,
     pub soft_wrap: bool,
+    pub reader_mode: bool,
+    pub reader_ligatures: bool,
+    pub reader_line_spacing: bool,
     pub indent_guides: bool,
     pub hard_tabs: bool,
     pub highlight_line: bool,
@@ -502,6 +505,9 @@ impl Default for Preferences {
             ligatures: false,
             monospaced: false,
             soft_wrap: false,
+            reader_mode: false,
+            reader_ligatures: false,
+            reader_line_spacing: false,
             indent_guides: true,
             hard_tabs: false,
             highlight_line: true,
@@ -696,6 +702,9 @@ impl Preferences {
             "ligatures" => self.ligatures = value.parse().unwrap_or(self.ligatures),
             "monospaced" => self.monospaced = value.parse().unwrap_or(self.monospaced),
             "soft_wrap" => self.soft_wrap = value.parse().unwrap_or(self.soft_wrap),
+            "reader_mode" => self.reader_mode = value.parse().unwrap_or(self.reader_mode),
+            "reader_ligatures" => self.reader_ligatures = value.parse().unwrap_or(self.reader_ligatures),
+            "reader_line_spacing" => self.reader_line_spacing = value.parse().unwrap_or(self.reader_line_spacing),
             "indent_guides" => self.indent_guides = value.parse().unwrap_or(self.indent_guides),
             "hard_tabs" => self.hard_tabs = value.parse().unwrap_or(self.hard_tabs),
             "highlight_line" => self.highlight_line = value.parse().unwrap_or(self.highlight_line),
@@ -939,6 +948,9 @@ impl Preferences {
         let _ = writeln!(text, "ligatures={}", self.ligatures);
         let _ = writeln!(text, "monospaced={}", self.monospaced);
         let _ = writeln!(text, "soft_wrap={}", self.soft_wrap);
+        let _ = writeln!(text, "reader_mode={}", self.reader_mode);
+        let _ = writeln!(text, "reader_ligatures={}", self.reader_ligatures);
+        let _ = writeln!(text, "reader_line_spacing={}", self.reader_line_spacing);
         let _ = writeln!(text, "indent_guides={}", self.indent_guides);
         let _ = writeln!(text, "hard_tabs={}", self.hard_tabs);
         let _ = writeln!(text, "highlight_line={}", self.highlight_line);
@@ -1654,6 +1666,21 @@ mod tests {
         ] {
             assert_eq!(Settings::parse(invalid), Settings::default());
         }
+    }
+
+    #[test]
+    fn m5_reader_options_survive_disable_and_keep_the_editor_defaults() {
+        let mut settings = Settings::parse("reader_mode=true\nreader_ligatures=true\nreader_line_spacing=true\n");
+        assert!(settings.preferences.reader_mode);
+        assert!(settings.preferences.reader_ligatures);
+        assert!(settings.preferences.reader_line_spacing);
+        assert_eq!(settings.preferences.default_face(), Settings::default().preferences.default_face());
+        settings.preferences.reader_mode = false;
+        assert_eq!(Settings::parse(&settings.render()), settings);
+        assert_eq!(
+            Settings::parse("reader_mode=1\nreader_ligatures=yes\nreader_line_spacing=bad\n"),
+            Settings::default()
+        );
     }
 
     #[test]

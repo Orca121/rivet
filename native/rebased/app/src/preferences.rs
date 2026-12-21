@@ -218,6 +218,7 @@ fn matches_query(key: &'static str, query: &str) -> bool {
         "gitlab" => tr("searchGitlab"),
         "appearance" => tr("searchTheme"),
         "general" => tr("searchEditor"),
+        "reader" => tr("searchReader"),
         "font" | "schemeFont" | "consoleFont" => tr("searchFont"),
         "keymap" => tr("keySearch"),
         "consoleColors" => tr("searchConsoleColors"),
@@ -905,14 +906,27 @@ fn visit(key: &'static str, caption: &'static str, cx: &Context<RootView>) -> im
         }))
 }
 fn check(key: &'static str, checked: bool, set: impl Fn(&mut Settings, bool) + 'static, cx: &Context<RootView>) -> AnyElement {
-    row()
-        .id(SharedString::from(format!("setting-{}", key)))
+    check_enabled(key, checked, true, set, cx)
+}
+fn check_enabled(
+    key: &'static str,
+    checked: bool,
+    enabled: bool,
+    set: impl Fn(&mut Settings, bool) + 'static,
+    cx: &Context<RootView>,
+) -> AnyElement {
+    let control = row()
         .gap(px(8.))
         .h(px(ui::form_row()))
+        .child(ui::checkbox(checked))
+        .child(label(key));
+    if !enabled {
+        return control.opacity(0.43).into_any_element();
+    }
+    control
+        .id(SharedString::from(format!("setting-{}", key)))
         .cursor_pointer()
         .tab_index(0)
-        .child(ui::checkbox(checked))
-        .child(label(key))
         .on_click(cx.listener(move |this, _, window, cx| {
             if let Some(d) = &mut this.preferences {
                 set(&mut d.draft, !checked);
@@ -1432,7 +1446,13 @@ impl Dialog {
     fn preview(&self) -> Div {
         let e = ui::editor();
         let opts = &self.draft.preferences;
-        let mut preview = ui::editor_text(column())
+        let reader = self.page == "reader";
+        let (panel, height) = if reader {
+            (ui::reader_text(column()), ui::reader_height())
+        } else {
+            (ui::editor_text(column()), ui::editor_height())
+        };
+        let mut preview = panel
             .w_full()
             .py_2()
             .border_1()
@@ -1444,13 +1464,18 @@ impl Dialog {
             tr("sampleComment").to_owned(),
             "pub fn commit() {".into(),
             format!("\tlet message = \"{}\";", tr("sampleMessage")),
-            "\tlet files = 42;".into(),
+            if reader {
+                "\tlet ready = message.len() >= 1 && message != \"\";"
+            } else {
+                "\tlet files = 42;"
+            }
+            .into(),
             "}".into(),
         ];
         for (i, text) in sample.into_iter().enumerate() {
             preview = preview.child(
                 row()
-                    .h(px(ui::editor_height()))
+                    .h(px(height))
                     .when(i == 2 && opts.highlight_line, |el| el.bg(rgb(e.current)))
                     .when(opts.line_numbers, |el| {
                         el.child(
@@ -1959,7 +1984,8 @@ impl Dialog {
             "log" => self.log(cx),
             "font" | "schemeFont" | "consoleFont" => self.font_page(cx),
             "scheme" => self.scheme(cx),
-            "general" | "editing" | "reader" | "style" => body
+            "reader" => self.reader_page(body, cx),
+            "general" | "editing" | "style" => body
                 .child(check("lineNumbers", o.line_numbers, |s, v| s.preferences.line_numbers = v, cx))
                 .child(check("softWrap", o.soft_wrap, |s, v| s.preferences.soft_wrap = v, cx))
                 .child(check("indentGuides", o.indent_guides, |s, v| s.preferences.indent_guides = v, cx))
@@ -2278,6 +2304,8 @@ mod tests {
         let mut dialog = Dialog::new(&Settings::default(), "appearance");
         for (term, page) in [
             ("File Types", "fileTypes"),
+            ("reader ligatures", "reader"),
+            ("read-only line height", "reader"),
             ("Commit", "commit"),
             ("issue navigation", "issue"),
             ("scopes", "scopes"),

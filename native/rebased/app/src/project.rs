@@ -904,12 +904,12 @@ impl RootView {
                             .map(|i| {
                                 let line = file.line(i);
                                 let text = ui::source(line.chars().take(4096).collect::<String>(), &language);
-                                ui::editor_text(div())
+                                ui::reader_text(div())
                                     .id(("project-line", i))
                                     .w_full()
                                     .flex()
                                     .items_center()
-                                    .h(px(ui::editor_height()))
+                                    .h(px(ui::reader_height()))
                                     .whitespace_nowrap()
                                     .text_color(rgb(e.fg))
                                     .when(i == tab.line && ui::highlight_line(), |el| el.bg(rgb(e.current)))
@@ -953,6 +953,15 @@ impl RootView {
                             .text_size(px(ui::small()))
                             .child(div().flex_1().truncate().child(path))
                             .when(*truncated, |el| el.child(tr("project.truncated")))
+                            .child(
+                                div()
+                                    .id(("reader-settings", right as usize))
+                                    .cursor_pointer()
+                                    .text_color(rgb(ui::link()))
+                                    .hover(|s| s.underline())
+                                    .child(preferences::tr("reader"))
+                                    .on_click(cx.listener(|this, _, _, cx| this.open_settings("reader", cx))),
+                            )
                             .child(tr("project.read.only")),
                     )
                     .child(
