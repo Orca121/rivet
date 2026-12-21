@@ -829,97 +829,100 @@ impl RootView {
                     .child(self.status_wheel.list(&self.status_scroll))
                     .child(Scrollbar::vertical(&self.status_scroll).viewport_from_layout()),
             )
-            .child(self.pane_split("split-message", ui::SplitHandle::Message, cx))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .h(px(35.))
-                    .pb(px(6.))
-                    .flex_none()
-                    .px(px(13.))
-                    .gap(px(4.))
+            .when(self.git.recovery.active(), |el| el.child(self.recovery_controls(cx)))
+            .when(!self.git.recovery.active(), |el| {
+                el.child(self.pane_split("split-message", ui::SplitHandle::Message, cx))
                     .child(
                         div()
-                            .id("workspace-amend")
                             .flex()
                             .items_center()
-                            .gap(px(5.))
-                            .cursor_pointer()
-                            .child(div().mr(px(3.)).child(ui::checkbox(amend)))
-                            .child(tr("changes.amend"))
-                            .child(div().text_color(rgb(ui::link())).child(tr("changes.last")))
-                            .child(ui::icon("icons/chevronDown.svg"))
-                            .on_click(cx.listener(|this, _, _, cx| this.toggle_commit_amend(cx))),
-                    )
-                    .child(history)
-                    .child(self.included_legend(cx)),
-            )
-            .child(self.commit_message_field(cx))
-            .when_some(
-                commit::inspection(&self.git.write_message, &self.settings.preferences),
-                |el, issue| {
-                    el.child(
-                        div()
-                            .mx(px(12.))
-                            .mb(px(6.))
-                            .text_size(px(ui::small()))
-                            .text_color(rgb(if ui::is_dark() { 0xe4b668 } else { 0x996700 }))
-                            .truncate()
-                            .child(issue),
-                    )
-                },
-            )
-            .when(remote, |el| el.child(self.remote_controls(cx)))
-            .when(!remote, |el| {
-                el.child(
-                    div()
-                        .flex()
-                        .flex_none()
-                        .h(px(35.))
-                        .items_start()
-                        .px(px(13.))
-                        .gap(px(6.))
-                        .child(
-                            ui::button(
-                                "workspace-commit-button",
-                                if amend { commit::label("amend.action") } else { tr("commit") },
-                                true,
+                            .h(px(35.))
+                            .pb(px(6.))
+                            .flex_none()
+                            .px(px(13.))
+                            .gap(px(4.))
+                            .child(
+                                div()
+                                    .id("workspace-amend")
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(5.))
+                                    .cursor_pointer()
+                                    .child(div().mr(px(3.)).child(ui::checkbox(amend)))
+                                    .child(tr("changes.amend"))
+                                    .child(div().text_color(rgb(ui::link())).child(tr("changes.last")))
+                                    .child(ui::icon("icons/chevronDown.svg"))
+                                    .on_click(cx.listener(|this, _, _, cx| this.toggle_commit_amend(cx))),
                             )
-                            .font_weight(gpui::FontWeight::BOLD)
-                            .h(px(ui::metrics::FIELD))
-                            .px(px(11.))
-                            .min_w(px(73.))
-                            .rounded(px(ui::metrics::FIELD_RADIUS))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.input = None;
-                                this.submit_commit(false);
-                                cx.notify();
-                            })),
-                        )
-                        .child(
-                            ui::button(
-                                "workspace-commit-push",
-                                if amend { commit::label("amend.push") } else { tr("changes.push") },
-                                false,
+                            .child(history)
+                            .child(self.included_legend(cx)),
+                    )
+                    .child(self.commit_message_field(cx))
+                    .when_some(
+                        commit::inspection(&self.git.write_message, &self.settings.preferences),
+                        |el, issue| {
+                            el.child(
+                                div()
+                                    .mx(px(12.))
+                                    .mb(px(6.))
+                                    .text_size(px(ui::small()))
+                                    .text_color(rgb(if ui::is_dark() { 0xe4b668 } else { 0x996700 }))
+                                    .truncate()
+                                    .child(issue),
                             )
-                            .h(px(ui::metrics::FIELD))
-                            .px(px(12.))
-                            .min_w(px(140.))
-                            .bg(rgb(ui::panel()))
-                            .rounded(px(ui::metrics::FIELD_RADIUS))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.input = None;
-                                this.submit_commit(true);
-                                cx.notify();
-                            })),
+                        },
+                    )
+                    .when(remote, |el| el.child(self.remote_controls(cx)))
+                    .when(!remote, |el| {
+                        el.child(
+                            div()
+                                .flex()
+                                .flex_none()
+                                .h(px(35.))
+                                .items_start()
+                                .px(px(13.))
+                                .gap(px(6.))
+                                .child(
+                                    ui::button(
+                                        "workspace-commit-button",
+                                        if amend { commit::label("amend.action") } else { tr("commit") },
+                                        true,
+                                    )
+                                    .font_weight(gpui::FontWeight::BOLD)
+                                    .h(px(ui::metrics::FIELD))
+                                    .px(px(11.))
+                                    .min_w(px(73.))
+                                    .rounded(px(ui::metrics::FIELD_RADIUS))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.input = None;
+                                        this.submit_commit(false);
+                                        cx.notify();
+                                    })),
+                                )
+                                .child(
+                                    ui::button(
+                                        "workspace-commit-push",
+                                        if amend { commit::label("amend.push") } else { tr("changes.push") },
+                                        false,
+                                    )
+                                    .h(px(ui::metrics::FIELD))
+                                    .px(px(12.))
+                                    .min_w(px(140.))
+                                    .bg(rgb(ui::panel()))
+                                    .rounded(px(ui::metrics::FIELD_RADIUS))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.input = None;
+                                        this.submit_commit(true);
+                                        cx.notify();
+                                    })),
+                                )
+                                .child(div().flex_1())
+                                .child(
+                                    ui::action("commit-settings", "icons/settings.svg", tr("settings"), false)
+                                        .on_click(cx.listener(|this, _, _, cx| this.open_settings("commit", cx))),
+                                ),
                         )
-                        .child(div().flex_1())
-                        .child(
-                            ui::action("commit-settings", "icons/settings.svg", tr("settings"), false)
-                                .on_click(cx.listener(|this, _, _, cx| this.open_settings("commit", cx))),
-                        ),
-                )
+                    })
             })
             .relative()
             .child(

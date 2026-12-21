@@ -12,7 +12,9 @@ use std::process::Stdio;
 use crate::diff::{DiffHunk, DiffLine};
 
 mod conflict;
+mod recovery;
 pub use conflict::ConflictFile;
+pub use recovery::{AbortReview, OperationKind, PendingOperation};
 
 /// One local or remote-tracking branch from `git for-each-ref`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1475,6 +1477,7 @@ fn run_git_with_env(repo: &Path, args: &[&str], envs: &[(&str, &str)]) -> Result
 
 #[cfg(test)]
 mod tests {
+    mod recovery;
     use super::*;
     use crate::git_compat::init_repo;
     use std::process::Command;
@@ -1584,7 +1587,7 @@ mod tests {
     }
 
     fn raw_git(repo: &Path, args: &[&str]) {
-        let output = Command::new("git").arg("-C").arg(repo).args(args).output().expect("git");
+        let output = crate::process::git_command().arg("-C").arg(repo).args(args).output().expect("git");
         assert!(
             output.status.success(),
             "git {} failed: {}",

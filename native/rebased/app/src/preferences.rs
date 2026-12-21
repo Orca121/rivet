@@ -482,7 +482,7 @@ impl RootView {
         }
         let changed_git = options.git_executable != self.settings.preferences.git_executable;
         if changed_git {
-            if self.git.remote_running || self.git.remote_review.is_some() {
+            if self.git.remote_running || self.git.remote_review.is_some() || self.git.recovery.active() {
                 self.settings_note = Some(tr("gitBusy").into());
                 cx.notify();
                 return;

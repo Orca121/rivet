@@ -244,6 +244,12 @@ pub fn line_height(face: &rebased_core::settings::Typeface) -> f32 {
 pub fn editor() -> crate::colors::Editor {
     STYLE.with_borrow(|s| s.editor)
 }
+pub fn diff() -> crate::colors::Editor {
+    STYLE.with_borrow(|s| s.diff)
+}
+pub fn diff_source(text: String, language: &crate::colors::Syntax) -> gpui::StyledText {
+    STYLE.with_borrow(|s| crate::colors::source(text, s.diff, &s.options, language))
+}
 pub fn source(text: String, language: &crate::colors::Syntax) -> gpui::StyledText {
     STYLE.with_borrow(|s| crate::colors::source(text, s.editor, &s.options, language))
 }

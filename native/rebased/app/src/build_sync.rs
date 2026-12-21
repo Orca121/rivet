@@ -83,14 +83,19 @@ impl RootView {
         let Some(session) = self.git.session.clone() else { return };
         let revision = self.git.status_revision;
         self.status_read = Some(cx.spawn(async move |owner, cx| {
-            let status = cx.background_executor().spawn(async move { session.status() }).await;
+            let (status, operation) = cx
+                .background_executor()
+                .spawn(async move { (session.status(), rebased_core::write_ops::PendingOperation::read(session.path())) })
+                .await;
             let _ = owner.update(cx, |this, cx| {
                 if this.git.status_revision != revision {
                     return;
                 }
+                let changed = this.git.sync_operation(operation);
                 match status {
                     Ok(entries) if entries != this.git.status => this.git.install_status(entries),
-                    Ok(_) => return,
+                    Ok(_) if !changed => return,
+                    Ok(_) => {}
                     Err(error) => this.git.error = Some(format!("{} · {error}", preferences::tr("refreshStatusError"))),
                 }
                 cx.notify();
@@ -106,7 +111,7 @@ impl RootView {
         }
     }
 
-    fn update_project_files(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn update_project_files(&mut self, cx: &mut Context<Self>) {
         self.refresh_project(cx);
         if self.finder.visible() {
             self.refresh_search(cx);

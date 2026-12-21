@@ -774,12 +774,20 @@ impl RootView {
         let unified = self.unified_diff;
         let rows = commit_diff::rows(page, unified);
         let language = self.file_language(view.file.as_deref());
-        let mut toolbar = div().flex().items_center().gap_1().h(px(m::ACTION_BAR)).px_3().flex_none().child(
-            div()
-                .flex_1()
-                .truncate()
-                .child(view.file.as_deref().unwrap_or(Path::new("")).to_string_lossy().into_owned()),
-        );
+        let mut toolbar = div()
+            .bg(rgb(ui::panel()))
+            .flex()
+            .items_center()
+            .gap_1()
+            .h(px(m::ACTION_BAR))
+            .px_3()
+            .flex_none()
+            .child(
+                div()
+                    .flex_1()
+                    .truncate()
+                    .child(view.file.as_deref().unwrap_or(Path::new("")).to_string_lossy().into_owned()),
+            );
         for mode in [false, true] {
             let label = if mode { "diff.unified" } else { "diff.split" };
             toolbar = toolbar.child(
@@ -800,10 +808,12 @@ impl RootView {
             .size_full()
             .min_w_0()
             .min_h_0()
+            .bg(rgb(ui::diff().bg))
             .child(toolbar)
             .child(
                 div()
                     .flex()
+                    .bg(rgb(ui::panel()))
                     .text_color(rgb(ui::muted()))
                     .h(px(28.))
                     .flex_none()
@@ -821,6 +831,7 @@ impl RootView {
                             .collect::<Vec<_>>()
                     }),
                 )
+                .bg(rgb(ui::diff().bg))
                 .track_scroll(&view.lines)
                 .flex_1()
                 .min_h_0()

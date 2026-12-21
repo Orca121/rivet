@@ -6,6 +6,7 @@ use ui::message as tr;
 
 pub(super) struct ConflictEditor {
     file: ConflictFile,
+    rebasing: bool,
     left: Entity<TextareaState>,
     result: Entity<TextareaState>,
     right: Entity<TextareaState>,
@@ -37,9 +38,14 @@ impl RootView {
             }
         };
         let mut field = |value: &str| cx.new(|cx| TextareaState::new(window, cx).default_value(value.to_owned()));
-        let left = field(&file.sides()[0]);
-        let right = field(&file.sides()[1]);
-        let result = field(file.original());
+        let rebasing = self.git.recovery.rebasing();
+        let left = field(&file.sides()[usize::from(rebasing)]);
+        let right = field(&file.sides()[usize::from(!rebasing)]);
+        let result = if rebasing {
+            field(&file.rebase_preview())
+        } else {
+            field(file.original())
+        };
         let changes = cx.subscribe(&result, |_, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 cx.notify();
@@ -47,6 +53,7 @@ impl RootView {
         });
         self.conflict_editor = Some(ConflictEditor {
             file,
+            rebasing,
             left,
             result,
             right,
@@ -65,6 +72,7 @@ impl RootView {
         let Some(editor) = &self.conflict_editor else { return };
         let value = match right {
             Some(side) => ConflictFile::choose_next(&editor.result.read(cx).value(), side),
+            None if editor.rebasing => Some(editor.file.rebase_preview()),
             None => Some(editor.file.original().to_owned()),
         };
         if let Some(value) = value {
@@ -89,6 +97,7 @@ impl RootView {
                 self.git.merge_result_note = Some(format!("{}  {}", tr("merge.staged"), editor.file.path()));
                 self.git.last_write_note.clone_from(&self.git.merge_result_note);
                 self.git.refresh();
+                self.update_project_files(cx);
                 self.cancel_conflict(window, cx);
             }
             Err(error) => {
@@ -116,10 +125,15 @@ impl RootView {
         };
         let unresolved = ConflictFile::has_markers(&editor.result.read(cx).value());
         let mut columns = div().flex().flex_1().min_h_0().gap_1();
+        let (left, right) = if editor.rebasing {
+            ("operation.replayed", "operation.onto")
+        } else {
+            ("merge.local", "merge.incoming")
+        };
         for (title, state, readonly) in [
-            ("merge.local", &editor.left, true),
+            (left, &editor.left, true),
             ("merge.result", &editor.result, false),
-            ("merge.incoming", &editor.right, true),
+            (right, &editor.right, true),
         ] {
             columns = columns.child(
                 div()
@@ -176,9 +190,7 @@ impl RootView {
             .child(
                 div()
                     .text_color(rgb(ui::muted()))
-                    .when(unresolved, |v| {
-                        v.px_2().bg(rgb(ui::editor().conflict)).text_color(rgb(ui::editor().fg))
-                    })
+                    .when(unresolved, |v| v.px_2().bg(rgb(ui::diff().conflict)).text_color(rgb(ui::diff().fg)))
                     .child(status),
             )
             .child(actions)

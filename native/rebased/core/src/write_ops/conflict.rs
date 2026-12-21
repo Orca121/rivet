@@ -1,6 +1,15 @@
 use super::{fs, git_ok, run_git, Path, PathBuf};
 use std::io::Write;
 
+struct Block {
+    start: usize,
+    first: usize,
+    first_end: usize,
+    second: usize,
+    second_end: usize,
+    end: usize,
+}
+
 pub struct ConflictFile {
     root: PathBuf,
     path: String,
@@ -88,8 +97,7 @@ impl ConflictFile {
         })
     }
 
-    /// Replace only the first complete conflict. Preserve edits outside its markers.
-    pub fn choose_next(value: &str, right: bool) -> Option<String> {
+    fn first_block(value: &str) -> Option<Block> {
         let mut offset = 0;
         let mut start = None;
         let mut left_end = None;
@@ -116,11 +124,56 @@ impl ConflictFile {
             } else if line.starts_with(">>>>>>>") {
                 let (begin, first) = start?;
                 let (end, other) = (left_end?, second?);
-                let lines = if right { &value[other..at] } else { &value[first..end] };
-                return Some([&value[..begin], lines, &value[offset..]].concat());
+                return Some(Block {
+                    start: begin,
+                    first,
+                    first_end: end,
+                    second: other,
+                    second_end: at,
+                    end: offset,
+                });
             }
         }
         None
+    }
+
+    /// Replace only the first complete conflict. Preserve edits outside its markers.
+    pub fn choose_next(value: &str, right: bool) -> Option<String> {
+        let b = Self::first_block(value)?;
+        let lines = if right {
+            &value[b.second..b.second_end]
+        } else {
+            &value[b.first..b.first_end]
+        };
+        Some([&value[..b.start], lines, &value[b.end..]].concat())
+    }
+
+    /// Show the replayed commit first and retain the original bytes for the write check.
+    pub fn rebase_preview(&self) -> String {
+        Self::reverse_blocks(&self.original)
+    }
+
+    fn reverse_blocks(mut value: &str) -> String {
+        let mut result = String::with_capacity(value.len());
+        while let Some(b) = Self::first_block(value) {
+            let opening = &value[b.start + 7..b.first];
+            let closing = &value[b.second_end + 7..b.end];
+            let left = opening.trim_end_matches(['\r', '\n']);
+            let right = closing.trim_end_matches(['\r', '\n']);
+            result.push_str(&value[..b.start]);
+            result.push_str("<<<<<<<");
+            result.push_str(right);
+            result.push_str(&opening[left.len()..]);
+            result.push_str(&value[b.second..b.second_end]);
+            result.push_str(&value[b.first_end..b.second]);
+            result.push_str(&value[b.first..b.first_end]);
+            result.push_str(">>>>>>>");
+            result.push_str(left);
+            result.push_str(&closing[right.len()..]);
+            value = &value[b.end..];
+        }
+        result.push_str(value);
+        result
     }
 
     fn validate(&self, file: &Path) -> Result<(), String> {
@@ -170,6 +223,18 @@ impl ConflictFile {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn m5_rebase_conflicts_show_the_replayed_commit_on_the_left_even_in_diff3() {
+        let input = "begin\r\n<<<<<<< HEAD\r\nbase\r\n||||||| old\r\ncommon\r\n=======\r\nlocal\r\n>>>>>>> topic\r\n<<<<<<< HEAD\nremote\n=======\n>>>>>>> local";
+        let preview = ConflictFile::reverse_blocks(input);
+        assert_eq!(ConflictFile::reverse_blocks(&preview), input);
+        assert!(preview.contains("<<<<<<< topic\r\nlocal\r\n||||||| old\r\ncommon\r\n=======\r\nbase\r\n>>>>>>> HEAD"));
+        let left = ConflictFile::choose_next(&preview, false).unwrap();
+        assert_eq!(ConflictFile::choose_next(&left, false).unwrap(), "begin\r\nlocal\r\n");
+        let right = ConflictFile::choose_next(&preview, true).unwrap();
+        assert_eq!(ConflictFile::choose_next(&right, true).unwrap(), "begin\r\nbase\r\nremote\n");
+    }
 
     #[test]
     fn m3_resolve_only_one_block_and_preserve_custom_text() {

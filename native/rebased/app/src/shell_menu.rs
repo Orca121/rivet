@@ -35,6 +35,7 @@ enum MenuCommand {
     Group(Group),
     EditQuick,
     Fetch,
+    Recover(recovery::Action),
     Update,
     Push,
     Visit(Surface),
@@ -247,7 +248,17 @@ impl RootView {
                 entries.push(item("log.editor", "", C::LogPlacement).checked(self.log_layout == LogLayout::EditorArea));
             }
             Group::Git => {
-                let available = self.git.session.is_some() && !self.git.remote_running;
+                let available = self.git.session.is_some() && !self.git.remote_running && !self.git.recovery.active();
+                if self.git.recovery.active() {
+                    let enabled = self.git.recovery.can_continue() && !self.git.remote_running;
+                    let key = if self.git.first_conflict().is_some() {
+                        "operation.resolve"
+                    } else {
+                        "operation.continue"
+                    };
+                    entries.push(item(key, "", C::Recover(recovery::Action::Continue)).enabled(enabled));
+                    entries.push(item("operation.reviewAbort", "", C::Recover(recovery::Action::ReviewAbort)).enabled(enabled));
+                }
                 entries.push(item("menu.update", "", C::Update).enabled(available));
                 entries.push(item("push", "", C::Push).enabled(available));
                 entries.push(item("menu.fetch", "", C::Fetch).enabled(available));
@@ -300,6 +311,7 @@ impl RootView {
             MenuCommand::Visit(Surface::Status) => self.workspace_selected(WorkspacePanelKind::Commit, window, cx),
             MenuCommand::Visit(Surface::CommitLog) => self.workspace_selected(WorkspacePanelKind::Log, window, cx),
             MenuCommand::Visit(surface) => self.set_surface(surface, cx),
+            MenuCommand::Recover(action) => self.recover(action, cx),
             MenuCommand::Fetch => self.review_fetch(cx),
             MenuCommand::Update => self.review_update(cx),
             MenuCommand::Push => self.review_push(cx),

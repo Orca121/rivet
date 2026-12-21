@@ -42,7 +42,28 @@ pub(super) fn theme(settings: &Settings, os_dark: bool) -> &'static Value {
 pub(super) fn scheme_name(settings: &Settings, os_dark: bool) -> &'static str {
     schemes()
         .find(|name| *name == settings.preferences.color_scheme)
-        .unwrap_or_else(|| theme(settings, os_dark)["scheme"].as_str().unwrap_or("Darcula"))
+        .unwrap_or_else(|| default_scheme(theme(settings, os_dark)))
+}
+
+fn default_scheme(theme: &'static Value) -> &'static str {
+    theme["scheme"].as_str().unwrap_or("Darcula")
+}
+
+fn dark_background(rgb: u32) -> bool {
+    let (r, g, b) = (rgb >> 16, (rgb >> 8) & 255, rgb & 255);
+    299 * r + 587 * g + 114 * b < 128_000
+}
+
+fn diff_editor(t: &'static Value, editor: Editor, overrides: &SchemeColors) -> Editor {
+    if dark_background(editor.bg) == dark(t) {
+        return editor;
+    }
+    let fallback = Editor::resolve(default_scheme(t), overrides);
+    if dark_background(fallback.bg) == dark(t) {
+        fallback
+    } else {
+        Editor::resolve(default_scheme(t), &SchemeColors::default())
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -242,6 +263,7 @@ pub(super) struct Style {
     pub theme: &'static str,
     pub scheme: &'static str,
     pub editor: Editor,
+    pub diff: Editor,
     pub editor_face: Typeface,
     pub console_face: Typeface,
     pub status: Status,
@@ -262,6 +284,7 @@ impl Style {
             theme: theme["id"].as_str().unwrap(),
             scheme,
             editor,
+            diff: diff_editor(theme, editor, overrides),
             editor_face: settings.preferences.effective_face(scheme, FontTarget::Editor),
             console_face: settings.preferences.effective_face(scheme, FontTarget::Console),
             status: Status::resolve(scheme, overrides, palette(theme, &settings.preferences)),
@@ -564,6 +587,38 @@ mod tests {
         s.preferences.theme_id.clear();
         assert_eq!(scheme_name(&s, true), "Islands Dark");
     }
+    #[test]
+    fn m5_diff_tracks_theme_brightness_without_replacing_the_editor_scheme() {
+        let mut s = Settings::default();
+        for t in themes() {
+            select(&mut s, t["name"].as_str().unwrap());
+            for name in schemes() {
+                s.preferences.color_scheme = name.into();
+                let style = Style::resolve(&s, !dark(t));
+                assert_eq!(style.editor, Editor::from_name(name));
+                assert_eq!(dark_background(style.diff.bg), dark(t), "{name} / {}", t["name"]);
+                let expected = if dark_background(style.editor.bg) == dark(t) {
+                    name
+                } else {
+                    default_scheme(t)
+                };
+                assert_eq!(style.diff, Editor::from_name(expected));
+            }
+        }
+        s.preferences.color_scheme = "Darcula".into();
+        select(&mut s, "Islands Light");
+        assert!(s.preferences.scheme_colors.set("Light", "DIFF_INSERTED_BG", 0xa8efc3));
+        let mut expected = Editor::from_name("Light");
+        expected.added = 0xa8efc3;
+        assert_eq!(Style::resolve(&s, true).diff, expected);
+        assert_eq!(s.preferences.color_scheme, "Darcula");
+        s.theme = ThemeMode::System;
+        assert_eq!(Style::resolve(&s, false).diff, expected);
+        assert_eq!(Style::resolve(&s, true).diff, Editor::from_name("Darcula"));
+        assert!(s.preferences.scheme_colors.set("Light", "background", 0x191a1c));
+        assert_eq!(Style::resolve(&s, false).diff, Editor::from_name("Light"));
+    }
+
     #[test]
     fn m5_editor_highlights_cover_the_requested_bytes_without_splitting_unicode() {
         let text = "fn 测试() {\n    // 你好\n    let x = 42;\n}";

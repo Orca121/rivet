@@ -56,6 +56,7 @@ mod preview;
 mod project;
 mod project_editor;
 mod project_new;
+mod recovery;
 mod search;
 mod settings_import;
 mod shell;
@@ -322,23 +323,27 @@ fn build_detail_tree(paths: &[String]) -> Vec<DetailFileNode> {
 
 /// Render one Diff (write) row. The cursor row wins over a selected row.
 fn write_diff_row(line: &DiffLine, selected: bool, cursor: bool) -> gpui::Div {
-    let (sign, text, color) = match line {
-        DiffLine::Context(text) => ("  ", text.as_str(), rgb(ui::fg())),
-        DiffLine::Added(text) => ("+ ", text.as_str(), rgb(ui::success())),
-        DiffLine::Removed(text) => ("- ", text.as_str(), rgb(ui::error())),
+    let palette = ui::diff();
+    let (sign, text, bg) = match line {
+        DiffLine::Context(text) => ("  ", text.as_str(), palette.bg),
+        DiffLine::Added(text) => ("+ ", text.as_str(), palette.added),
+        DiffLine::Removed(text) => ("- ", text.as_str(), palette.removed),
     };
     let background = if cursor {
-        rgb(ui::selection())
+        palette.current
     } else if selected {
-        rgb(ui::selection_dim())
+        palette.selection
     } else {
-        rgb(ui::bg())
+        bg
     };
     div()
         .px_2()
-        .text_xs()
-        .text_color(color)
-        .bg(background)
+        .font_family(ui::editor_font())
+        .font_features(ui::editor_features())
+        .text_size(px(ui::editor_size()))
+        .line_height(px(ui::editor_height()))
+        .text_color(rgb(palette.fg))
+        .bg(rgb(background))
         .child(format!("{sign}{text}"))
 }
 
@@ -737,6 +742,7 @@ struct GitPanel {
     amend: Option<commit::Amendment>,
     remote_review: Option<commit::RemoteReview>,
     remote_running: bool,
+    recovery: recovery::Recovery,
     write_diff: Vec<DiffLine>,
     write_diff_path: Option<String>,
     write_diff_raw: String,
@@ -852,6 +858,7 @@ impl GitPanel {
             amend: None,
             remote_review: None,
             remote_running: false,
+            recovery: Default::default(),
             write_diff: Vec::new(),
             write_diff_path: None,
             write_diff_raw: String::new(),
@@ -972,6 +979,10 @@ impl GitPanel {
 
     /// Switch to a branch by name and refresh every surface.
     fn switch_to_branch(&mut self, name: &str) {
+        if self.recovery.active() || self.remote_running {
+            self.last_write_note = Some(ui::message("operation.blocked").to_string());
+            return;
+        }
         let Some(session) = self.session.clone() else {
             return;
         };
@@ -985,6 +996,10 @@ impl GitPanel {
 
     /// Create a branch from HEAD and switch to it.
     fn create_and_switch_branch(&mut self, name: &str) {
+        if self.recovery.active() || self.remote_running {
+            self.last_write_note = Some(ui::message("operation.blocked").to_string());
+            return;
+        }
         let Some(session) = self.session.clone() else {
             return;
         };
@@ -1221,6 +1236,9 @@ impl GitPanel {
     }
 
     fn cherry_pick_selected(&mut self) {
+        if self.recovery.active() || self.remote_running {
+            return;
+        }
         let Some(oid) = self.selected_commit_oid() else {
             self.last_write_note = Some("cherry-pick: select a commit first".to_string());
             return;
@@ -1233,6 +1251,9 @@ impl GitPanel {
     }
 
     fn revert_selected(&mut self) {
+        if self.recovery.active() || self.remote_running {
+            return;
+        }
         let Some(oid) = self.selected_commit_oid() else {
             self.last_write_note = Some("revert: select a commit first".to_string());
             return;
@@ -1596,6 +1617,9 @@ impl GitPanel {
     }
 
     fn run_rebase(&mut self) {
+        if self.recovery.active() || self.remote_running {
+            return;
+        }
         let Some(base) = self.rebase_base.clone() else {
             self.rebase_note = Some("rebase: no parent commit".to_string());
             return;
@@ -1612,9 +1636,8 @@ impl GitPanel {
                 oid: commit.oid.clone(),
             })
             .collect();
-        self.rebase_note = Some(match interactive_rebase(&self.repo_path, &base, &steps) {
+        let note = match interactive_rebase(&self.repo_path, &base, &steps) {
             Ok(outcome) => {
-                self.refresh();
                 format!(
                     "rebase: {} commit(s) applied, HEAD {}",
                     outcome.applied,
@@ -1622,8 +1645,11 @@ impl GitPanel {
                 )
             }
             Err(error) => format!("rebase: {error}"),
-        });
+        };
+        self.refresh();
+        self.load_branches();
         self.load_rebase();
+        self.rebase_note = Some(note);
     }
 
     fn snapshot_local(&mut self, label: &str) {
@@ -1813,6 +1839,7 @@ impl GitPanel {
         };
         self.error = None;
         self.status_revision = self.status_revision.wrapping_add(1);
+        self.sync_operation(rebased_core::write_ops::PendingOperation::read(session.path()));
         match session.status() {
             Ok(status) => self.install_status(status),
             Err(error) => self.error = Some(format!("status: {error}")),
@@ -2402,6 +2429,9 @@ impl GitPanel {
     }
 
     fn merge_selected_branch(&mut self) {
+        if self.recovery.active() || self.remote_running {
+            return;
+        }
         let Some(session) = self.session.clone() else {
             return;
         };
@@ -2413,28 +2443,12 @@ impl GitPanel {
             self.merge_result_note = Some("merge: no branch selected".to_string());
             return;
         };
-        self.merge_result_note = Some(match session.merge_branch(&branch.name, Some("m3 merge")) {
+        self.merge_result_note = Some(match session.merge_branch(&branch.name, None) {
             Ok(result) => {
                 self.conflicted = result.conflicted_paths.clone();
                 merge_note(&branch.name, &result)
             }
             Err(error) => format!("merge {}: {error}", branch.name),
-        });
-        self.refresh();
-        self.load_branches();
-        self.load_conflicted();
-    }
-
-    fn abort_merge(&mut self) {
-        let Some(session) = self.session.clone() else {
-            return;
-        };
-        self.merge_result_note = Some(match session.abort_merge() {
-            Ok(()) => {
-                self.conflicted.clear();
-                "merge aborted".to_string()
-            }
-            Err(error) => format!("abort: {error}"),
         });
         self.refresh();
         self.load_branches();
@@ -2850,6 +2864,10 @@ impl RootView {
             self.open_settings("plugins", cx);
             return;
         }
+        if self.git.recovery.active() && matches!(surface, Surface::WriteMerge | Surface::Rebase) {
+            self.show_recovery(cx);
+            return;
+        }
         if surface == Surface::Search {
             self.open_search(search::Tab::All, cx);
             return;
@@ -3154,6 +3172,7 @@ impl RootView {
                     cx.notify();
                 } else if self.surface == Surface::CommitLog {
                     self.git.revert_selected();
+                    self.show_recovery(cx);
                     cx.notify();
                 } else {
                     self.set_surface(Surface::Rebase, cx);
@@ -3215,6 +3234,7 @@ impl RootView {
                 }
                 Surface::WriteMerge => {
                     self.git.merge_selected_branch();
+                    self.show_recovery(cx);
                     cx.notify();
                 }
                 Surface::Branches => self.switch_selected_branch(cx),
@@ -3267,6 +3287,7 @@ impl RootView {
             }
             "p" if self.surface == Surface::CommitLog => {
                 self.git.cherry_pick_selected();
+                self.show_recovery(cx);
                 cx.notify();
             }
             "p" if self.surface == Surface::Shelf => {
@@ -3315,6 +3336,7 @@ impl RootView {
             }
             "a" if self.surface == Surface::Rebase => {
                 self.git.run_rebase();
+                self.show_recovery(cx);
                 cx.notify();
             }
             "i" if self.surface == Surface::LocalHistory => self.toggle_history_import(cx),
@@ -3402,10 +3424,6 @@ impl RootView {
             }
             "c" if self.surface == Surface::Status => {
                 self.submit_commit(false);
-                cx.notify();
-            }
-            "a" if self.surface == Surface::WriteMerge => {
-                self.git.abort_merge();
                 cx.notify();
             }
             "space" if self.surface == Surface::WriteDiff => {
@@ -5256,6 +5274,7 @@ impl RootView {
         panel.child(
             div()
                 .id("write-diff")
+                .bg(rgb(ui::diff().bg))
                 .flex()
                 .flex_col()
                 .flex_1()
@@ -5386,9 +5405,13 @@ impl RootView {
                 self.git.branches.len(),
                 self.git.repo_path.display()
             )))
-            .child(div().px_2().text_xs().text_color(rgb(ui::muted())).child(
-                "Up/Down select · Enter merges into HEAD with message \"m3 merge\" · a aborts · Esc returns to Status · local refs only",
-            ))
+            .child(
+                div()
+                    .px_2()
+                    .text_xs()
+                    .text_color(rgb(ui::muted()))
+                    .child(ui::message("operation.mergeHint")),
+            )
             .child(
                 div()
                     .flex()
@@ -5420,55 +5443,26 @@ impl RootView {
                     ),
             )
             .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .gap_2()
-                    .child(
-                        div()
-                            .id("merge-selected")
-                            .px_2()
-                            .py_1()
-                            .cursor_pointer()
-                            .rounded_sm()
-                            .bg(rgb(ui::accent()))
-                            .text_xs()
-                            .child("Merge selected (Enter)")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.git.merge_selected_branch();
-                                cx.notify();
-                            })),
-                    )
-                    .child(
-                        div()
-                            .id("abort-merge")
-                            .px_2()
-                            .py_1()
-                            .cursor_pointer()
-                            .rounded_sm()
-                            .bg(rgb(ui::button_bg()))
-                            .text_xs()
-                            .child("Abort merge (a)")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.git.abort_merge();
-                                cx.notify();
-                            })),
-                    ),
+                div().flex().flex_row().gap_2().child(
+                    div()
+                        .id("merge-selected")
+                        .px_2()
+                        .py_1()
+                        .cursor_pointer()
+                        .rounded_sm()
+                        .bg(rgb(ui::accent()))
+                        .text_xs()
+                        .child(ui::message("operation.mergeSelected"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.git.merge_selected_branch();
+                            this.show_recovery(cx);
+                            cx.notify();
+                        })),
+                ),
             )
     }
     fn diff_panel(&self) -> impl IntoElement {
-        let rows = self
-            .diff
-            .iter()
-            .map(|d| {
-                let (sign, text, color) = match d {
-                    DiffLine::Context(s) => ("  ", s.as_str(), rgb(ui::fg())),
-                    DiffLine::Added(s) => ("+ ", s.as_str(), rgb(ui::success())),
-                    DiffLine::Removed(s) => ("- ", s.as_str(), rgb(ui::error())),
-                };
-                div().px_2().text_sm().text_color(color).child(format!("{sign}{text}"))
-            })
-            .collect::<Vec<_>>();
+        let rows = self.diff.iter().map(|line| write_diff_row(line, false, false)).collect::<Vec<_>>();
         div()
             .flex()
             .flex_col()
@@ -5479,7 +5473,14 @@ impl RootView {
                     .text_sm()
                     .child("Plain text diff (M0 sample with a CJK line — not from a repository)"),
             )
-            .child(div().flex_1().border_1().border_color(rgb(ui::border())).children(rows))
+            .child(
+                div()
+                    .flex_1()
+                    .bg(rgb(ui::diff().bg))
+                    .border_1()
+                    .border_color(rgb(ui::border()))
+                    .children(rows),
+            )
     }
     fn merge_column(title: &'static str, lines: &[String], accent: u32) -> impl IntoElement {
         div()

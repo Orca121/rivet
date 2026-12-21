@@ -204,7 +204,13 @@ impl GitPanel {
 
     pub(super) fn submit_index(&mut self, review_push: bool) {
         let Some(session) = self.session.clone() else { return };
-        if self.remote_review.is_some() || self.remote_running {
+        if self.recovery.active() || self.remote_review.is_some() || self.remote_running {
+            return;
+        }
+        let pending = rebased_core::write_ops::PendingOperation::read(session.path());
+        if !matches!(pending, Ok(None)) {
+            self.sync_operation(pending);
+            self.refresh_status();
             return;
         }
         self.snapshot_local("pre-commit");
@@ -271,12 +277,20 @@ impl RootView {
     }
 
     pub(super) fn toggle_commit_amend(&mut self, cx: &mut Context<Self>) {
+        if self.git.recovery.active() {
+            self.show_recovery(cx);
+            return;
+        }
         self.git.toggle_amend();
         self.focus_commit = true;
         cx.notify();
     }
 
     pub(super) fn sync_commit_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.git.recovery.active() {
+            self.focus_commit = false;
+            return;
+        }
         if !self.surface.workspace() {
             return;
         }
@@ -389,6 +403,10 @@ impl RootView {
         self.review_remote(Transfer::Pull, cx);
     }
     fn review_remote(&mut self, operation: Transfer, cx: &mut Context<Self>) {
+        if self.git.recovery.active() {
+            self.show_recovery(cx);
+            return;
+        }
         if self.git.remote_running || self.git.session.is_none() {
             return;
         }
@@ -442,11 +460,14 @@ impl RootView {
                         .flex()
                         .gap_2()
                         .child(
-                            ui::button("push-confirm", label(command), true)
-                                .on_click(cx.listener(|this, _, _, cx| this.confirm_remote(cx))),
+                            ui::button("push-confirm", label(command), true).on_click(cx.listener(|this, _, window, cx| {
+                                window.focus(&this.focus_handle, cx);
+                                this.confirm_remote(cx)
+                            })),
                         )
                         .child(
-                            ui::button("push-cancel", label("push.cancel"), false).on_click(cx.listener(|this, _, _, cx| {
+                            ui::button("push-cancel", label("push.cancel"), false).on_click(cx.listener(|this, _, window, cx| {
+                                window.focus(&this.focus_handle, cx);
                                 this.git.remote_review = None;
                                 cx.notify();
                             })),
@@ -475,7 +496,7 @@ impl RootView {
                         this.refresh_log_action(cx);
                     }
                     if operation == Transfer::Pull {
-                        this.refresh_project(cx);
+                        this.update_project_files(cx);
                     }
                     this.git.last_write_note = Some(note);
                     cx.notify();

@@ -77,11 +77,11 @@ fn gutter(number: Option<usize>) -> impl IntoElement {
     div()
         .w(px(if ui::show_numbers() { 62. } else { 0. }))
         .overflow_hidden()
-        .bg(rgb(ui::editor().gutter))
+        .bg(rgb(ui::diff().gutter))
         .flex_none()
         .pr_2()
         .text_right()
-        .text_color(rgb(ui::editor().numbers))
+        .text_color(rgb(ui::diff().numbers))
         .child(number.map(|n| n.to_string()).unwrap_or_default())
 }
 
@@ -102,7 +102,7 @@ fn code(text: &str, bg: u32, language: &colors::Syntax) -> impl IntoElement {
         .whitespace_nowrap()
         .px_2()
         .bg(rgb(bg))
-        .child(ui::source(text.to_owned(), language))
+        .child(ui::diff_source(text.to_owned(), language))
 }
 
 pub(super) fn render_row(row: &SideRow, unified: bool, language: &colors::Syntax) -> impl IntoElement {
@@ -122,8 +122,8 @@ pub(super) fn render_row(row: &SideRow, unified: bool, language: &colors::Syntax
         .font_family(ui::editor_font())
         .font_features(ui::editor_features())
         .text_size(px(ui::editor_size()))
-        .text_color(rgb(ui::editor().fg))
-        .bg(rgb(ui::editor().bg));
+        .text_color(rgb(ui::diff().fg))
+        .bg(rgb(ui::diff().bg));
     if row.old_no.is_none() && row.new_no.is_none() {
         return line
             .px_3()
@@ -132,7 +132,7 @@ pub(super) fn render_row(row: &SideRow, unified: bool, language: &colors::Syntax
             .child(row.old_text.clone());
     }
     let line = line.child(gutter(row.old_no));
-    let background = |right| row_background(row, right, ui::editor());
+    let background = |right| row_background(row, right, ui::diff());
     if unified {
         let (marker, text) = if row.new_changed {
             ("+", &row.new_text)
@@ -253,7 +253,7 @@ impl RootView {
             .size_full()
             .min_w_0()
             .text_size(px(ui::body()))
-            .bg(rgb(ui::bg()))
+            .bg(rgb(ui::diff().bg))
             .overflow_hidden()
             .child(toolbar);
         if let Some(detail) = &self.git.detail {
@@ -295,6 +295,7 @@ impl RootView {
                 }),
             )
             .w_full()
+            .bg(rgb(ui::diff().bg))
             .track_scroll(&self.diff_scroll)
             .flex_1()
             .min_h_0(),

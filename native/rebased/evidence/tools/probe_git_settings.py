@@ -50,11 +50,15 @@ class GitOptions:
     @staticmethod
     def confirm(hwnd, out, name, scale):
         with Image.open(out / (name + ".png")) as shot:
+            target = tuple(round(v * scale) for v in (285, 755, 376, 779))
+            colors = {c: n for n, c in shot.crop(target).convert("RGB").getcolors(50000)}
+            if colors.get((38, 40, 44), 0) < 500 * scale**2:
+                raise RuntimeError("No remote target above the confirmation row")
             box = tuple(round(v * scale) for v in (43, 748, 133, 820))
             button = shot.crop(box).convert("RGB")
             points = [(x, y) for y in range(button.height) for x in range(button.width)
                       if button.getpixel((x, y)) == (56, 113, 225)]
-            if len(points) < 650*scale**2:
+            if len(points) < 650 * scale**2:
                 raise RuntimeError("No primary action in the remote review")
             x, y = (round(sum(axis) / len(points) / scale) for axis in zip(*points))
             click(hwnd, 43 + x, 748 + y)

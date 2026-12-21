@@ -1,0 +1,69 @@
+{
+  "head": "d7c0638a563e6d723aad1cdb356ddfe6956700fc",
+  "dpi": 192,
+  "client": [
+    2880,
+    1704
+  ],
+  "before": {
+    "dark": 1029116,
+    "white": 0,
+    "added": 781954,
+    "text": 674,
+    "numbers": 1856
+  },
+  "cancelled": {
+    "dark": 1029116,
+    "white": 0,
+    "added": 781954,
+    "text": 674,
+    "numbers": 1856
+  },
+  "light": {
+    "dark": 0,
+    "white": 1228580,
+    "added": 781954,
+    "text": 674,
+    "numbers": 1856
+  },
+  "unified": {
+    "dark": 0,
+    "white": 393284,
+    "added": 1619626,
+    "text": 1129,
+    "numbers": 1856
+  },
+  "split": {
+    "dark": 0,
+    "white": 1228580,
+    "added": 781954,
+    "text": 674,
+    "numbers": 1856
+  },
+  "log": {
+    "dark": 0,
+    "white": 216778,
+    "added": 161539,
+    "text": 411,
+    "numbers": 213
+  },
+  "details": {
+    "dark": 0,
+    "white": 2012760,
+    "added": 198648,
+    "text": 787,
+    "numbers": 256
+  },
+  "editor": "Darcula",
+  "theme": "Islands Light",
+  "restored": {
+    "dark": 0,
+    "white": 1228580,
+    "added": 781954,
+    "text": 674,
+    "numbers": 1856
+  },
+  "unchanged": true,
+  "fixture": "project-tabs/project-sample.manifest.json",
+  "release_sha256": "be66092c46ef2d9ff9c6bc2facdf809e54e7189ffd111cba1fe933c2294e9187"
+}

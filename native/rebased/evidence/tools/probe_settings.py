@@ -27,6 +27,13 @@ def exercise(exe, out, root, mode):
                  "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"):
         env.pop(name, None)
     repo, state, head = setup(root, env)
+    if mode == "--diff-theme":
+        with config.open("a") as stream:
+            stream.write("theme_id=Islands Dark\ncolor_scheme=Darcula\nlog_preview=true\n")
+    if mode == "--git-recovery":
+        from probe_recovery import Recovery
+        recovery = Recovery(repo, root, env)
+        recovery.prepare(config, root, state)
     if mode in ("--git-options", "--git-update"):
         from probe_git_settings import GitOptions
         git_options = GitOptions(repo,root,env)
@@ -245,6 +252,15 @@ def exercise(exe, out, root, mode):
                 click(hwnd, 138, 220, twice=True)
                 user.PostMessageW(hwnd, 0x200, 0, round(710*scale) | (round(461*scale) << 16))
                 time.sleep(0.8)
+
+            if mode == "--diff-theme":
+                from probe_diff_theme import exercise_theme
+                exercise_theme(hwnd, out, scale, frame, pick, iteration, report, settings)
+                continue
+
+            if mode == "--git-recovery":
+                recovery.exercise_recovery(out, hwnd, scale, frame, pick, iteration, report)
+                continue
 
             if mode == "--git-update":
                 git_options.update(out,hwnd,scale,frame,pick,report)
@@ -1698,7 +1714,9 @@ def exercise(exe, out, root, mode):
         if process.returncode:
             raise RuntimeError("Terminal window exited with an error")
     after = state()
-    if mode == "--git-update":
+    if mode == "--git-recovery":
+        recovery.verify_recovery(after, report)
+    elif mode == "--git-update":
         git_options.verify_update(after, report)
     elif mode in ("--files", "--assists", "--build"):
         if after[:2] != before[:2] or after[3] != before[3]:

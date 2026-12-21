@@ -162,7 +162,17 @@ impl RootView {
             })
     }
 
-    fn branch_selector(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+    fn branch_selector(&self, cx: &Context<Self>) -> gpui::AnyElement {
+        if self.git.recovery.active() {
+            return trigger("branch-recovery", tr("operation.open"))
+                .child(ui::icon("icons/vcs.svg"))
+                .child(div().max_w(px(256.)).truncate().child(self.git.recovery.title()))
+                .on_click(cx.listener(|this, _, window, cx| {
+                    window.focus(&this.focus_handle, cx);
+                    this.show_recovery(cx);
+                }))
+                .into_any_element();
+        }
         let current = self.git.branches.iter().find(|b| b.current).map(|b| b.name.clone());
         let root = cx.weak_entity();
         trigger("branch-selector", tr("branches"))
@@ -220,6 +230,7 @@ impl RootView {
                 }
                 menu
             })
+            .into_any_element()
     }
 
     pub(super) fn shell_top_bar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
