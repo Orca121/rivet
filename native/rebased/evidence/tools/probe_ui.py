@@ -22,12 +22,16 @@ def assert_theme(path, theme):
         raise RuntimeError(f"Expected {theme} background, got {sample}")
 
 
-def run(args, scenario, theme, inspect=None):
+def run(args, scenario, theme, inspect=None, *, ui_size=None):
     user = ctypes.windll.user32
     name = f"{scenario}-{theme}"
+    font = ""
+    if ui_size is not None:
+        name += f"-size-{ui_size}"
+        font = f"custom_font=true\nui_size={ui_size}\n"
     config = args.out / f"{name}.txt"
     config.write_text(
-        f"theme={theme}\nenable_indexing=false\nlog_in_editor={str(scenario != 'tool').lower()}\n",
+        f"theme={theme}\nenable_indexing=false\nlog_in_editor={str(scenario != 'tool').lower()}\n{font}",
         encoding="utf-8",
     )
     env = dict(os.environ, REBASED_CONFIG=str(config), GIT_OPTIONAL_LOCKS="0", REBASED_THEME=theme)

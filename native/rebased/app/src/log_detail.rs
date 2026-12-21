@@ -1,13 +1,10 @@
 //! The file tree and message split in the Git Log.
 use super::*;
-use gpui::{
-    component::menu::{ContextMenuExt, PopupMenuItem as Item},
-    AnyElement, ClipboardItem,
-};
+use gpui::{component::menu::PopupMenuItem as Item, AnyElement, ClipboardItem};
 use log_rows::ref_mark;
 use log_view::LogUi;
 use rebased_core::ReferenceKind;
-use ui::{message as tr, metrics as m, DropdownMenu};
+use ui::{message as tr, metrics as m, ContextMenuExt, DropdownMenu};
 
 fn all_folders(nodes: &[DetailFileNode], out: &mut HashSet<String>) {
     for node in nodes.iter().filter(|n| n.dir) {

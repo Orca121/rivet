@@ -1,17 +1,13 @@
 //! Project tool window, file previews and change diffs.
 use super::*;
 use gpui::{
-    component::{
-        menu::{ContextMenuExt, PopupMenuItem as Item},
-        scroll::Scrollbar,
-        tooltip::Tooltip,
-    },
+    component::{menu::PopupMenuItem as Item, scroll::Scrollbar},
     AnyElement, ClipboardItem,
 };
 use project_editor::{FileEditor, Leave};
 use rebased_core::project::{preview, DirectoryCache, EntryKind, Preview, ProjectTree};
 use std::collections::BTreeSet;
-use ui::{message as tr, metrics as m};
+use ui::{message as tr, metrics as m, ContextMenuExt};
 
 #[derive(Default)]
 pub(super) struct ProjectView {
@@ -591,7 +587,7 @@ impl RootView {
                 el.child(div().text_color(rgb(p.muted)).child(tr("project.link")))
             })
             .when(error.is_some(), |el| el.child(div().truncate().child(tr("project.unavailable"))))
-            .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+            .tooltip(move |window, cx| ui::row_tooltip(tip.clone(), window, cx))
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, _, window, cx| this.select_project(index, window, cx)),

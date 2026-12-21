@@ -366,7 +366,7 @@ impl RootView {
         let key = event.keystroke.key.as_str();
         let mods = event.keystroke.modifiers;
         let action = self.shortcut_action(event, cx);
-        if self.menu.is_none() && !window.context_stack().iter().any(|context| context.contains("PopupMenu")) {
+        if self.menu.is_none() && !ui::popup_open(window) {
             if action == Some("settings") && self.surface != Surface::Welcome {
                 self.open_settings("appearance", cx);
                 self.present("settings", "", cx);

@@ -1,14 +1,10 @@
 //! Changes and unversioned files share selection, scrolling and keyboard focus.
 use super::*;
 use gpui::{
-    component::{
-        menu::{ContextMenuExt, PopupMenuItem as Item},
-        scroll::Scrollbar,
-        tooltip::Tooltip,
-    },
+    component::{menu::PopupMenuItem as Item, scroll::Scrollbar, tooltip::Tooltip},
     AnyElement, ClipboardItem,
 };
-use ui::{message as tr, DropdownMenu};
+use ui::{message as tr, ContextMenuExt, DropdownMenu};
 
 pub(super) struct ChangeList {
     open: [bool; 2],
@@ -541,7 +537,7 @@ impl RootView {
                 )
             })
             .when(conflict, |el| el.child(div().text_color(rgb(p.accent)).child(tr("merge.open"))))
-            .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+            .tooltip(move |window, cx| ui::row_tooltip(tip.clone(), window, cx))
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, _, window, cx| this.focus_rows(pos, Select::Preserve, window, cx)),

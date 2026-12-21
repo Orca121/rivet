@@ -5,7 +5,7 @@
 //! depend on the original installation.
 
 mod dropdown;
-pub(crate) use dropdown::DropdownMenu;
+pub(crate) use dropdown::{ContextMenuExt, DropdownMenu};
 
 use std::borrow::Cow;
 use std::sync::{OnceLock, RwLock};
@@ -17,6 +17,18 @@ use gpui::{
     div, px, rgb, svg, App, AppContext, AssetSource, ClickEvent, Context, CursorStyle, Div, DragMoveEvent, InteractiveElement, IntoElement,
     MouseButton, MouseDownEvent, ParentElement, Render, Result, SharedString, StatefulInteractiveElement, Styled, Window,
 };
+
+pub(crate) fn popup_open(window: &Window) -> bool {
+    window.context_stack().iter().any(|context| context.contains("PopupMenu"))
+}
+
+pub(crate) fn row_tooltip(text: impl Into<gpui::component::text::Text>, window: &mut Window, cx: &mut App) -> gpui::AnyView {
+    if popup_open(window) {
+        use gpui::AppContext;
+        return cx.new(|_| gpui::EmptyView).into();
+    }
+    Tooltip::new(text).build(window, cx)
+}
 
 /// The UI font used by the original New UI.
 #[cfg(windows)]

@@ -73,7 +73,7 @@ impl Cache {
             return cell
                 .child("?")
                 .text_color(rgb(ui::muted()))
-                .tooltip(|window, cx| Tooltip::new(tr("signature.unavailable")).build(window, cx))
+                .tooltip(|window, cx| ui::row_tooltip(tr("signature.unavailable"), window, cx))
                 .into_any_element();
         };
         let label = match value {
@@ -93,7 +93,7 @@ impl Cache {
             (false, false) => "icons/signed.svg",
         };
         cell.child(gpui::img(path).size(px(16.)))
-            .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
+            .tooltip(move |window, cx| ui::row_tooltip(label.clone(), window, cx))
             .into_any_element()
     }
 }

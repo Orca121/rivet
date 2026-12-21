@@ -1,0 +1,150 @@
+{
+  "binary": "4acd5c38fd035ac29a36acab6a6feecf804543423b923ff8d83ae58af1b61f8c",
+  "light": {
+    "theme": "light",
+    "scenario": "log",
+    "head": "d7c0638a563e6d723aad1cdb356ddfe6956700fc",
+    "client": [
+      0,
+      0,
+      2880,
+      1704
+    ],
+    "dpi": 192,
+    "source": "window",
+    "exit_seconds": 0.089,
+    "text_bounds": {
+      "log": [
+        562,
+        288,
+        672,
+        306
+      ],
+      "detail": [
+        2222,
+        424,
+        2332,
+        442
+      ],
+      "branch": [
+        268,
+        360,
+        445,
+        384
+      ],
+      "commit": [
+        336,
+        338,
+        446,
+        356
+      ],
+      "project": [
+        303,
+        316,
+        382,
+        340
+      ],
+      "tab": [
+        1093,
+        145,
+        1153,
+        163
+      ],
+      "hover": [
+        575,
+        301,
+        845,
+        322
+      ]
+    },
+    "git_unchanged": true
+  },
+  "dark": {
+    "theme": "dark",
+    "scenario": "log",
+    "head": "d7c0638a563e6d723aad1cdb356ddfe6956700fc",
+    "client": [
+      0,
+      0,
+      2880,
+      1704
+    ],
+    "dpi": 192,
+    "source": "window",
+    "exit_seconds": 0.125,
+    "text_bounds": {
+      "log": [
+        562,
+        287,
+        672,
+        306
+      ],
+      "detail": [
+        2222,
+        423,
+        2332,
+        442
+      ],
+      "branch": [
+        268,
+        360,
+        445,
+        384
+      ],
+      "commit": [
+        336,
+        337,
+        446,
+        356
+      ],
+      "project": [
+        303,
+        316,
+        382,
+        340
+      ],
+      "tab": [
+        1093,
+        145,
+        1153,
+        164
+      ],
+      "hover": [
+        575,
+        301,
+        845,
+        322
+      ]
+    },
+    "git_unchanged": true
+  },
+  "large": {
+    "theme": "light",
+    "scenario": "log",
+    "head": "d7c0638a563e6d723aad1cdb356ddfe6956700fc",
+    "client": [
+      0,
+      0,
+      2880,
+      1704
+    ],
+    "dpi": 192,
+    "source": "window",
+    "exit_seconds": 0.08,
+    "git_unchanged": true,
+    "text_bounds": {
+      "log": [
+        569,
+        292,
+        715,
+        317
+      ],
+      "view": [
+        1468,
+        262,
+        1724,
+        287
+      ]
+    }
+  }
+}

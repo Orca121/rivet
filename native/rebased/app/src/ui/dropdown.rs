@@ -3,9 +3,10 @@ use gpui::{
     px, Anchor, AnyElement, App, Bounds, Context, Element, ElementId, GlobalElementId, InspectorElementId, IntoElement, LayoutId, Pixels,
     Window,
 };
+use gpui::{InteractiveElement, ParentElement, Styled};
 
 pub(crate) trait DropdownMenu: Sized {
-    fn dropdown_menu(self, build: impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static) -> Dropdown {
+    fn dropdown_menu(self, build: impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static) -> MenuScope {
         self.dropdown_menu_with_anchor(Anchor::TopLeft, build)
     }
 
@@ -13,10 +14,19 @@ pub(crate) trait DropdownMenu: Sized {
         self,
         anchor: Anchor,
         build: impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static,
-    ) -> Dropdown;
+    ) -> MenuScope;
 }
 
-pub(crate) struct Dropdown {
+pub(crate) trait ContextMenuExt: InteractiveElement + ParentElement + Styled + IntoElement + Sized + 'static {
+    #[track_caller]
+    fn context_menu(self, build: impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static) -> MenuScope {
+        MenuScope::new(gpui::component::menu::ContextMenuExt::context_menu(self, build))
+    }
+}
+
+impl<E: InteractiveElement + ParentElement + Styled + IntoElement + 'static> ContextMenuExt for E {}
+
+pub(crate) struct MenuScope {
     child: AnyElement,
     rem: Pixels,
 }
@@ -26,17 +36,22 @@ impl DropdownMenu for Button {
         self,
         anchor: Anchor,
         build: impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static,
-    ) -> Dropdown {
-        let child = gpui::component::menu::DropdownMenu::dropdown_menu_with_anchor(self, anchor, build);
+    ) -> MenuScope {
+        MenuScope::new(gpui::component::menu::DropdownMenu::dropdown_menu_with_anchor(self, anchor, build))
+    }
+}
+
+impl MenuScope {
+    fn new(child: impl IntoElement) -> Self {
         // PopupMenu uses GPUI text_sm (0.875 rem) for items, groups and submenus.
-        Dropdown {
+        Self {
             child: child.into_any_element(),
             rem: px(super::body() / 0.875),
         }
     }
 }
 
-impl Element for Dropdown {
+impl Element for MenuScope {
     type RequestLayoutState = ();
     type PrepaintState = ();
 

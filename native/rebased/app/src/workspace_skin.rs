@@ -5,7 +5,7 @@ use gpui::{
     component::dock::{DockAreaRenderer, DockContext, DragPanel, DropIndicator, TabGroupContext, TabGroupRenderer},
     AnyElement, Div, Pixels, Stateful,
 };
-use ui::{message as tr, metrics as m, DropdownMenu};
+use ui::{message as tr, metrics as m, ContextMenuExt, DropdownMenu};
 
 pub(super) struct WorkspaceSkin {
     base: Rc<DockSkin>,
@@ -112,10 +112,7 @@ struct FileDrag(usize, String);
 
 impl Tabs {
     fn file_tabs(&self, group: &TabGroupContext, panel_ix: usize, can_drag: bool, project: &project::ProjectView, cx: &App) -> AnyElement {
-        use gpui::component::{
-            menu::{ContextMenuExt, PopupMenuItem as Item},
-            tooltip::Tooltip,
-        };
+        use gpui::component::menu::PopupMenuItem as Item;
         let right = group.panels()[panel_ix].panel_name(cx) == "RivetRightFile";
         let indices: Vec<_> = project
             .tabs()
@@ -167,7 +164,7 @@ impl Tabs {
                     ui::file_type(&path.to_string_lossy()).into_any_element()
                 })
                 .child(div().max_w(px(210.)).truncate().child(label.clone()))
-                .tooltip(move |window, cx| Tooltip::new(full.clone()).build(window, cx))
+                .tooltip(move |window, cx| ui::row_tooltip(full.clone(), window, cx))
                 .child(
                     ui::action(("close-file-tab", index), "icons/close.svg", tr("close"), false)
                         .size(px(18.))

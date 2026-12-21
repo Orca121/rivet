@@ -93,7 +93,7 @@ impl LogTable {
             return base
                 .truncate()
                 .child(text.clone())
-                .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                .tooltip(move |window, cx| ui::row_tooltip(tip.clone(), window, cx))
                 .into_any_element();
         };
         let mut content = base.flex().items_center().whitespace_nowrap().overflow_hidden();
@@ -103,7 +103,7 @@ impl LogTable {
                 .id(("subject-part", start))
                 .flex_none()
                 .child(s.to_owned())
-                .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                .tooltip(move |window, cx| ui::row_tooltip(tip.clone(), window, cx))
         };
         let mut from = 0;
         for (span, url) in matches {

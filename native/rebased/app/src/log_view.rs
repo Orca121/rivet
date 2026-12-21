@@ -3,14 +3,14 @@ use super::*;
 use gpui::{
     component::{
         input::{Input, InputEvent, InputState},
-        menu::{ContextMenuExt, PopupMenu, PopupMenuItem as Item},
+        menu::{PopupMenu, PopupMenuItem as Item},
         tooltip::Tooltip,
     },
     AnyElement, Entity, Subscription,
 };
 use rebased_core::repo::LogTarget;
 use rebased_core::{LogReference, ReferenceKind};
-use ui::{message as tr, metrics as m, DropdownMenu};
+use ui::{message as tr, metrics as m, ContextMenuExt, DropdownMenu};
 
 #[derive(Default)]
 pub(super) struct PaneExtents {

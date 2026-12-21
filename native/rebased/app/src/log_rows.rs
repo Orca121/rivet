@@ -3,15 +3,11 @@ mod issues;
 mod signatures;
 use super::*;
 use gpui::{
-    component::{
-        menu::{ContextMenuExt, PopupMenuItem as Item},
-        scroll::Scrollbar,
-        tooltip::Tooltip,
-    },
+    component::{menu::PopupMenuItem as Item, scroll::Scrollbar},
     fill, AnyElement, ClipboardItem,
 };
 use rebased_core::{LogReference, ReferenceKind};
-use ui::message as tr;
+use ui::{message as tr, ContextMenuExt};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct LogDisplay {
@@ -175,7 +171,7 @@ impl LogTable {
                             .child(names),
                     )
                 })
-                .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                .tooltip(move |window, cx| ui::row_tooltip(tip.clone(), window, cx))
                 .into_any_element(),
         )
     }
@@ -253,7 +249,7 @@ impl LogTable {
                     .pr(px(8.0))
                     .truncate()
                     .child(author.clone())
-                    .tooltip(move |window, cx| Tooltip::new(author.clone()).build(window, cx)),
+                    .tooltip(move |window, cx| ui::row_tooltip(author.clone(), window, cx)),
             )
         })
         .when(self.display.columns[1], |row| {
@@ -270,7 +266,7 @@ impl LogTable {
                     .flex_none()
                     .truncate()
                     .child(date.clone())
-                    .tooltip(move |window, cx| Tooltip::new(date.clone()).build(window, cx)),
+                    .tooltip(move |window, cx| ui::row_tooltip(date.clone(), window, cx)),
             )
         })
         .when(self.display.columns[2], |row| {

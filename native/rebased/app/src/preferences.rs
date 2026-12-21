@@ -667,7 +667,7 @@ impl RootView {
     }
     pub(super) fn settings_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let Some(d) = &mut self.preferences else { return };
-        if window.context_stack().iter().any(|context| context.contains("PopupMenu")) {
+        if ui::popup_open(window) {
             return;
         }
         let key = event.keystroke.key.as_str();

@@ -2,7 +2,7 @@
 use gpui::{
     component::{
         input::{Input, InputState},
-        menu::{ContextMenuExt, PopupMenuItem},
+        menu::PopupMenuItem,
         Root,
     },
     div,
@@ -12,7 +12,7 @@ use gpui::{
 
 use crate::{
     skin,
-    ui::{self, message as tr, metrics as m},
+    ui::{self, message as tr, metrics as m, ContextMenuExt},
 };
 
 pub fn open() {
