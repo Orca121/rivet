@@ -1,4 +1,4 @@
-"""Measure the Windows project and branch labels on a disposable rivet/dev fixture."""
+"""Measure Windows toolbar and dropdown labels on a disposable rivet/dev fixture."""
 
 import argparse
 import ctypes
@@ -24,7 +24,7 @@ def bounds(image, left, right, top=19, bottom=66):
             if sum(abs(a - b) for a, b in zip(color, base)) > 220:
                 points.append((x, y))
     if not points:
-        raise RuntimeError("Missing toolbar label")
+        raise RuntimeError(f"Missing text in region {(left, right, top, bottom)}")
     xs, ys = zip(*points)
     return [min(xs), min(ys), max(xs), max(ys)]
 
@@ -52,16 +52,37 @@ def check_menus(out, theme, sample):
         raise RuntimeError("Escape did not restore the workspace")
 
 
+def check_dropdowns(out, theme, sample):
+    # Text regions and expected ink widths in physical pixels at 192 DPI.
+    labels = {
+        "filter": ((645, 720, 300, 340), 40),  # dev
+        "view": ((1570, 1790, 245, 283), 194),  # Show References
+        "tools": ((34, 180, 386, 424), 125),  # Bookmarks
+        "changes": ((340, 645, 288, 325), 270),  # Show Unversioned Files
+        "theme": ((1215, 1390, 398, 437), 138),  # Islands Dark
+    }
+    sample["dropdowns"] = {}
+    for name, (region, width) in labels.items():
+        with Image.open(out / f"log-{theme}-{name}.png") as frame:
+            area = bounds(frame.convert("RGB"), *region)
+        w, h = area[2] - area[0] + 1, area[3] - area[1] + 1
+        if abs(w - width) > 2 or not 18 <= h <= 21:
+            raise RuntimeError(f"{theme} {name} dropdown text measured {w}x{h}, expected {width}±2 x 18–21")
+        sample["dropdowns"][name] = area
+
+
 def main():
     ctypes.windll.user32.SetProcessDPIAware()
     parser = argparse.ArgumentParser()
     parser.add_argument("exe", type=Path)
     parser.add_argument("out", type=Path)
     parser.add_argument("--menus", action="store_true")
+    parser.add_argument("--dropdowns", action="store_true")
     parser.add_argument("--settle", type=float, default=5)
     parser.set_defaults(maximize=True, log_actions=False, pane_actions=False,
                         commit_actions=False, dock_actions=False)
     args = parser.parse_args()
+    args.menus |= args.dropdowns
     args.exe = args.exe.resolve()
     args.out.mkdir(parents=True, exist_ok=False)
     env = dict(os.environ, GIT_OPTIONAL_LOCKS="0", GIT_AUTHOR_DATE="2023-11-15T12:00:00Z",
@@ -94,6 +115,22 @@ def main():
                     key(hwnd, 0x1B)
                 key(hwnd, 0x1B)
             capture(hwnd, args.out / f"{name}-closed.png", pid)
+            if not args.dropdowns:
+                return
+
+            def dropdown(label, x, y):
+                click(hwnd, x, y)
+                capture(hwnd, args.out / f"{name}-{label}.png", pid)
+                key(hwnd, 0x1B)
+
+            dropdown("filter", 325, 99)
+            dropdown("view", 947, 99)
+            dropdown("tools", 20, 145)
+            click(hwnd, 20, 60)
+            dropdown("changes", 165, 100)
+            click(hwnd, 1275, 22)
+            dropdown("theme", 741, 178)
+            key(hwnd, 0x1B)
 
         for theme in ("light", "dark"):
             sample = run(args, "log", theme, menus if args.menus else None)
@@ -106,6 +143,8 @@ def main():
             sample["branch"] = bounds(image, 578, 630)
             if args.menus:
                 check_menus(args.out, theme, sample)
+                if args.dropdowns:
+                    check_dropdowns(args.out, theme, sample)
                 if git("branch", "--show-current") != "dev" or git("rev-parse", "HEAD") != head or git("status", "--porcelain"):
                     raise RuntimeError("Opening a selector modified the repository")
                 sample.update(submenu_opened=True, escape_restored=True, git_unchanged=True)

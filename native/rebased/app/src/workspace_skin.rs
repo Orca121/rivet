@@ -5,7 +5,7 @@ use gpui::{
     component::dock::{DockAreaRenderer, DockContext, DragPanel, DropIndicator, TabGroupContext, TabGroupRenderer},
     AnyElement, Div, Pixels, Stateful,
 };
-use ui::{message as tr, metrics as m};
+use ui::{message as tr, metrics as m, DropdownMenu};
 
 pub(super) struct WorkspaceSkin {
     base: Rc<DockSkin>,
@@ -113,7 +113,7 @@ struct FileDrag(usize, String);
 impl Tabs {
     fn file_tabs(&self, group: &TabGroupContext, panel_ix: usize, can_drag: bool, project: &project::ProjectView, cx: &App) -> AnyElement {
         use gpui::component::{
-            menu::{ContextMenuExt, DropdownMenu, PopupMenuItem as Item},
+            menu::{ContextMenuExt, PopupMenuItem as Item},
             tooltip::Tooltip,
         };
         let right = group.panels()[panel_ix].panel_name(cx) == "RivetRightFile";
@@ -515,7 +515,7 @@ impl TabGroupRenderer for Tabs {
             .w(px(ui::log_row()))
             .px_0()
             .child(ui::icon("icons/moreVertical.svg"));
-        use gpui::component::menu::{DropdownMenu, PopupMenuItem as Item};
+        use gpui::component::menu::PopupMenuItem as Item;
         bar = bar.child(more.dropdown_menu_with_anchor(gpui::Anchor::TopRight, move |menu, _, _| {
             let full = zoom.clone();
             let owner = owner.clone();

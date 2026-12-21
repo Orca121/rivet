@@ -550,6 +550,8 @@ impl RootView {
                 trigger = trigger.child(
                     div()
                         .flex()
+                        .font_family(ui::font())
+                        .text_size(px(ui::body()))
                         .child(div().when(underline, |e| e.underline()).child(initial))
                         .child(rest),
                 );

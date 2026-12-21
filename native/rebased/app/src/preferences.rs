@@ -14,7 +14,7 @@ mod shortcuts;
 mod typography;
 use super::*;
 use rebased_core::settings::{MainMenu, ReviewState};
-use ui::metrics as m;
+use ui::{metrics as m, DropdownMenu};
 
 fn review_name(state: ReviewState) -> &'static str {
     tr(match state {
@@ -42,7 +42,7 @@ fn menu_name(mode: MainMenu) -> &'static str {
 use gpui::{
     component::{
         input::{Input, InputEvent, InputState},
-        menu::{DropdownMenu, PopupMenuItem as Item},
+        menu::PopupMenuItem as Item,
         scroll::Scrollbar,
     },
     AnyElement, Div, Entity, FontWeight, Subscription,

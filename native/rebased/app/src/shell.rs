@@ -3,13 +3,40 @@ use super::*;
 use gpui::{
     component::{
         button::{Button, ButtonVariants},
-        menu::{DropdownMenu, PopupMenu, PopupMenuItem as Item},
+        menu::{PopupMenu, PopupMenuItem as Item},
     },
     linear_color_stop, linear_gradient, Anchor, ElementId, IntoElement,
 };
-use ui::{message as tr, metrics as m};
-mod selector_menu;
-use selector_menu::SelectorMenu;
+use ui::{message as tr, metrics as m, DropdownMenu};
+
+fn recent_project(path: &Path) -> Item {
+    let full = path.display().to_string();
+    let label = path
+        .file_name()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| full.clone());
+    let detail = full.clone();
+    Item::element(move |_, _| {
+        div()
+            .flex()
+            .flex_col()
+            .min_w_0()
+            .max_w(px(340.))
+            .py(px(4.))
+            .font_family(ui::font())
+            .child(div().truncate().text_size(px(ui::body())).child(label.clone()))
+            .when(detail != label, |row| {
+                row.child(
+                    div()
+                        .truncate()
+                        .text_size(px(ui::small()))
+                        .text_color(rgb(ui::muted()))
+                        .child(detail.clone()),
+                )
+            })
+    })
+    .accessibility_label(full)
+}
 
 pub(super) fn project_initials(name: &str) -> String {
     let mut parts = name.split(|c: char| !c.is_alphanumeric()).filter(|s| !s.is_empty());
@@ -165,16 +192,12 @@ impl RootView {
                 for path in recent.iter().take(15) {
                     let open = path.clone();
                     let owner = root.clone();
-                    menu = menu.item(
-                        selector_menu::recent_project(path)
-                            .checked(*path == selected)
-                            .on_click(move |_, window, cx| {
-                                let _ = owner.update(cx, |this, cx| {
-                                    this.request_project(open.clone(), cx);
-                                    window.focus(&this.focus_handle, cx);
-                                });
-                            }),
-                    );
+                    menu = menu.item(recent_project(path).checked(*path == selected).on_click(move |_, window, cx| {
+                        let _ = owner.update(cx, |this, cx| {
+                            this.request_project(open.clone(), cx);
+                            window.focus(&this.focus_handle, cx);
+                        });
+                    }));
                 }
                 menu
             })
@@ -273,7 +296,7 @@ impl RootView {
             .child(div().w(px(m::STRIPE)).flex().justify_center().child(ui::logo(16.0)))
             .when(mode != MainMenu::Separate, |row| row.child(self.menu_bar(mode, window, cx)))
             .child(div().w(px(9.0)))
-            .child(SelectorMenu::new(self.project_selector(cx)))
+            .child(self.project_selector(cx))
             .when(self.settings.preferences.show_toolbars, |row| {
                 row.child(div().w(px(6.0)))
                     .child(
@@ -287,7 +310,7 @@ impl RootView {
                             .on_click(cx.listener(|this, _, _, cx| this.review_push(cx))),
                     )
                     .child(div().w(px(8.0)))
-                    .child(SelectorMenu::new(self.branch_selector(cx)))
+                    .child(self.branch_selector(cx))
             })
             .child(div().flex_1().h_full().when(cfg!(target_os = "windows"), |el| {
                 el.window_control_area(gpui::WindowControlArea::Drag)

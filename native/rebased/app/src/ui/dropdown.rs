@@ -1,51 +1,42 @@
-use super::*;
-use gpui::{AnyElement, Element, GlobalElementId, InspectorElementId, LayoutId, Pixels};
+use gpui::component::{button::Button, menu::PopupMenu};
+use gpui::{
+    px, Anchor, AnyElement, App, Bounds, Context, Element, ElementId, GlobalElementId, InspectorElementId, IntoElement, LayoutId, Pixels,
+    Window,
+};
 
-pub(super) fn recent_project(path: &Path) -> Item {
-    let full = path.display().to_string();
-    let label = path
-        .file_name()
-        .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_else(|| full.clone());
-    let detail = full.clone();
-    Item::element(move |_, _| {
-        div()
-            .flex()
-            .flex_col()
-            .min_w_0()
-            .max_w(px(340.))
-            .py(px(4.))
-            .font_family(ui::font())
-            .child(div().truncate().text_size(px(ui::body())).child(label.clone()))
-            .when(detail != label, |row| {
-                row.child(
-                    div()
-                        .truncate()
-                        .text_size(px(ui::small()))
-                        .text_color(rgb(ui::muted()))
-                        .child(detail.clone()),
-                )
-            })
-    })
-    .accessibility_label(full)
+pub(crate) trait DropdownMenu: Sized {
+    fn dropdown_menu(self, build: impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static) -> Dropdown {
+        self.dropdown_menu_with_anchor(Anchor::TopLeft, build)
+    }
+
+    fn dropdown_menu_with_anchor(
+        self,
+        anchor: Anchor,
+        build: impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static,
+    ) -> Dropdown;
 }
 
-pub(super) struct SelectorMenu {
+pub(crate) struct Dropdown {
     child: AnyElement,
     rem: Pixels,
 }
 
-impl SelectorMenu {
-    pub(super) fn new(child: impl IntoElement) -> Self {
+impl DropdownMenu for Button {
+    fn dropdown_menu_with_anchor(
+        self,
+        anchor: Anchor,
+        build: impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static,
+    ) -> Dropdown {
+        let child = gpui::component::menu::DropdownMenu::dropdown_menu_with_anchor(self, anchor, build);
         // PopupMenu uses GPUI text_sm (0.875 rem) for items, groups and submenus.
-        Self {
+        Dropdown {
             child: child.into_any_element(),
-            rem: px(ui::body() / 0.875),
+            rem: px(super::body() / 0.875),
         }
     }
 }
 
-impl Element for SelectorMenu {
+impl Element for Dropdown {
     type RequestLayoutState = ();
     type PrepaintState = ();
 

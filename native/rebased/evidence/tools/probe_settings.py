@@ -799,7 +799,7 @@ def exercise(exe, out, root, mode):
                 frame("summary-restored")
                 divider("summary-restored", y, False)
                 report.update(detail_drag=left-x, summary_drag=top-y, settings_history=True)
-                for label, menu_y in [("bottom", 223), ("right", 244)]:
+                for label, menu_y in [("bottom", 235), ("right", 259)]:
                     click(hwnd, 1061, 102)
                     frame("view-" + label)
                     click(hwnd, 942, menu_y)

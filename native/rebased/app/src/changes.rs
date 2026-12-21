@@ -2,13 +2,13 @@
 use super::*;
 use gpui::{
     component::{
-        menu::{ContextMenuExt, DropdownMenu, PopupMenuItem as Item},
+        menu::{ContextMenuExt, PopupMenuItem as Item},
         scroll::Scrollbar,
         tooltip::Tooltip,
     },
     AnyElement, ClipboardItem,
 };
-use ui::message as tr;
+use ui::{message as tr, DropdownMenu};
 
 pub(super) struct ChangeList {
     open: [bool; 2],

@@ -7,7 +7,7 @@ use gpui::{
 use log_rows::ref_mark;
 use log_view::LogUi;
 use rebased_core::ReferenceKind;
-use ui::{message as tr, metrics as m};
+use ui::{message as tr, metrics as m, DropdownMenu};
 
 fn all_folders(nodes: &[DetailFileNode], out: &mut HashSet<String>) {
     for node in nodes.iter().filter(|n| n.dir) {
@@ -100,7 +100,6 @@ impl RootView {
     }
 
     fn detail_menu(&self, ui: &LogUi, cx: &Context<Self>) -> AnyElement {
-        use gpui::component::menu::DropdownMenu;
         let tree = ui.tree;
         let owner = cx.weak_entity();
         shell::trigger("log-file-view", tr("view.options"))
@@ -138,7 +137,6 @@ impl RootView {
     }
 
     fn parent_picker(&self, cx: &Context<Self>) -> Option<AnyElement> {
-        use gpui::component::menu::DropdownMenu;
         let detail = self.git.detail.as_ref()?;
         if self.git.selected_commits.len() != 1 || !self.settings.preferences.log_merge_parents || detail.parents.len() < 2 {
             return None;

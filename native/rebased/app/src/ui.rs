@@ -4,6 +4,9 @@
 //! IntelliJ Community icon set. They are embedded so the release does not
 //! depend on the original installation.
 
+mod dropdown;
+pub(crate) use dropdown::DropdownMenu;
+
 use std::borrow::Cow;
 use std::sync::{OnceLock, RwLock};
 

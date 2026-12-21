@@ -1,0 +1,150 @@
+{
+  "binary": "f06acdb6cf3eea1400e14337ddbc2765c4da3c794ee55300912261bab2ff7d1a",
+  "git": "git version 2.56.1.windows.1",
+  "light": {
+    "theme": "light",
+    "scenario": "log",
+    "head": "0554b52a88d72d5e3f5ba7b8ef4339f5d7cdf141",
+    "client": [
+      0,
+      0,
+      2880,
+      1704
+    ],
+    "dpi": 192,
+    "source": "window",
+    "exit_seconds": 0.157,
+    "project": [
+      240,
+      31,
+      287,
+      49
+    ],
+    "branch": [
+      583,
+      31,
+      622,
+      49
+    ],
+    "project_menu": [
+      225,
+      204,
+      272,
+      222
+    ],
+    "branch_menu": [
+      548,
+      247,
+      587,
+      265
+    ],
+    "submenu_opened": true,
+    "escape_restored": true,
+    "git_unchanged": true,
+    "dropdowns": {
+      "filter": [
+        654,
+        311,
+        693,
+        329
+      ],
+      "view": [
+        1579,
+        254,
+        1772,
+        272
+      ],
+      "tools": [
+        39,
+        394,
+        163,
+        412
+      ],
+      "changes": [
+        354,
+        298,
+        623,
+        316
+      ],
+      "theme": [
+        1223,
+        406,
+        1360,
+        424
+      ]
+    }
+  },
+  "dark": {
+    "theme": "dark",
+    "scenario": "log",
+    "head": "0554b52a88d72d5e3f5ba7b8ef4339f5d7cdf141",
+    "client": [
+      0,
+      0,
+      2880,
+      1704
+    ],
+    "dpi": 192,
+    "source": "window",
+    "exit_seconds": 0.208,
+    "project": [
+      240,
+      31,
+      287,
+      49
+    ],
+    "branch": [
+      583,
+      31,
+      622,
+      49
+    ],
+    "project_menu": [
+      225,
+      204,
+      272,
+      223
+    ],
+    "branch_menu": [
+      548,
+      247,
+      587,
+      266
+    ],
+    "submenu_opened": true,
+    "escape_restored": true,
+    "git_unchanged": true,
+    "dropdowns": {
+      "filter": [
+        654,
+        311,
+        693,
+        330
+      ],
+      "view": [
+        1579,
+        253,
+        1772,
+        273
+      ],
+      "tools": [
+        39,
+        394,
+        163,
+        412
+      ],
+      "changes": [
+        354,
+        298,
+        623,
+        317
+      ],
+      "theme": [
+        1223,
+        406,
+        1360,
+        424
+      ]
+    }
+  }
+}
