@@ -352,12 +352,9 @@ impl RootView {
             );
         if let Some(editor) = &self.commit_editor {
             field = field.child(
-                Textarea::new(&editor.state)
+                ui::editor_text(Textarea::new(&editor.state))
                     .aria_label(label("message"))
                     .h(px(self.message_height))
-                    .font_family(ui::editor_font())
-                    .font_features(ui::editor_features())
-                    .text_size(px(ui::editor_size()))
                     .bg(rgb(ui::panel())),
             );
         }

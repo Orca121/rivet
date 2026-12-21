@@ -485,15 +485,11 @@ impl RootView {
             .with_gap(px(12.))
             .with_line_number_color(rgb(e.numbers).into())
             .with_active_line_number_color(rgb(e.active_number).into());
-        let view = Editor::new(&editor.field)
+        let view = ui::editor_text(Editor::new(&editor.field))
             .appearance(false)
             .bordered(false)
             .aria_label(tr("project.editor"))
             .gutter_style(gutter)
-            .font_family(ui::editor_font())
-            .font_features(ui::editor_features())
-            .text_size(px(ui::editor_size()))
-            .line_height(px(ui::editor_height()))
             .bg(rgb(e.bg))
             .text_color(rgb(e.fg))
             .h(gpui::relative(1.));

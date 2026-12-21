@@ -376,18 +376,14 @@ impl Dialog {
 
     fn attribute_preview(&self, items: &[Attribute], cx: &App) -> Div {
         let e = ui::editor();
-        let mut preview = column()
+        let mut preview = ui::editor_text(column())
             .w_full()
             .border_1()
             .border_color(rgb(ui::border()))
             .py(px(7.))
             .overflow_hidden()
             .bg(rgb(e.bg))
-            .text_color(rgb(e.fg))
-            .font_family(ui::editor_font())
-            .font_features(ui::editor_features())
-            .text_size(px(ui::editor_size()))
-            .line_height(px(ui::editor_height()));
+            .text_color(rgb(e.fg));
         match self.page {
             "images" => preview.bg(rgb(ui::image_colors().background)).child(project::image_view::sample()),
             "consoleColors" => {

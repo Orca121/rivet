@@ -1432,16 +1432,13 @@ impl Dialog {
     fn preview(&self) -> Div {
         let e = ui::editor();
         let opts = &self.draft.preferences;
-        let mut preview = column()
+        let mut preview = ui::editor_text(column())
             .w_full()
             .py_2()
             .border_1()
             .border_color(rgb(ui::border()))
             .bg(rgb(e.bg))
             .text_color(rgb(e.fg))
-            .font_family(ui::editor_font())
-            .font_features(ui::editor_features())
-            .text_size(px(ui::editor_size()))
             .overflow_hidden();
         let sample = vec![
             tr("sampleComment").to_owned(),

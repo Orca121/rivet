@@ -112,16 +112,12 @@ pub(super) fn render_row(row: &SideRow, unified: bool, language: &colors::Syntax
     } else {
         language
     };
-    let line = div()
+    let line = ui::editor_text(div())
         .flex()
         .w_full()
         .h(px(ui::editor_height()))
-        .line_height(px(ui::editor_height()))
         .items_center()
         .overflow_hidden()
-        .font_family(ui::editor_font())
-        .font_features(ui::editor_features())
-        .text_size(px(ui::editor_size()))
         .text_color(rgb(ui::diff().fg))
         .bg(rgb(ui::diff().bg));
     if row.old_no.is_none() && row.new_no.is_none() {

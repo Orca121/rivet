@@ -1,0 +1,32 @@
+{
+  "theme": "light",
+  "dpi": 192,
+  "client": [
+    2880,
+    1704
+  ],
+  "head": "46973e1cd21ee73b886df6332830909458666abf",
+  "git": "git version 2.56.1.windows.1",
+  "binary": "f63b1ba80baaab9c50b127cf05422e7ea90a5f15a761d45f1aa1edbfe0ce8e51",
+  "original_sha256": "4911af70f09d50a79b19767b3891ef77fc691c69c19e735cf876d1273611322c",
+  "result": "same sample\nsame sample\nsame sample\n[layout]\nview = editor\nzoom = 100\n",
+  "cancel_preserved_stages": true,
+  "worktree_and_index_match_topic": true,
+  "head_unchanged": true,
+  "editor_size": 18,
+  "line_spacing": 1.5,
+  "line_pitch": [
+    [
+      36.0,
+      36.0
+    ],
+    [
+      36.0,
+      36.0
+    ],
+    [
+      36.0,
+      36.0
+    ]
+  ]
+}

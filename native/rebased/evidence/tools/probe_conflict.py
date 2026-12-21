@@ -16,11 +16,33 @@ from probe_workspace import click, key
 from PIL import Image, ImageChops
 
 
-def exercise(exe, out, theme, root):
+def measure_panes(path, dpi):
+    scale = dpi / 96
+    with Image.open(path) as frame:
+        image = frame.convert("L")
+    pitches = []
+    for i in range(3):
+        x = image.width * i // 3 + round(30 * scale)
+        area = image.crop((x, round(125 * scale), x + round(155 * scale), round(320 * scale)))
+        background = area.getpixel((area.width - 1, area.height - 1))
+        pixels = area.load()
+        rows = [y for y in range(area.height)
+                if sum(abs(pixels[x, y] - background) > 55 for x in range(area.width)) > 5]
+        starts = [y for j, y in enumerate(rows) if not j or y - rows[j - 1] > 5 * scale]
+        if len(starts) < 3:
+            raise RuntimeError(f"Cannot locate the three sample lines in pane {i}: {starts}")
+        pitches.append([round((b - a) / scale, 1) for a, b in zip(starts[:2], starts[1:3])])
+    return pitches
+
+
+def exercise(exe, out, theme, root, typography=False):
     repo = root / "merge-review"
     repo.mkdir()
     config = root / "settings.txt"
-    config.write_text(f"theme={theme}\nenable_indexing=false\n")
+    settings = f"theme={theme}\nenable_indexing=false\n"
+    if typography:
+        settings += "editor_font=JetBrains Mono\neditor_size=18\nline_spacing=15\n"
+    config.write_text(settings)
     env = dict(os.environ, REBASED_CONFIG=str(config), REBASED_START="status", REBASED_THEME=theme,
                GIT_OPTIONAL_LOCKS="0", GIT_AUTHOR_DATE="2023-11-15T12:00:00Z", GIT_COMMITTER_DATE="2023-11-15T12:00:00Z")
     for name in ("REBASED_TERMINAL_COMMAND", "REBASED_PANIC_ON_START", "REBASED_REPO",
@@ -41,7 +63,8 @@ def exercise(exe, out, theme, root):
     path = repo / "settings.txt"
 
     def revise(value):
-        path.write_bytes(f"[layout]\nview = {value}\nzoom = 100\n".encode())
+        sample = "same sample\n" * 3 if typography else ""
+        path.write_bytes(f"{sample}[layout]\nview = {value}\nzoom = 100\n".encode())
         git("add", "settings.txt")
         git("commit", "-m", value)
 
@@ -75,9 +98,31 @@ def exercise(exe, out, theme, root):
         width, height = rect.right * 96 / dpi, rect.bottom * 96 / dpi
 
         def record(label):
-            if window_for(process.pid) != hwnd:
-                raise RuntimeError("Window changed")
-            capture(hwnd, out / (label + ".png"), process.pid)
+            path = out / (label + ".png")
+            for attempt in range(3):
+                if window_for(process.pid) != hwnd:
+                    raise RuntimeError("Window changed")
+                try:
+                    capture(hwnd, path, process.pid)
+                    return path
+                except (subprocess.CalledProcessError, subprocess.TimeoutExpired, RuntimeError) as error:
+                    if attempt == 2 or (isinstance(error, RuntimeError) and str(error) != "Invalid capture"):
+                        raise
+                    time.sleep(0.5)
+
+        def open_editor():
+            scale = dpi / 96
+            bounds = tuple(round(v * scale) for v in (45, height - 112, 200, height - 35))
+            for _ in range(15):
+                with Image.open(record("workspace")) as shot:
+                    counts = shot.crop(bounds).convert("RGB").getcolors(1000000)
+                    blue = sum(n for n, (r, g, b) in counts if b - r > 100 and b - g > 65)
+                    if blue > 650 * scale**2:
+                        click(hwnd, 110, height - 56)
+                        time.sleep(1)
+                        return
+                time.sleep(0.4)
+            raise RuntimeError("Resolve Conflicts button did not appear")
 
         def check_result_change(before, after):
             region = (rect.right // 3 + round(24 * dpi / 96), round(135 * dpi / 96),
@@ -87,9 +132,14 @@ def exercise(exe, out, theme, root):
                 if sum(delta.histogram()[20:]) < 250:
                     raise RuntimeError(f"Result editor did not change after {after}")
 
-        click(hwnd, 130, 159)
-        time.sleep(1)
+        open_editor()
         record("conflict")
+        metrics = {}
+        if typography:
+            pitches = measure_panes(out / "conflict.png", dpi)
+            if any(abs(step - 36) > 1 for pane in pitches for step in pane):
+                raise RuntimeError(f"Expected 36 logical pixels in all three panes, got {pitches}")
+            metrics = dict(editor_size=18, line_spacing=1.5, line_pitch=pitches)
         click(hwnd, 95, height - 58)
         record("left")
         check_result_change("conflict", "left")
@@ -99,8 +149,7 @@ def exercise(exe, out, theme, root):
         check_result_change("left", "cancelled")
         if path.read_bytes() != original or git("ls-files", "-u") != stages:
             raise RuntimeError("Cancel changed the file or index")
-        click(hwnd, 130, 159)
-        time.sleep(1)
+        open_editor()
         click(hwnd, 211, height - 58)
         record("right")
         check_result_change("conflict", "right")
@@ -120,7 +169,7 @@ def exercise(exe, out, theme, root):
         return dict(theme=theme, dpi=dpi, client=[rect.right, rect.bottom], head=head.decode().strip(),
                     git=git("--version").decode().strip(), binary=hashlib.sha256(exe.read_bytes()).hexdigest(),
                     original_sha256=hashlib.sha256(original).hexdigest(), result=expected.decode(),
-                    cancel_preserved_stages=True, worktree_and_index_match_topic=True, head_unchanged=True)
+                    cancel_preserved_stages=True, worktree_and_index_match_topic=True, head_unchanged=True, **metrics)
     finally:
         if hwnd and window_for(process.pid) == hwnd:
             user.PostMessageW(hwnd, 0x10, 0, 0)
@@ -139,6 +188,6 @@ if __name__ == "__main__":
     output = Path(sys.argv[2]).resolve()
     output.mkdir(parents=True, exist_ok=False)
     with TemporaryDirectory() as folder:
-        report = exercise(Path(sys.argv[1]).resolve(), output, sys.argv[3], Path(folder))
+        report = exercise(Path(sys.argv[1]).resolve(), output, sys.argv[3], Path(folder), "--typography" in sys.argv[4:])
     (output / "manifest.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8", newline="\n")
     print(report)

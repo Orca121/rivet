@@ -209,6 +209,16 @@ pub fn log_row() -> f32 {
 pub fn editor_font() -> SharedString {
     STYLE.with_borrow(|s| s.editor_face.family.clone().into())
 }
+pub fn editor_text<T: Styled>(element: T) -> T {
+    STYLE.with_borrow(|style| {
+        let face = &style.editor_face;
+        element
+            .font_family(face.family.clone())
+            .font_features(font_features(face.ligatures))
+            .text_size(px(face.size as f32))
+            .line_height(px(line_height(face)))
+    })
+}
 pub fn fixed_font(name: &str, cx: &gpui::App) -> bool {
     let system = cx.text_system();
     let id = system.resolve_font(&gpui::font(name.to_owned()));
@@ -228,9 +238,6 @@ pub fn font_features(ligatures: bool) -> gpui::FontFeatures {
     static FEATURES: LazyLock<[gpui::FontFeatures; 2]> =
         LazyLock::new(|| [0, 1].map(|v| gpui::FontFeatures(Arc::new(vec![("calt".into(), v), ("liga".into(), v)]))));
     FEATURES[usize::from(ligatures)].clone()
-}
-pub fn editor_features() -> gpui::FontFeatures {
-    STYLE.with_borrow(|s| font_features(s.editor_face.ligatures))
 }
 pub fn editor_size() -> f32 {
     STYLE.with_borrow(|s| s.editor_face.size as f32)
@@ -795,6 +802,28 @@ pub fn horizontal_splitter(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn m0_editor_text_uses_the_editor_face_independently_of_the_shell() {
+        let mut settings = rebased_core::Settings::default();
+        let options = &mut settings.preferences;
+        options.custom_font = true;
+        options.ui_size = 12;
+        options.editor_font = "Consolas".into();
+        options.editor_size = 18;
+        options.line_spacing = 15;
+        options.ligatures = false;
+        let previous = STYLE.with(|style| style.replace(crate::colors::Style::resolve(&settings, false)));
+        let mut sample = editor_text(div());
+        let shell = body();
+        set_style(previous);
+        let text = sample.text_style();
+        assert_eq!(shell, 12.);
+        assert_eq!(text.font_family.as_deref(), Some("Consolas"));
+        assert_eq!(text.font_size, Some(px(18.).into()));
+        assert_eq!(text.line_height, Some(px(36.).into()));
+        assert_eq!(text.font_features, Some(font_features(false)));
+    }
 
     #[test]
     fn m5_native_metrics_match_the_windows_design() {

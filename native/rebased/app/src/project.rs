@@ -908,16 +908,13 @@ impl RootView {
                             .map(|i| {
                                 let line = file.line(i);
                                 let text = ui::source(line.chars().take(4096).collect::<String>(), &language);
-                                div()
+                                ui::editor_text(div())
                                     .id(("project-line", i))
                                     .w_full()
                                     .flex()
                                     .items_center()
                                     .h(px(ui::editor_height()))
                                     .whitespace_nowrap()
-                                    .font_family(ui::editor_font())
-                                    .font_features(ui::editor_features())
-                                    .text_size(px(ui::editor_size()))
                                     .text_color(rgb(e.fg))
                                     .when(i == tab.line && ui::highlight_line(), |el| el.bg(rgb(e.current)))
                                     .when(ui::show_numbers(), |el| {

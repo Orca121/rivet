@@ -124,6 +124,7 @@ impl RootView {
                 .child(cancel);
         };
         let unresolved = ConflictFile::has_markers(&editor.result.read(cx).value());
+        let colors = ui::diff();
         let mut columns = div().flex().flex_1().min_h_0().gap_1();
         let (left, right) = if editor.rebasing {
             ("operation.replayed", "operation.onto")
@@ -151,11 +152,11 @@ impl RootView {
                     )
                     .child(
                         div().flex_1().min_h_0().child(
-                            Textarea::new(state)
+                            ui::editor_text(Textarea::new(state))
                                 .aria_label(tr(title))
                                 .readonly(readonly)
-                                .font_family(ui::FONT_MONO)
-                                .text_size(px(ui::body()))
+                                .bg(rgb(colors.bg))
+                                .text_color(rgb(colors.fg))
                                 .h(gpui::relative(1.)),
                         ),
                     ),

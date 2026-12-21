@@ -336,12 +336,8 @@ fn write_diff_row(line: &DiffLine, selected: bool, cursor: bool) -> gpui::Div {
     } else {
         bg
     };
-    div()
+    ui::editor_text(div())
         .px_2()
-        .font_family(ui::editor_font())
-        .font_features(ui::editor_features())
-        .text_size(px(ui::editor_size()))
-        .line_height(px(ui::editor_height()))
         .text_color(rgb(palette.fg))
         .bg(rgb(background))
         .child(format!("{sign}{text}"))
@@ -5522,14 +5518,13 @@ impl RootView {
                     .child(title),
             )
             .child(
-                div()
+                ui::editor_text(div())
                     .flex()
                     .flex_col()
                     .flex_1()
                     .p_2()
-                    .gap_1()
-                    .font_family(ui::FONT_MONO)
-                    .text_xs()
+                    .bg(rgb(ui::diff().bg))
+                    .text_color(rgb(ui::diff().fg))
                     .children(lines.iter().map(|line| div().child(line.clone()))),
             )
     }
@@ -5554,11 +5549,10 @@ impl RootView {
                 MergeHunk::Resolved(lines) => {
                     for line in lines {
                         rows.push(
-                            div()
+                            ui::editor_text(div())
                                 .px_2()
-                                .text_xs()
-                                .font_family(ui::FONT_MONO)
-                                .text_color(rgb(ui::fg()))
+                                .bg(rgb(ui::diff().bg))
+                                .text_color(rgb(ui::diff().fg))
                                 .child(line.clone()),
                         );
                     }
@@ -5585,7 +5579,7 @@ impl RootView {
                             .p_2()
                             .gap_2()
                             .border_1()
-                            .border_color(rgb(0xcca700))
+                            .border_color(rgb(ui::palette().outline))
                             .child(div().text_xs().text_color(rgb(ui::fg())).child(format!("Conflict #{i} — {chosen}")))
                             .child(
                                 div()
@@ -5594,9 +5588,9 @@ impl RootView {
                                     .flex_1()
                                     .min_h(px(120.0))
                                     .gap_2()
-                                    .child(Self::merge_column("Local (ours)", ours, 0x569cd6))
-                                    .child(Self::merge_column("Result", &result, 0x6a9955))
-                                    .child(Self::merge_column("Remote (theirs)", theirs, 0xcc7832)),
+                                    .child(Self::merge_column("Local (ours)", ours, ui::muted()))
+                                    .child(Self::merge_column("Result", &result, ui::accent()))
+                                    .child(Self::merge_column("Remote (theirs)", theirs, ui::muted())),
                             )
                             .child(
                                 div()
@@ -5641,22 +5635,36 @@ impl RootView {
                             .child(format!("10 MB file editor — {bytes} bytes, {count} lines (virtualized)")),
                     )
                     .child(
-                        div().flex_1().border_1().border_color(rgb(ui::border())).child(
-                            uniform_list(
-                                "editor-virtual-list",
-                                count,
-                                cx.processor(move |this, range: std::ops::Range<usize>, _, _| {
-                                    let start = range.start;
-                                    let lines = this.editor.as_ref().map(|f| f.lines(start, range.len())).unwrap_or_default();
-                                    lines
-                                        .into_iter()
-                                        .enumerate()
-                                        .map(|(k, line)| div().id(start + k).px_2().text_xs().child(line))
-                                        .collect::<Vec<_>>()
-                                }),
-                            )
-                            .h_full(),
-                        ),
+                        ui::editor_text(div())
+                            .flex_1()
+                            .min_h_0()
+                            .bg(rgb(ui::editor().bg))
+                            .text_color(rgb(ui::editor().fg))
+                            .border_1()
+                            .border_color(rgb(ui::border()))
+                            .child(
+                                uniform_list(
+                                    "editor-virtual-list",
+                                    count,
+                                    cx.processor(move |this, range: std::ops::Range<usize>, _, _| {
+                                        let start = range.start;
+                                        let lines = this.editor.as_ref().map(|f| f.lines(start, range.len())).unwrap_or_default();
+                                        lines
+                                            .into_iter()
+                                            .enumerate()
+                                            .map(|(k, line)| {
+                                                div()
+                                                    .id(start + k)
+                                                    .px_2()
+                                                    .h(px(ui::editor_height()))
+                                                    .whitespace_nowrap()
+                                                    .child(line)
+                                            })
+                                            .collect::<Vec<_>>()
+                                    }),
+                                )
+                                .h_full(),
+                            ),
                     )
             }
             None => div().text_sm().child("Could not create the 10 MB sample file"),
