@@ -28,3 +28,25 @@ The application tests passed 128 cases and skipped four. Formatting passed.
 
 These measurements do not identify the original font file or establish full toolbar parity.
 The original screenshot uses a different header background and project icon. Other DPI settings remain untested.
+
+## Expanded selectors
+
+GPUI Kit 0.13 uses 0.875 rem for menu text. The two selectors now set a local rem size for their content.
+The project list puts the name above the path. Each item keeps the full path as its accessible label.
+The toolbar measurements stayed unchanged.
+
+Run the command above with a new output directory and append `--menus --settle 12`.
+One earlier run found an unresponsive window after five seconds. The cause is unknown.
+The [menu manifest](../screenshots/native-ui/selector-menus/toolbar.json) records both themes at 192 DPI.
+The project and branch names measured 48 and 40 physical pixels wide in both locations.
+The toolbar text measured 19 pixels high. The menu text measured 19 pixels in light mode and 20 in dark mode.
+The test allows one pixel of variation in each dimension.
+
+| Theme | Project | Branch | Actions |
+|---|---|---|---|
+| Light | [Projects](../screenshots/native-ui/selector-menus/log-light-project.png) | [Branches](../screenshots/native-ui/selector-menus/log-light-branch.png) | [Submenu](../screenshots/native-ui/selector-menus/log-light-submenu.png) |
+| Dark | [Projects](../screenshots/native-ui/selector-menus/log-dark-project.png) | [Branches](../screenshots/native-ui/selector-menus/log-dark-branch.png) | [Submenu](../screenshots/native-ui/selector-menus/log-dark-submenu.png) |
+
+The probe sent Up and Right to enter the branch submenu. Escape restored the sampled workspace region.
+Git reported the same branch, HEAD and clean status. The application tests passed 128 cases and skipped four.
+The supplied reference shows only closed selectors. The open menus still need the paired M5 review.

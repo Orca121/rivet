@@ -22,7 +22,7 @@ def assert_theme(path, theme):
         raise RuntimeError(f"Expected {theme} background, got {sample}")
 
 
-def run(args, scenario, theme):
+def run(args, scenario, theme, inspect=None):
     user = ctypes.windll.user32
     name = f"{scenario}-{theme}"
     config = args.out / f"{name}.txt"
@@ -64,6 +64,8 @@ def run(args, scenario, theme):
                 if str(error) != "Invalid capture" or attempt == 5:
                     raise
                 time.sleep(1)
+        if inspect:
+            inspect(hwnd, process.pid, name)
         if args.log_actions and scenario == "log":
             from probe_log import run_log
             info["log"] = run_log(hwnd, process.pid, args.out, info["head"])

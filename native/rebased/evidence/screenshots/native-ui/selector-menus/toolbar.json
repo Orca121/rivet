@@ -1,0 +1,86 @@
+{
+  "binary": "ac64087208b590888775fdf479170ebf22c6f30bd9292e27be7235aae49359f7",
+  "git": "git version 2.56.1.windows.1",
+  "light": {
+    "theme": "light",
+    "scenario": "log",
+    "head": "0554b52a88d72d5e3f5ba7b8ef4339f5d7cdf141",
+    "client": [
+      0,
+      0,
+      2880,
+      1704
+    ],
+    "dpi": 192,
+    "source": "window",
+    "exit_seconds": 0.58,
+    "project": [
+      240,
+      31,
+      287,
+      49
+    ],
+    "branch": [
+      583,
+      31,
+      622,
+      49
+    ],
+    "project_menu": [
+      225,
+      204,
+      272,
+      222
+    ],
+    "branch_menu": [
+      548,
+      247,
+      587,
+      265
+    ],
+    "submenu_opened": true,
+    "escape_restored": true,
+    "git_unchanged": true
+  },
+  "dark": {
+    "theme": "dark",
+    "scenario": "log",
+    "head": "0554b52a88d72d5e3f5ba7b8ef4339f5d7cdf141",
+    "client": [
+      0,
+      0,
+      2880,
+      1704
+    ],
+    "dpi": 192,
+    "source": "window",
+    "exit_seconds": 0.14,
+    "project": [
+      240,
+      31,
+      287,
+      49
+    ],
+    "branch": [
+      583,
+      31,
+      622,
+      49
+    ],
+    "project_menu": [
+      225,
+      204,
+      272,
+      223
+    ],
+    "branch_menu": [
+      548,
+      247,
+      587,
+      266
+    ],
+    "submenu_opened": true,
+    "escape_restored": true,
+    "git_unchanged": true
+  }
+}

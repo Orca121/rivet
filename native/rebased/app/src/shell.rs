@@ -8,6 +8,8 @@ use gpui::{
     linear_color_stop, linear_gradient, Anchor, ElementId, IntoElement,
 };
 use ui::{message as tr, metrics as m};
+mod selector_menu;
+use selector_menu::SelectorMenu;
 
 pub(super) fn project_initials(name: &str) -> String {
     let mut parts = name.split(|c: char| !c.is_alphanumeric()).filter(|s| !s.is_empty());
@@ -164,7 +166,7 @@ impl RootView {
                     let open = path.clone();
                     let owner = root.clone();
                     menu = menu.item(
-                        Item::new(path.display().to_string())
+                        selector_menu::recent_project(path)
                             .checked(*path == selected)
                             .on_click(move |_, window, cx| {
                                 let _ = owner.update(cx, |this, cx| {
@@ -271,7 +273,7 @@ impl RootView {
             .child(div().w(px(m::STRIPE)).flex().justify_center().child(ui::logo(16.0)))
             .when(mode != MainMenu::Separate, |row| row.child(self.menu_bar(mode, window, cx)))
             .child(div().w(px(9.0)))
-            .child(self.project_selector(cx))
+            .child(SelectorMenu::new(self.project_selector(cx)))
             .when(self.settings.preferences.show_toolbars, |row| {
                 row.child(div().w(px(6.0)))
                     .child(
@@ -285,7 +287,7 @@ impl RootView {
                             .on_click(cx.listener(|this, _, _, cx| this.review_push(cx))),
                     )
                     .child(div().w(px(8.0)))
-                    .child(self.branch_selector(cx))
+                    .child(SelectorMenu::new(self.branch_selector(cx)))
             })
             .child(div().flex_1().h_full().when(cfg!(target_os = "windows"), |el| {
                 el.window_control_area(gpui::WindowControlArea::Drag)
