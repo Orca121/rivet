@@ -220,7 +220,7 @@ impl Dialog {
             .border_color(rgb(p.border))
             .child(list)
             .child(self.attributes.wheel.layer(&self.attributes.scroll))
-            .child(Scrollbar::vertical(&self.attributes.scroll).viewport_from_layout())
+            .child(Scrollbar::vertical(&self.attributes.scroll))
     }
 
     fn attribute_controls(&self, item: Attribute, cx: &Context<RootView>) -> Div {

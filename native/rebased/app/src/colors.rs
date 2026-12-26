@@ -54,15 +54,15 @@ fn dark_background(rgb: u32) -> bool {
     299 * r + 587 * g + 114 * b < 128_000
 }
 
-fn diff_editor(t: &'static Value, editor: Editor, overrides: &SchemeColors) -> Editor {
+fn diff_editor(t: &'static Value, editor: Editor, options: &Preferences) -> Editor {
     if dark_background(editor.bg) == dark(t) {
         return editor;
     }
-    let fallback = Editor::resolve(default_scheme(t), overrides);
+    let fallback = Editor::resolve(default_scheme(t), &options.scheme_colors, options.red_green_support);
     if dark_background(fallback.bg) == dark(t) {
         fallback
     } else {
-        Editor::resolve(default_scheme(t), &SchemeColors::default())
+        Editor::resolve(default_scheme(t), &SchemeColors::default(), options.red_green_support)
     }
 }
 
@@ -102,12 +102,22 @@ pub(super) struct Editor {
 impl Editor {
     #[cfg(test)]
     pub fn from_name(name: &str) -> Self {
-        Self::resolve(name, &SchemeColors::default())
+        Self::resolve(name, &SchemeColors::default(), false)
     }
 
-    fn resolve(name: &str, overrides: &SchemeColors) -> Self {
+    fn resolve(name: &str, overrides: &SchemeColors, red_green: bool) -> Self {
         let v = &registry()["schemes"][name];
-        let get = |key| overrides.get(name, key).unwrap_or_else(|| color(v, key));
+        let get = |key| {
+            overrides.get(name, key).unwrap_or_else(|| {
+                let base = color(v, key);
+                match (red_green, key, base) {
+                    (true, "DIFF_INSERTED_BG", 0x294436) => 0x29452e,
+                    (true, "DIFF_CONFLICT_BG", 0x45302b) => 0x453900,
+                    (true, "DIFF_CONFLICT_BG", 0xffd5cc) => 0xffec8c,
+                    _ => base,
+                }
+            })
+        };
         let tokens = |prefix: &str| {
             let inherit = |kind, key| overrides.get(name, &format!("{prefix}.{kind}")).unwrap_or_else(|| get(key));
             Tokens {
@@ -170,15 +180,21 @@ pub(super) struct Status {
 }
 
 impl Status {
-    fn resolve(name: &str, overrides: &SchemeColors, p: ui::Palette) -> Self {
-        let get = |key, fallback| overrides.get(name, key).unwrap_or(fallback);
+    fn resolve(name: &str, options: &Preferences, p: ui::Palette) -> Self {
+        let get = |key, fallback| options.scheme_colors.get(name, key).unwrap_or(fallback);
         let dark = (p.panel >> 16) < 128;
+        let (added, untracked, conflict) = match (options.red_green_support, dark) {
+            (true, true) => (0x62d8ca, 0xd4a6ff, 0xffca60),
+            (true, false) => (0x006b66, 0x7935a5, 0x925100),
+            (false, true) => (0x73bd79, 0xff8577, p.error),
+            (false, false) => (0x067d17, 0xbf5700, p.error),
+        };
         Self {
             changed: get("vcs.modified", if dark { 0x69a6fa } else { 0x185dcc }),
-            added: get("vcs.added", if dark { 0x73bd79 } else { 0x067d17 }),
+            added: get("vcs.added", added),
             removed: get("vcs.deleted", p.muted),
-            untracked: get("vcs.unversioned", if dark { 0xff8577 } else { 0xbf5700 }),
-            conflict: get("vcs.conflict", p.error),
+            untracked: get("vcs.unversioned", untracked),
+            conflict: get("vcs.conflict", conflict),
         }
     }
 }
@@ -279,15 +295,15 @@ impl Style {
         let theme = theme(settings, os_dark);
         let scheme = scheme_name(settings, os_dark);
         let overrides = &settings.preferences.scheme_colors;
-        let editor = Editor::resolve(scheme, overrides);
+        let editor = Editor::resolve(scheme, overrides, settings.preferences.red_green_support);
         Self {
             theme: theme["id"].as_str().unwrap(),
             scheme,
             editor,
-            diff: diff_editor(theme, editor, overrides),
+            diff: diff_editor(theme, editor, &settings.preferences),
             editor_face: settings.preferences.effective_face(scheme, FontTarget::Editor),
             console_face: settings.preferences.effective_face(scheme, FontTarget::Console),
-            status: Status::resolve(scheme, overrides, palette(theme, &settings.preferences)),
+            status: Status::resolve(scheme, &settings.preferences, palette(theme, &settings.preferences)),
             console: Console::resolve(scheme, overrides, editor),
             options: settings.preferences.clone(),
         }
@@ -295,7 +311,7 @@ impl Style {
     pub(super) fn install(&self, cx: &mut App) {
         let t = lookup(self.theme).unwrap();
         ui::set_style(self.clone());
-        skin::apply(cx, dark(t), palette(t, &self.options));
+        skin::apply(cx, dark(t), palette(t, &self.options), self.options.contrast_scrollbars);
     }
 }
 
@@ -587,6 +603,33 @@ mod tests {
         s.preferences.theme_id.clear();
         assert_eq!(scheme_name(&s, true), "Islands Dark");
     }
+    #[test]
+    fn m5_vision_colors_follow_diff_brightness_and_keep_scheme_overrides() {
+        let mut s = Settings::default();
+        s.preferences.color_scheme = "Darcula".into();
+        select(&mut s, "Islands Light");
+        let original = Style::resolve(&s, false);
+        s.preferences.red_green_support = true;
+        let light = Style::resolve(&s, false);
+        assert_eq!(light.editor.added, 0x29452e);
+        assert_eq!(light.editor.conflict, 0x453900);
+        assert_eq!(light.diff.conflict, 0xffec8c);
+        assert_eq!(light.diff.removed, original.diff.removed);
+        assert_ne!(light.status.added, original.status.added);
+        assert_ne!(light.status.conflict, original.status.conflict);
+        s.preferences.red_green_support = false;
+        assert_eq!(Style::resolve(&s, false), original);
+        s.preferences.red_green_support = true;
+        assert!(s.preferences.scheme_colors.set("Light", "DIFF_CONFLICT_BG", 0x112233));
+        assert!(s.preferences.scheme_colors.set("Darcula", "vcs.added", 0x123456));
+        let custom = Style::resolve(&s, false);
+        assert_eq!(custom.diff.conflict, 0x112233);
+        assert_eq!(custom.status.added, 0x123456);
+        select(&mut s, "High contrast");
+        s.preferences.color_scheme = "High contrast".into();
+        assert_eq!(Style::resolve(&s, false).editor, Editor::from_name("High contrast"));
+    }
+
     #[test]
     fn m5_diff_tracks_theme_brightness_without_replacing_the_editor_scheme() {
         let mut s = Settings::default();

@@ -320,7 +320,7 @@ impl Dialog {
                     .min_h_0()
                     .child(rows)
                     .child(view.wheel.list(&view.scroll))
-                    .child(Scrollbar::vertical(&view.scroll).viewport_from_layout())
+                    .child(Scrollbar::vertical(&view.scroll))
                     .when(view.tree.rows.is_empty() && view.scan.is_some(), |el| {
                         el.child(note("languageLoading").p_2())
                     }),

@@ -11,10 +11,10 @@ use crate::ui;
 
 /// Install the IntelliJ palette for the given colour mode.
 pub fn install(cx: &mut App, dark: bool) {
-    apply(cx, dark, if dark { ui::Palette::DARK } else { ui::Palette::LIGHT });
+    apply(cx, dark, if dark { ui::Palette::DARK } else { ui::Palette::LIGHT }, false);
 }
 
-pub fn apply(cx: &mut App, dark: bool, palette: ui::Palette) {
+pub fn apply(cx: &mut App, dark: bool, palette: ui::Palette, contrast_scrollbars: bool) {
     Theme::change(if dark { ThemeMode::Dark } else { ThemeMode::Light }, None, cx);
     ui::set_palette(palette);
     Theme::update(cx, |theme| {
@@ -41,8 +41,17 @@ pub fn apply(cx: &mut App, dark: bool, palette: ui::Palette) {
         theme.colors.popover = rgb(palette.button).into();
         theme.colors.popover_foreground = rgb(palette.fg).into();
         theme.colors.scrollbar = gpui::transparent_black().into();
-        theme.colors.scrollbar_thumb = rgb(palette.outline).into();
-        theme.colors.scrollbar_thumb_hover = rgb(palette.muted).into();
+        theme.colors.scrollbar_thumb = rgb(if contrast_scrollbars { palette.fg } else { palette.outline }).into();
+        theme.colors.scrollbar_thumb_hover = rgb(if contrast_scrollbars {
+            if dark {
+                0xffffff
+            } else {
+                0
+            }
+        } else {
+            palette.muted
+        })
+        .into();
         theme.colors.list = rgb(palette.panel).into();
         theme.colors.list_hover = rgb(palette.hover).into();
         theme.colors.list_active = rgb(palette.selection).into();

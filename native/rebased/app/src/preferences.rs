@@ -218,6 +218,7 @@ fn matches_query(key: &'static str, query: &str) -> bool {
         "github" => tr("searchGithub"),
         "gitlab" => tr("searchGitlab"),
         "appearance" => tr("searchTheme"),
+        "accessibility" => tr("searchVision"),
         "general" => tr("searchEditor"),
         "editing" => tr("searchEditing"),
         "style" => tr("searchStyle"),
@@ -269,6 +270,7 @@ pub(super) struct Dialog {
     tree_wheel: wheel::Wheel,
     content_wheel: wheel::Wheel,
     content: ScrollHandle,
+    vision_preview: ScrollHandle,
     inspection: commit::Inspection,
     os_dark: bool,
     help: bool,
@@ -307,6 +309,7 @@ impl Dialog {
             tree_wheel: wheel::Wheel::default(),
             content_wheel: wheel::Wheel::default(),
             content: ScrollHandle::new(),
+            vision_preview: ScrollHandle::new(),
             inspection: commit::Inspection::Blank,
             os_dark: true,
             help: false,
@@ -1173,7 +1176,7 @@ impl Dialog {
                 .flex_1()
                 .child(tree)
                 .child(self.tree_wheel.layer(&self.tree))
-                .child(Scrollbar::vertical(&self.tree).viewport_from_layout()),
+                .child(Scrollbar::vertical(&self.tree)),
         )
         .into_any_element()
     }
@@ -1709,6 +1712,57 @@ impl Dialog {
         body
     }
 
+    fn vision_preview(&self, cx: &Context<RootView>) -> Div {
+        let diff = ui::diff();
+        let status = ui::status_colors();
+        let height = ui::tree_row();
+        let rows = [
+            ("added", "+", diff.added, status.added),
+            ("removed", "−", diff.removed, status.removed),
+            ("changed", "~", diff.changed, status.changed),
+            ("conflict", "!", diff.conflict, status.conflict),
+            ("untracked", "?", diff.bg, status.untracked),
+        ];
+        let list = column()
+            .id("vision-preview")
+            .size_full()
+            .track_scroll(&self.vision_preview)
+            .overflow_y_scroll()
+            .children(rows.into_iter().map(|(key, sign, background, foreground)| {
+                row()
+                    .h(px(height))
+                    .child(
+                        row()
+                            .w(gpui::relative(0.5))
+                            .h_full()
+                            .px_3()
+                            .gap_2()
+                            .bg(rgb(background))
+                            .text_color(rgb(diff.fg))
+                            .child(div().w_4().font_family(ui::FONT_MONO).child(sign))
+                            .child(tr(key)),
+                    )
+                    .child(div().px_3().text_color(rgb(foreground)).child(tr(key)))
+            }));
+        column()
+            .gap_1()
+            .child(
+                row()
+                    .child(div().w(gpui::relative(0.5)).child(visit("diff", "diff", cx)))
+                    .child(visit("statusColors", "statusColors", cx)),
+            )
+            .child(
+                div()
+                    .relative()
+                    .h(px(height * 4. + 2.))
+                    .border_1()
+                    .border_color(rgb(ui::border()))
+                    .bg(rgb(ui::panel()))
+                    .child(list)
+                    .child(Scrollbar::vertical(&self.vision_preview).mode(gpui::component::scroll::ScrollbarMode::Always)),
+            )
+    }
+
     fn page(&self, root: &RootView, cx: &Context<RootView>) -> Div {
         let o = &self.draft.preferences;
         let mut body = column().px(px(16.)).pt(px(10.)).gap(px(7.)).pb_4();
@@ -1999,8 +2053,29 @@ impl Dialog {
                 .child(row().child(visit("log", "log", cx)))
                 .child(row().child(visit("changelists", "changelists", cx))),
             "accessibility" => body
-                .child(row().child(visit("appearance", "appearance", cx)))
-                .child(row().child(visit("font", "font", cx))),
+                .child(heading("vision"))
+                .child(check(
+                    "contrastScrollbars",
+                    o.contrast_scrollbars,
+                    |s, v| s.preferences.contrast_scrollbars = v,
+                    cx,
+                ))
+                .child(check(
+                    "redGreenSupport",
+                    o.red_green_support,
+                    |s, v| s.preferences.red_green_support = v,
+                    cx,
+                ))
+                .child(note("visionHint").ml(px(24.)).whitespace_normal())
+                .child(heading("preview").mt(px(10.)))
+                .child(self.vision_preview(cx))
+                .child(
+                    row()
+                        .mt_2()
+                        .gap_4()
+                        .child(visit("appearance", "appearance", cx))
+                        .child(visit("font", "font", cx)),
+                ),
             "presentation" => self.presentation_page(body, cx),
             "quickLists" => self.quick_page(body, cx),
             "keymap" => self.keymap_page(cx),
@@ -2086,7 +2161,7 @@ impl RootView {
                             .child(d.page(self, cx)),
                     )
                     .child(d.content_wheel.layer(&d.content))
-                    .child(Scrollbar::vertical(&d.content).viewport_from_layout()),
+                    .child(Scrollbar::vertical(&d.content)),
             );
         let dirty = self.settings != d.draft;
         let mut bottom = row()
@@ -2256,6 +2331,8 @@ mod tests {
             ("read-only line height", "reader"),
             ("Commit", "commit"),
             ("inspection severity", "inspections"),
+            ("contrast scrollbars", "accessibility"),
+            ("red green", "accessibility"),
             ("issue navigation", "issue"),
             ("scopes", "scopes"),
             ("File and Code", "templates"),

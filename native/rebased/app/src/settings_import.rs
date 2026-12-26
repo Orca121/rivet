@@ -105,6 +105,8 @@ fn ui_options(node: roxmltree::Node<'_, '_>, next: &mut Settings) -> Result<usiz
             "DND_WITH_PRESSED_ALT_ONLY" => o.alt_drag = boolean()?,
             "SHOW_STATUS_BAR" => o.show_status_bar = boolean()?,
             "smoothScrolling" => o.smooth_scrolling = boolean()?,
+            "CONTRAST_SCROLLBARS" => o.contrast_scrollbars = boolean()?,
+            "COLOR_BLINDNESS" if matches!(value, "deuteranopia" | "protanopia") => o.red_green_support = true,
             "showTreeIndentGuides" => o.tree_guides = boolean()?,
             "showNewMainToolbar" => o.show_toolbars = boolean()?,
             _ => continue,
@@ -437,12 +439,15 @@ mod tests {
             <option name="DISABLE_MNEMONICS_IN_CONTROLS" value="false"/>
             <option name="DND_WITH_PRESSED_ALT_ONLY" value="true"/>
             <option name="SHOW_ICONS_IN_MENUS" value="false"/>
+            <option name="CONTRAST_SCROLLBARS" value="true"/>
+            <option name="COLOR_BLINDNESS" value="deuteranopia"/>
             <option name="UNKNOWN" value="ignore"/>
         </component></application>"#;
         fs::write(dir.join("ui.lnf.xml"), xml).unwrap();
         let (settings, n) = read_options(&dir, &Settings::default()).unwrap();
-        assert_eq!(n, 6);
+        assert_eq!(n, 8);
         let o = settings.preferences;
+        assert!(o.contrast_scrollbars && o.red_green_support);
         assert_eq!(o.main_menu, rebased_core::settings::MainMenu::Separate);
         assert!(o.alt_drag && o.control_mnemonics);
         assert!(!o.menu_mnemonics && !o.menu_icons && !o.keep_popups);

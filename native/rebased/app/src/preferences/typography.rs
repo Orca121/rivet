@@ -276,8 +276,8 @@ impl Dialog {
                     .h(px(if global { 546. } else { 456. }))
                     .child(preview)
                     .child(self.font_wheel.layer(&self.font_scroll))
-                    .child(Scrollbar::horizontal(&self.font_scroll).viewport_from_layout())
-                    .child(Scrollbar::vertical(&self.font_scroll).viewport_from_layout()),
+                    .child(Scrollbar::horizontal(&self.font_scroll))
+                    .child(Scrollbar::vertical(&self.font_scroll)),
             );
         if global {
             return content;

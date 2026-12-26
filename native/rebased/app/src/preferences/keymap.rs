@@ -497,7 +497,7 @@ impl Dialog {
                     .flex_none()
                     .child(list)
                     .child(state.wheel.layer(&state.scroll))
-                    .child(Scrollbar::vertical(&state.scroll).viewport_from_layout()),
+                    .child(Scrollbar::vertical(&state.scroll)),
             )
             .child(buttons)
             .child(note("keyHelp"))

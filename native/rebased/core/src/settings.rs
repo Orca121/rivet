@@ -374,6 +374,8 @@ pub struct Preferences {
     pub keep_popups: bool,
     pub alt_drag: bool,
     pub smooth_scrolling: bool,
+    pub contrast_scrollbars: bool,
+    pub red_green_support: bool,
     pub control_mnemonics: bool,
     pub menu_mnemonics: bool,
     pub menu_icons: bool,
@@ -510,6 +512,8 @@ impl Default for Preferences {
             keep_popups: true,
             alt_drag: false,
             smooth_scrolling: true,
+            contrast_scrollbars: false,
+            red_green_support: false,
             control_mnemonics: true,
             menu_mnemonics: true,
             menu_icons: true,
@@ -697,6 +701,8 @@ impl Preferences {
             "keep_popups" => self.keep_popups = value.parse().unwrap_or(self.keep_popups),
             "alt_drag" => self.alt_drag = value.parse().unwrap_or(self.alt_drag),
             "smooth_scrolling" => self.smooth_scrolling = value.parse().unwrap_or(self.smooth_scrolling),
+            "contrast_scrollbars" => self.contrast_scrollbars = value.parse().unwrap_or(self.contrast_scrollbars),
+            "red_green_support" => self.red_green_support = value.parse().unwrap_or(self.red_green_support),
             "control_mnemonics" => self.control_mnemonics = value.parse().unwrap_or(self.control_mnemonics),
             "menu_mnemonics" => self.menu_mnemonics = value.parse().unwrap_or(self.menu_mnemonics),
             "shortcut" => {
@@ -971,6 +977,8 @@ impl Preferences {
         let _ = writeln!(text, "keep_popups={}", self.keep_popups);
         let _ = writeln!(text, "alt_drag={}", self.alt_drag);
         let _ = writeln!(text, "smooth_scrolling={}", self.smooth_scrolling);
+        let _ = writeln!(text, "contrast_scrollbars={}", self.contrast_scrollbars);
+        let _ = writeln!(text, "red_green_support={}", self.red_green_support);
         let _ = writeln!(text, "control_mnemonics={}", self.control_mnemonics);
         let _ = writeln!(text, "menu_mnemonics={}", self.menu_mnemonics);
         let _ = writeln!(text, "menu_icons={}", self.menu_icons);
@@ -1733,6 +1741,17 @@ mod tests {
             Settings::parse("reader_mode=1\nreader_ligatures=yes\nreader_line_spacing=bad\n"),
             Settings::default()
         );
+    }
+
+    #[test]
+    fn m5_vision_options_are_independent_and_opt_in() {
+        let mut s = Settings::parse("smooth_scrolling=false\n");
+        assert!(!s.preferences.contrast_scrollbars && !s.preferences.red_green_support);
+        for (contrast, colors) in [(true, false), (false, true), (true, true)] {
+            s.preferences.contrast_scrollbars = contrast;
+            s.preferences.red_green_support = colors;
+            assert_eq!(Settings::parse(&s.render()), s);
+        }
     }
 
     #[test]

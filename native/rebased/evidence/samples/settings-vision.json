@@ -1,0 +1,44 @@
+{
+  "head": "d7c0638a563e6d723aad1cdb356ddfe6956700fc",
+  "dpi": 192,
+  "client": [
+    2880,
+    1704
+  ],
+  "default": {
+    "294436": 28464,
+    "45302b": 28321,
+    "73bd79": 174,
+    "scrollbar": "40434a"
+  },
+  "contrast": {
+    "294436": 28464,
+    "45302b": 28321,
+    "73bd79": 174,
+    "scrollbar": "d1d3d9"
+  },
+  "adapted": {
+    "29452e": 28464,
+    "453900": 28321,
+    "62d8ca": 174,
+    "ffca60": 181,
+    "scrollbar": "d1d3d9"
+  },
+  "reverted": {
+    "294436": 28464,
+    "45302b": 28321,
+    "73bd79": 174,
+    "scrollbar": "40434a"
+  },
+  "added_pixels_0": 787054,
+  "restart": {
+    "29452e": 28464,
+    "453900": 28321,
+    "62d8ca": 174,
+    "ffca60": 181,
+    "scrollbar": "d1d3d9"
+  },
+  "dragged_to_unversioned": true,
+  "added_pixels_1": 787054,
+  "unchanged": true
+}

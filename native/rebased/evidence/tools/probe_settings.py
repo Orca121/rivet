@@ -1709,6 +1709,63 @@ def exercise(exe, out, root, mode):
                     if saved.get(k) != "false":
                         raise RuntimeError(f"Did not save {k}")
                 continue
+            if mode == "--vision":
+                def colors(name, area):
+                    frame(name)
+                    with Image.open(out / (name + ".png")) as image:
+                        rect = tuple(round(v * scale) for v in area)
+                        pixels = image.crop(rect).convert("RGB").getcolors(2000000)
+                        return {bytes(rgb).hex(): n for n, rgb in pixels}
+
+                def preview(name, adapted):
+                    counts = colors(name, (530, 239, 1142, 535))
+                    keys = ("29452e", "453900", "62d8ca", "ffca60") if adapted else (
+                        "294436", "45302b", "73bd79")
+                    report[name] = {k: counts.get(k, 0) for k in keys}
+                    if any(counts.get(k, 0) < 10 * scale ** 2 for k in keys):
+                        raise RuntimeError(f"Unexpected vision preview in {name}: {report[name]}")
+                    thumb = "40434a" if name in ("default", "reverted") else "d1d3d9"
+                    with Image.open(out / (name + ".png")) as image:
+                        rect = tuple(round(v * scale) for v in (1132, 338, 1147, 432))
+                        track = image.crop(rect).convert("RGB").getcolors(65536)
+                        pixels = sum(n for n, rgb in track if bytes(rgb).hex() == thumb)
+                        if pixels < 100 * scale ** 2:
+                            raise RuntimeError(f"Missing {thumb} scrollbar inside {name}")
+                        report[name]["scrollbar"] = thumb
+
+                select_page("contrast scrollbars", False)
+                if not iteration:
+                    preview("default", False)
+                    pick(268, 125)
+                    preview("contrast", False)
+                    pick(268, 157)
+                    preview("adapted", True)
+                    if settings().get("red_green_support") == "true" or settings().get("contrast_scrollbars") == "true":
+                        raise RuntimeError("Vision preview saved before Apply")
+                    pick(831, 669)
+                    frame("applied")
+                    pick(268, 125)
+                    pick(268, 157)
+                    preview("reverted", False)
+                else:
+                    preview("restart", True)
+                    drag(hwnd, (1140, 372), (1140, 422))
+                    scrolled = colors("dragged", (537, 336, 1128, 434))
+                    if scrolled.get("29452e", 0) > 100 or scrolled.get("d4a6ff", 0) < 20:
+                        raise RuntimeError("Dragging did not reveal the last status")
+                    report["dragged_to_unversioned"] = True
+                pick(754, 669)
+                for flag in ("contrast_scrollbars", "red_green_support"):
+                    if settings().get(flag) != "true":
+                        raise RuntimeError(f"Expected {flag} after Cancel")
+                click(hwnd, 154, 158, twice=True)
+                time.sleep(0.8)
+                counts = colors(f"diff-{iteration}", (435, 186, 1390, 734))
+                report[f"added_pixels_{iteration}"] = counts.get("29452e", 0)
+                if counts.get("29452e", 0) < 4000 or counts.get("294436", 0) > 100:
+                    raise RuntimeError("Work tree diff did not use the adjusted added color")
+                continue
+
             if mode == "--inspections":
                 def choose(x, y, position, name):
                     pick(x, y)
