@@ -452,9 +452,9 @@ impl RootView {
             })
             .flex()
             .flex_col()
-            .flex_none()
-            .w(px(self.log_detail_width.unwrap_or(394.)))
-            .max_w(gpui::relative(if self.log_detail_width.is_some() {
+            .flex_initial()
+            .w(px(self.pane_sizes.details.unwrap_or(394.)))
+            .max_w(gpui::relative(if self.pane_sizes.details.is_some() {
                 0.55
             } else if self.panel_visible(WorkspacePanelKind::Commit, cx) || self.panel_visible(WorkspacePanelKind::Project, cx) {
                 0.284
@@ -470,7 +470,7 @@ impl RootView {
             .child(splitter)
             .child(
                 div()
-                    .h(px(ui.summary_height))
+                    .h(px(self.pane_sizes.summary))
                     .max_h(gpui::relative(0.55))
                     .flex_none()
                     .overflow_hidden()

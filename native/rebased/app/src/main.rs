@@ -647,9 +647,7 @@ struct RootView {
     intentions: Option<project_editor::Intentions>,
     settings_note: Option<String>,
     import_backup: bool,
-    log_detail_width: Option<f32>,
-    branch_width: f32,
-    message_height: f32,
+    pane_sizes: workspace::PaneSizes,
     drag_split: Option<(ui::SplitHandle, f32, f32)>,
     detail_expanded: HashSet<String>,
     detail_selected: Option<String>,
@@ -2658,9 +2656,7 @@ impl RootView {
             menu: None,
             presentation: None,
             intentions: None,
-            log_detail_width: None,
-            branch_width: 210.,
-            message_height: 212.,
+            pane_sizes: Default::default(),
             drag_split: None,
             detail_expanded: HashSet::new(),
             detail_selected: None,
@@ -2732,7 +2728,7 @@ impl RootView {
         let vertical = matches!(pane, Summary | Message | PreviewBottom);
         let start = cx.listener(move |this, event: &MouseDownEvent, _, _| {
             let size = match (pane, &this.log_ui) {
-                (Message, _) => this.message_height,
+                (Message, _) => this.pane_sizes.message,
                 (Summary, Some(ui)) => ui.extents.summary.get(),
                 (PreviewBottom | PreviewRight, Some(ui)) => ui.extents.preview.get(),
                 (Details, Some(ui)) => ui.extents.details.get(),
@@ -2753,25 +2749,8 @@ impl RootView {
             }
             let pos = event.event.position;
             let delta = origin - f32::from(if vertical { pos.y } else { pos.x });
-            match pane {
-                Summary => {
-                    if let Some(ui) = &mut this.log_ui {
-                        ui.summary_height = (size + delta).clamp(size.min(76.), 590.)
-                    }
-                }
-                PreviewBottom | PreviewRight => {
-                    if let Some(ui) = &mut this.log_ui {
-                        if vertical {
-                            ui.preview_height = (size + delta).clamp(size.min(112.), 1200.);
-                        } else {
-                            ui.preview_width = (size + delta).clamp(size.min(220.), 1600.);
-                        }
-                    }
-                }
-                Details => this.log_detail_width = Some((size + delta).clamp(size.min(210.), 800.)),
-                Branches => this.branch_width = (size - delta).clamp(size.min(124.), 520.),
-                Message => this.message_height = (size + delta).clamp(54., 360.),
-            }
+            this.pane_sizes.resize(pane, size, delta);
+            this.queue_layout_save(false, cx);
             cx.notify();
         });
         if vertical {

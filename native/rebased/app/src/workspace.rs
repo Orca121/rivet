@@ -3,6 +3,75 @@ use crate::workspace_skin::WorkspaceSkin;
 use gpui::component::dock::{register_panel, DockAreaState, DockEvent, PanelId, PanelInfo, PanelState};
 use gpui::component::dock::{DockState, PaneRef};
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct PaneSizes {
+    pub(super) branches: f32,
+    pub(super) details: Option<f32>,
+    pub(super) summary: f32,
+    pub(super) message: f32,
+    pub(super) preview_height: f32,
+    pub(super) preview_width: f32,
+}
+
+impl Default for PaneSizes {
+    fn default() -> Self {
+        Self {
+            branches: 210.,
+            details: None,
+            summary: 218.,
+            message: 212.,
+            preview_height: 240.,
+            preview_width: 420.,
+        }
+    }
+}
+
+impl PaneSizes {
+    pub(super) fn resize(&mut self, pane: ui::SplitHandle, size: f32, delta: f32) {
+        use ui::SplitHandle::*;
+        match pane {
+            Summary => self.summary = (size + delta).clamp(size.min(76.), 590.),
+            PreviewBottom => self.preview_height = (size + delta).clamp(size.min(112.), 1200.),
+            PreviewRight => self.preview_width = (size + delta).clamp(size.min(220.), 1600.),
+            Details => self.details = Some((size + delta).clamp(size.min(210.), 800.)),
+            Branches => self.branches = (size - delta).clamp(size.min(124.), 520.),
+            Message => self.message = (size + delta).clamp(54., 360.),
+        }
+    }
+
+    fn from_json(value: &serde_json::Value) -> Self {
+        let mut sizes = Self::default();
+        let read = |key: &str, min: f32, max: f32| value[key].as_f64().map(|v| v as f32).filter(|v| (min..=max).contains(v));
+        sizes.branches = read("branches", 124., 520.).unwrap_or(sizes.branches);
+        sizes.details = read("details", 210., 800.);
+        sizes.summary = read("summary", 76., 590.).unwrap_or(sizes.summary);
+        sizes.message = read("message", 54., 360.).unwrap_or(sizes.message);
+        sizes.preview_height = read("preview_height", 112., 1200.).unwrap_or(sizes.preview_height);
+        sizes.preview_width = read("preview_width", 220., 1600.).unwrap_or(sizes.preview_width);
+        sizes
+    }
+}
+
+fn encode_layout(state: &DockAreaState, sizes: PaneSizes) -> serde_json::Result<Vec<u8>> {
+    let mut data = serde_json::to_value(state)?;
+    data["pane_sizes"] = serde_json::json!({
+        "branches": sizes.branches,
+        "details": sizes.details,
+        "summary": sizes.summary,
+        "message": sizes.message,
+        "preview_height": sizes.preview_height,
+        "preview_width": sizes.preview_width,
+    });
+    serde_json::to_vec(&data)
+}
+
+fn decode_layout(bytes: &[u8]) -> Option<(DockAreaState, PaneSizes)> {
+    let mut data: serde_json::Value = serde_json::from_slice(bytes).ok()?;
+    let sizes = PaneSizes::from_json(&data.as_object_mut()?.remove("pane_sizes").unwrap_or_default());
+    let state = restore_layout(serde_json::from_value(data).ok()?)?;
+    Some((state, sizes))
+}
+
 pub(super) struct Workspace {
     mode: LogLayout,
     _skin: Rc<WorkspaceSkin>,
@@ -14,7 +83,8 @@ pub(super) struct Workspace {
     log: PanelId,
     diff: PanelId,
     console: PanelId,
-    pending: Option<(PathBuf, Vec<u8>)>,
+    path: PathBuf,
+    pending: Option<(DockAreaState, PaneSizes)>,
     save: Option<gpui::Task<()>>,
 }
 
@@ -31,9 +101,12 @@ impl Workspace {
         }
     }
     fn flush(&mut self) {
-        if let Some((path, bytes)) = self.pending.take() {
-            if let Err(error) = std::fs::write(&path, bytes) {
-                eprintln!("Cannot save {}: {error}", path.display());
+        if let Some((state, sizes)) = self.pending.take() {
+            let result = encode_layout(&state, sizes)
+                .map_err(std::io::Error::other)
+                .and_then(|bytes| std::fs::write(&self.path, bytes));
+            if let Err(error) = result {
+                eprintln!("Cannot save {}: {error}", self.path.display());
             }
         }
     }
@@ -355,14 +428,36 @@ impl RootView {
         }
     }
 
+    pub(super) fn queue_layout_save(&mut self, dock_changed: bool, cx: &mut Context<Self>) {
+        let (Some(workspace), Some(dock)) = (&mut self.workspace, &self.workspace_dock) else {
+            return;
+        };
+        if dock_changed || workspace.pending.is_none() {
+            let state = dock.read(cx).dump(cx);
+            if !valid_layout(&state) {
+                return;
+            }
+            workspace.pending = Some((state, self.pane_sizes));
+        } else if let Some((_, sizes)) = &mut workspace.pending {
+            *sizes = self.pane_sizes;
+        }
+        workspace.save = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(std::time::Duration::from_millis(350)).await;
+            let _ = this.update(cx, |this, _| {
+                if let Some(workspace) = &mut this.workspace {
+                    workspace.flush();
+                }
+            });
+        }));
+    }
+
     fn create_workspace(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.workspace = None;
+        self.drag_split = None;
+        self.pane_sizes = PaneSizes::default();
         let mode = self.log_layout;
         let path = layout_path(&self.settings_path, mode);
-        let saved = std::fs::read(&path)
-            .ok()
-            .and_then(|data| serde_json::from_slice::<DockAreaState>(&data).ok())
-            .and_then(restore_layout);
+        let saved = std::fs::read(&path).ok().and_then(|data| decode_layout(&data));
         let root = cx.weak_entity();
         let mut skin = None;
         let dock = cx.new(|cx| {
@@ -394,8 +489,11 @@ impl RootView {
         let project_id = project.panel_id(cx);
         let ids = (commit.panel_id(cx), log.panel_id(cx), diff.panel_id(cx), console.panel_id(cx));
         dock.update(cx, |area, cx| {
-            if saved.is_some_and(|state| area.load(state, window, cx).is_ok()) {
-                return;
+            if let Some((state, sizes)) = saved {
+                if area.load(state, window, cx).is_ok() {
+                    self.pane_sizes = sizes;
+                    return;
+                }
             }
             let mut editor = DockLayout::tabs();
             let mut bottom = DockLayout::tabs();
@@ -426,22 +524,8 @@ impl RootView {
             if !matches!(event, DockEvent::LayoutChanged) || this.workspace_dock.as_ref() != Some(&dock) {
                 return;
             }
-            let Some(workspace) = &mut this.workspace else { return };
             cx.notify();
-            let state = dock.read(cx).dump(cx);
-            if valid_layout(&state) {
-                if let Ok(bytes) = serde_json::to_vec(&state) {
-                    workspace.pending = Some((path.clone(), bytes));
-                    workspace.save = Some(cx.spawn(async move |this, cx| {
-                        cx.background_executor().timer(std::time::Duration::from_millis(350)).await;
-                        let _ = this.update(cx, |this, _| {
-                            if let Some(workspace) = &mut this.workspace {
-                                workspace.flush();
-                            }
-                        });
-                    }));
-                }
-            }
+            this.queue_layout_save(true, cx);
         });
         self.workspace_dock = Some(dock);
         self.workspace = Some(Workspace {
@@ -455,6 +539,7 @@ impl RootView {
             log: ids.1,
             diff: ids.2,
             console: ids.3,
+            path,
             pending: None,
             save: None,
         });
@@ -470,6 +555,69 @@ mod tests {
         panel.info = PanelInfo::tabs(0);
         panel.children = names.iter().map(|name| PanelState::new(*name)).collect();
         panel
+    }
+
+    #[test]
+    fn m1_layout_restores_dragged_panes_and_keeps_both_preview_axes() {
+        use ui::SplitHandle::*;
+        let state = DockAreaState {
+            version: Some(1),
+            center: tabs(&["RivetCommit", "RivetDiff", "RivetLog", "RivetConsole", "RivetProject"]),
+            ..Default::default()
+        };
+        let mut sizes = PaneSizes::default();
+        for (pane, size, delta) in [
+            (Message, 212., 56.),
+            (Details, 394., 58.),
+            (Branches, 210., -42.),
+            (Summary, 218., 64.),
+            (PreviewBottom, 240., -22.5),
+            (PreviewRight, 420., -16.),
+        ] {
+            sizes.resize(pane, size, delta);
+        }
+        assert_eq!(
+            sizes,
+            PaneSizes {
+                branches: 252.,
+                details: Some(452.),
+                summary: 282.,
+                message: 268.,
+                preview_height: 217.5,
+                preview_width: 404.,
+            }
+        );
+        let bytes = encode_layout(&state, sizes).unwrap();
+        assert_eq!(serde_json::from_slice::<DockAreaState>(&bytes).unwrap(), state);
+        assert_eq!(decode_layout(&bytes), Some((state, sizes)));
+    }
+
+    #[test]
+    fn m1_layout_accepts_legacy_and_partial_pane_sizes_but_rejects_invalid_docks() {
+        let state = DockAreaState {
+            version: Some(1),
+            center: tabs(&["RivetCommit", "RivetDiff", "RivetLog", "RivetConsole", "RivetProject"]),
+            ..Default::default()
+        };
+        let mut data = serde_json::to_value(&state).unwrap();
+        let decode = |data: &serde_json::Value| decode_layout(&serde_json::to_vec(data).unwrap());
+        assert_eq!(decode(&data), Some((state.clone(), PaneSizes::default())));
+        data["pane_sizes"] = serde_json::json!({
+            "summary": 168, "message": -1, "details": 1, "preview_width": 45000, "branches": "bad"
+        });
+        assert_eq!(
+            decode(&data),
+            Some((
+                state,
+                PaneSizes {
+                    summary: 168.,
+                    ..Default::default()
+                }
+            ))
+        );
+        data["version"] = 400.into();
+        assert!(decode(&data).is_none());
+        assert!(decode_layout(b"[]").is_none());
     }
 
     #[test]

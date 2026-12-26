@@ -84,6 +84,68 @@ def pane_steps(hwnd, pid, out):
     return results
 
 
+def restore_panes(hwnd, frame, out, config, report, placement, restart):
+    scale = ctypes.windll.user32.GetDpiForWindow(hwnd) / 96
+    tool = placement == "tool"
+    layout = config.with_suffix(".tool.dock.json" if tool else ".editor.dock.json")
+
+    def measure(name, handles):
+        frame(name)
+        positions = {}
+        with Image.open(out / (name + ".png")) as shot:
+            image = shot.convert("RGB")
+            if placement == "right":
+                y = round(250 * scale)
+                width = sum(image.getpixel((x, y)) == (29, 35, 54)
+                            for x in range(round(410 * scale), round(1100 * scale))) / scale
+                report.setdefault("log_width", {})[name] = width
+                if width < 210:
+                    raise RuntimeError(f"Side panels squeezed the Log to {width} pixels in {name}")
+            for key, vertical, anchor, center, shift in handles:
+                def line(i):
+                    return all(image.getpixel((i, round(k * scale)) if vertical else (round(k * scale), i))
+                               == (38, 40, 44) for k in range(anchor - 30, anchor + 31, 5))
+
+                candidates = [i / scale for i in range(round((center - 16) * scale), round((center + 16) * scale))
+                              if line(i)]
+                if not candidates:
+                    raise RuntimeError(f"Missing {key} near {center} in {name}")
+                positions[key] = min(candidates, key=lambda x: abs(x - center))
+        return positions
+
+    if tool:
+        handles = [("message", False, 203, 526, 36)]
+    elif placement == "right":
+        handles = [("preview_width", True, 280, 976, 60)]
+    else:
+        handles = [("message", False, 203, 526, -56), ("branches", True, 240, 622, 28),
+                   ("details", True, 240, 1113, -54), ("summary", False, 1210, 355, -28),
+                   ("preview_height", False, 880, 577, 40)]
+
+    if restart:
+        previous = report[placement]
+        targets = [(k, v, a, previous["after"][k], d) for k, v, a, _, d in handles]
+        observed = measure(placement + "-restart", targets)
+        if any(abs(previous["after"][k] - value) > 1 for k, value in observed.items()):
+            raise RuntimeError(f"Divider moved on restart in {placement}: {observed}")
+        previous["restart"] = observed
+        return
+
+    start = measure(placement + "-start", handles)
+    for key, vertical, anchor, _, delta in handles:
+        pos = start[key]
+        if vertical:
+            drag(hwnd, (pos, anchor), (pos + delta, anchor))
+        else:
+            drag(hwnd, (anchor, pos), (anchor, pos + delta))
+    moved = [(k, v, a, start[k] + d + (40 if k == "summary" else 0), d) for k, v, a, _, d in handles]
+    after = measure(placement + "-moved", moved)
+    if any(abs(after[k] - expected) > 2 for k, _, _, expected, _ in moved):
+        raise RuntimeError(f"Unexpected drag result in {placement}: {after}")
+    sizes = json.loads(layout.read_bytes())["pane_sizes"]
+    report[placement] = dict(before=start, after=after, sizes=sizes)
+
+
 def compare(before, after, out):
     with Image.open(out / (before + ".png")) as first, Image.open(out / (after + ".png")) as second:
         delta = ImageChops.difference(first, second).convert("L")

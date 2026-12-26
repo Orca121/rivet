@@ -1,0 +1,83 @@
+{
+  "head": "d7c0638a563e6d723aad1cdb356ddfe6956700fc",
+  "dpi": 192,
+  "client": [
+    2880,
+    1704
+  ],
+  "bottom": {
+    "before": {
+      "message": 526.5,
+      "branches": 619.0,
+      "details": 1113.0,
+      "summary": 355.0,
+      "preview_height": 578.5
+    },
+    "after": {
+      "message": 470.5,
+      "branches": 647.0,
+      "details": 1059.0,
+      "summary": 367.0,
+      "preview_height": 618.5
+    },
+    "sizes": {
+      "branches": 238.0,
+      "details": 336.5,
+      "summary": 246.0,
+      "message": 268.0,
+      "preview_height": 200.0,
+      "preview_width": 420.0
+    },
+    "restart": {
+      "message": 470.5,
+      "branches": 647.0,
+      "details": 1059.0,
+      "summary": 367.0,
+      "preview_height": 618.5
+    }
+  },
+  "log_width": {
+    "right-start": 215.5,
+    "right-moved": 238.5,
+    "right-restart": 238.5
+  },
+  "right": {
+    "before": {
+      "preview_width": 976.0
+    },
+    "after": {
+      "preview_width": 1036.0
+    },
+    "sizes": {
+      "branches": 238.0,
+      "details": 336.5,
+      "summary": 246.0,
+      "message": 268.0,
+      "preview_height": 200.0,
+      "preview_width": 360.0
+    },
+    "restart": {
+      "preview_width": 1036.0
+    }
+  },
+  "tool": {
+    "before": {
+      "message": 526.5
+    },
+    "after": {
+      "message": 562.5
+    },
+    "sizes": {
+      "branches": 210.0,
+      "details": null,
+      "summary": 218.0,
+      "message": 176.0,
+      "preview_height": 240.0,
+      "preview_width": 420.0
+    },
+    "restart": {
+      "message": 562.5
+    }
+  },
+  "unchanged": true
+}

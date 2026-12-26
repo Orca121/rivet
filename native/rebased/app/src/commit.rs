@@ -393,7 +393,7 @@ impl RootView {
             field = field.child(
                 ui::editor_text(Textarea::new(&editor.state))
                     .aria_label(label("message"))
-                    .h(px(self.message_height))
+                    .h(px(self.pane_sizes.message))
                     .bg(rgb(ui::panel())),
             );
         }

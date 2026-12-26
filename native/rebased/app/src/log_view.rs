@@ -34,9 +34,6 @@ pub(super) struct LogUi {
     closed_groups: HashSet<String>,
     pub(super) tree: bool,
     pub(super) files_open: bool,
-    pub(super) summary_height: f32,
-    pub(super) preview_height: f32,
-    pub(super) preview_width: f32,
     pub(super) containing: Vec<String>,
     selected: Option<String>,
     containing_task: Option<gpui::Task<()>>,
@@ -188,9 +185,6 @@ impl RootView {
                 tree: true,
                 files_open: true,
                 extents: Default::default(),
-                summary_height: 218.0,
-                preview_height: 240.0,
-                preview_width: 420.0,
                 containing: Vec::new(),
                 selected: None,
                 containing_task: None,
@@ -818,10 +812,11 @@ impl RootView {
         div()
             .flex()
             .flex_col()
-            .w(px(self.branch_width))
+            .w(px(self.pane_sizes.branches))
             .max_w(gpui::relative(0.29))
             .h_full()
-            .flex_none()
+            .flex_initial()
+            .min_w_0()
             .overflow_hidden()
             .border_r_1()
             .border_color(rgb(ui::border()))
@@ -874,7 +869,7 @@ impl RootView {
             .flex_col()
             .relative()
             .flex_1()
-            .min_w_0()
+            .min_w(gpui::relative(0.38))
             .min_h_0()
             .h_full()
             .child(self.log_toolbar(ui, cx))
@@ -966,8 +961,12 @@ impl RootView {
             .min_w_0()
             .min_h_0()
             .overflow_hidden()
-            .when(right, |el| el.w(px(ui.preview_width)).max_w(gpui::relative(0.55)).h_full())
-            .when(!right, |el| el.h(px(ui.preview_height)).max_h(gpui::relative(0.65)).w_full());
+            .when(right, |el| {
+                el.w(px(self.pane_sizes.preview_width)).max_w(gpui::relative(0.55)).h_full()
+            })
+            .when(!right, |el| {
+                el.h(px(self.pane_sizes.preview_height)).max_h(gpui::relative(0.65)).w_full()
+            });
         let preview = if self.git.selected_commits.len() == 1 {
             preview.child(self.commit_diff_panel(cx))
         } else {

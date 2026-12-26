@@ -200,8 +200,16 @@ def exercise(exe, out, root, mode):
     def settings():
         return dict(line.split("=", 1) for line in config.read_text(encoding="utf-8").splitlines() if "=" in line)
 
-    for iteration in range(1 if mode in ("--layout", "--font-scroll", "--git-update") else 2):
+    runs = 1 if mode in ("--layout", "--font-scroll", "--git-update") else 2
+    for iteration in range(6 if mode == "--panes" else runs):
         app_env = env
+        if mode == "--panes":
+            placement = ("bottom", "right", "tool")[iteration % 3]
+            config.write_text("theme=dark\nenable_indexing=false\nlog_branches=true\n"
+                              + ("log_in_editor=false\n" if placement == "tool" else
+                                 "log_in_editor=true\nlog_preview=true\nlog_preview_right="
+                                 + str(placement == "right").lower() + "\n"))
+            app_env = dict(env, REBASED_START="status")
         if mode == "--diff-theme":
             trace = root / f"git-{iteration}.jsonl"
             app_env = dict(env, GIT_TRACE2_EVENT=trace.as_posix())
@@ -1709,6 +1717,11 @@ def exercise(exe, out, root, mode):
                     if saved.get(k) != "false":
                         raise RuntimeError(f"Did not save {k}")
                 continue
+            if mode == "--panes":
+                from probe_workspace import restore_panes
+                restore_panes(hwnd, frame, out, config, report, placement, iteration >= 3)
+                continue
+
             if mode == "--vision":
                 def colors(name, area):
                     frame(name)
