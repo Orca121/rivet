@@ -629,6 +629,7 @@ struct RootView {
     project: project::ProjectView,
     new_entry: Option<project_new::Prompt>,
     list_prompt: Option<changes::ListPrompt>,
+    patch_prompt: Option<changes::PatchPrompt>,
     finder: search::Finder,
     session_marker: PathBuf,
     startup_note: Option<String>,
@@ -2610,6 +2611,7 @@ impl RootView {
             project: project::ProjectView::default(),
             new_entry: None,
             list_prompt: None,
+            patch_prompt: None,
             finder: search::Finder::default(),
             session_marker,
             startup_note,
@@ -2921,7 +2923,7 @@ impl RootView {
     /// starts a new branch name. Settings use a separate modal key handler.
     /// Escape returns to the parent surface.
     fn handle_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if self.list_prompt.is_some() {
+        if self.list_prompt.is_some() || self.patch_prompt.is_some() {
             return;
         }
         if self.finder.visible() {
@@ -3564,6 +3566,7 @@ impl RootView {
     /// Open a repository path and remember it in the recent list.
     fn open_repository(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         self.list_prompt = None;
+        self.patch_prompt = None;
         if self.protect_editor(project_editor::Leave::Repository(path.clone()), cx) {
             return;
         }
@@ -5674,6 +5677,7 @@ impl Render for RootView {
         self.sync_preferences(os_dark, window, cx);
         self.sync_new_entry(window, cx);
         self.sync_list_prompt(window, cx);
+        self.sync_patch_prompt(window, cx);
         self.sync_project_editor(window, cx);
         self.sync_search(window, cx);
         self.sync_welcome(window, cx);
@@ -5702,6 +5706,10 @@ impl Render for RootView {
                 cx.notify();
             }))
             .capture_key_down(cx.listener(|this, event, window, cx| {
+                if this.patch_prompt.is_some() {
+                    this.patch_key(event, window, cx);
+                    return;
+                }
                 if this.list_prompt.is_some() {
                     this.changelist_key(event, window, cx);
                     return;
@@ -5742,6 +5750,7 @@ impl Render for RootView {
             .when_some(self.preferences.as_ref(), |root, p| root.child(self.settings_overlay(p, cx)))
             .when_some(self.new_entry.as_ref(), |root, p| root.child(self.project_entry_dialog(p, cx)))
             .when_some(self.list_prompt.as_ref(), |root, p| root.child(self.changelist_dialog(p, cx)))
+            .when_some(self.patch_prompt.as_ref(), |root, p| root.child(self.patch_dialog(p, cx)))
             .when(self.project.leave.is_some(), |root| root.child(self.unsaved_dialog(cx)))
             .children(self.presentation_overlay());
         root

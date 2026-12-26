@@ -200,9 +200,11 @@ def exercise(exe, out, root, mode):
     def settings():
         return dict(line.split("=", 1) for line in config.read_text(encoding="utf-8").splitlines() if "=" in line)
 
-    runs = 1 if mode in ("--layout", "--font-scroll", "--git-update") else 2
+    runs = 1 if mode in ("--layout", "--font-scroll", "--git-update", "--patch") else 2
     for iteration in range(6 if mode == "--panes" else runs):
         app_env = env
+        if mode == "--patch":
+            app_env = dict(env, REBASED_START="status")
         if mode == "--panes":
             placement = ("bottom", "right", "tool")[iteration % 3]
             config.write_text("theme=dark\nenable_indexing=false\nlog_branches=true\n"
@@ -1717,6 +1719,81 @@ def exercise(exe, out, root, mode):
                     if saved.get(k) != "false":
                         raise RuntimeError(f"Did not save {k}")
                 continue
+            if mode == "--patch":
+                patch = root / "review.patch"
+                source = repo / "src/main.rs"
+                changed = source.read_bytes()
+
+                def git_bytes(*args):
+                    return subprocess.check_output(["git", *args], cwd=repo, env=env)
+
+                def preview(name):
+                    type_text("../review.patch")
+                    key(hwnd, 0x0D)
+                    time.sleep(0.7)
+                    frame(name)
+
+                def apply_preview(name):
+                    click(hwnd, 165, 102)
+                    frame(name + "-menu")
+                    click(hwnd, 225, 239)
+                    frame(name + "-path")
+                    preview(name)
+
+                point = round(157 * scale) | (round(159 * scale) << 16)
+                for message, pressed in ((0x200, 0), (0x204, 2), (0x205, 0)):
+                    user.PostMessageW(hwnd, message, pressed, point)
+                time.sleep(0.65)
+                frame("create-menu")
+                click(hwnd, 228, 310)
+                frame("create-path")
+                preview("create")
+                if patch.exists() or state() != before:
+                    raise RuntimeError("Preview wrote files")
+                click(hwnd, 861, 645)
+                frame("back")
+                key(hwnd, 0x0D)
+                time.sleep(0.7)
+                frame("created-again")
+                if patch.exists() or state() != before:
+                    raise RuntimeError("Back and preview wrote files")
+                click(hwnd, 940, 645)
+                frame("exported")
+                expected = git_bytes("diff", "--binary", "--full-index", "HEAD", "--", "src/main.rs")
+                if not patch.exists() or patch.read_bytes() != expected or state() != before:
+                    raise RuntimeError("Export did not match Git")
+                source.write_bytes(git_bytes("show", "HEAD:src/main.rs"))
+                click(hwnd, 60, 102)
+                clean = state()
+                apply_preview("cancel")
+                key(hwnd, 0x1B)
+                frame("cancelled")
+                if state() != clean:
+                    raise RuntimeError("Cancel modified the repository")
+                apply_preview("stale")
+                patch.write_bytes(expected.replace(b"Line 17 ", b"Edited 17 "))
+                click(hwnd, 940, 645)
+                time.sleep(0.7)
+                frame("stale-error")
+                if state() != clean:
+                    raise RuntimeError("A changed patch applied without a new review")
+                patch.write_bytes(expected)
+                key(hwnd, 0x1B)
+                apply_preview("apply")
+                if state() != clean:
+                    raise RuntimeError("Apply preview modified the repository")
+                click(hwnd, 940, 645)
+                time.sleep(0.8)
+                frame("applied")
+                if source.read_bytes() != changed or patch.read_bytes() != expected or state() != before:
+                    raise RuntimeError("Round trip changed files or index")
+                if (repo / "binary.dat").read_bytes() != b"\0abcd" or (repo / "src/local.txt").read_bytes() != b"untracked\n":
+                    raise RuntimeError("Round trip changed an untracked file")
+                report.update(export_matches_git=True, patch_bytes=len(expected), cancel_preserved_files=True,
+                              back_preserved_path=True, stale_patch_rejected=True, untracked_unchanged=True,
+                              preview_read_only=True, round_trip=True, index_unchanged=True)
+                continue
+
             if mode == "--changelists":
                 def menu(y, name):
                     point = round(157 * scale) | (round(y * scale) << 16)

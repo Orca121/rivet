@@ -12,8 +12,10 @@ use std::process::Stdio;
 use crate::diff::{DiffHunk, DiffLine};
 
 mod conflict;
+mod patch;
 mod recovery;
 pub use conflict::ConflictFile;
+pub use patch::PatchReview;
 pub use recovery::{AbortReview, OperationKind, PendingOperation};
 
 /// One local or remote-tracking branch from `git for-each-ref`.
@@ -195,6 +197,26 @@ pub fn unstage_path(repo: &Path, path: &str) -> Result<(), String> {
 
 /// Change the index for exactly the paths checked in the Commit tree.
 pub fn set_paths_staged(repo: &Path, paths: &[&str], staged: bool) -> Result<(), String> {
+    validate_paths(paths)?;
+    let mut command = crate::process::git_command();
+    command.arg("-C").arg(repo).arg("--literal-pathspecs");
+    if staged {
+        command.arg("add");
+    } else {
+        command.args(["reset", "-q"]);
+    }
+    command.args(["--pathspec-from-file=-", "--pathspec-file-nul"]);
+    git_input(command, |buf| {
+        for path in paths {
+            buf.write_all(path.as_bytes())?;
+            buf.write_all(&[0])?;
+        }
+        Ok(())
+    })
+    .map(|_| ())
+}
+
+fn validate_paths(paths: &[&str]) -> Result<(), String> {
     if paths.is_empty()
         || paths.iter().any(|path| {
             path.is_empty()
@@ -206,17 +228,16 @@ pub fn set_paths_staged(repo: &Path, paths: &[&str], staged: bool) -> Result<(),
     {
         return Err("Expected a list of relative file names".into());
     }
-    let mut command = crate::process::git_command();
-    command.arg("-C").arg(repo).arg("--literal-pathspecs");
-    if staged {
-        command.arg("add");
-    } else {
-        command.args(["reset", "-q"]);
-    }
+    Ok(())
+}
+
+fn git_input(
+    mut command: std::process::Command,
+    send: impl FnOnce(&mut dyn std::io::Write) -> std::io::Result<()> + Send,
+) -> Result<Vec<u8>, String> {
     let mut child = command
-        .args(["--pathspec-from-file=-", "--pathspec-file-nul"])
         .stdin(Stdio::piped())
-        .stdout(Stdio::null())
+        .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| e.to_string())?;
@@ -225,10 +246,7 @@ pub fn set_paths_staged(repo: &Path, paths: &[&str], staged: bool) -> Result<(),
         let writer = scope.spawn(move || -> std::io::Result<()> {
             use std::io::Write;
             let mut buf = std::io::BufWriter::new(&mut input);
-            for path in paths {
-                buf.write_all(path.as_bytes())?;
-                buf.write_all(&[0])?;
-            }
+            send(&mut buf)?;
             buf.flush()
         });
         let output = child.wait_with_output();
@@ -238,7 +256,8 @@ pub fn set_paths_staged(repo: &Path, paths: &[&str], staged: bool) -> Result<(),
     if !output.status.success() {
         return Err(String::from_utf8_lossy(&output.stderr).trim().to_owned());
     }
-    written.map_err(|_| "Git input writer failed")?.map_err(|e| e.to_string())
+    written.map_err(|_| "Git input writer failed")?.map_err(|e| e.to_string())?;
+    Ok(output.stdout)
 }
 
 /// Apply a unified diff to the index with `git apply --cached`.
@@ -1477,6 +1496,7 @@ fn run_git_with_env(repo: &Path, args: &[&str], envs: &[(&str, &str)]) -> Result
 
 #[cfg(test)]
 mod tests {
+    mod patch;
     mod recovery;
     use super::*;
     use crate::git_compat::init_repo;

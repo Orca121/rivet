@@ -7,7 +7,9 @@ use gpui::{
 use ui::{message as tr, ContextMenuExt, DropdownMenu};
 
 mod lists;
+mod patch;
 pub(super) use lists::ListPrompt;
+pub(super) use patch::PatchPrompt;
 
 const UNTRACKED: usize = 1;
 
@@ -650,7 +652,7 @@ impl RootView {
                         Item::new(tr("copy.path")).on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(path.clone()))),
                     );
             }
-            menu
+            Self::patch_menu(menu, &owner, cx)
         })
         .into_any_element()
     }
@@ -663,28 +665,30 @@ impl RootView {
             .size(px(26.))
             .px_0()
             .child(ui::icon("icons/show.svg"))
-            .dropdown_menu(move |menu, _, _| {
+            .dropdown_menu(move |menu, _, cx| {
                 let tree = root.clone();
                 let visibility = root.clone();
                 let new_list = root.clone();
-                menu.item(Item::new(tr("changes.directories")).checked(dirs).on_click(move |_, _, cx| {
-                    let _ = tree.update(cx, |this, cx| {
-                        this.change_view_options("commit", |s| s.preferences.group_changes = !dirs, cx);
-                    });
-                }))
-                .item(
-                    Item::new(tr("changes.show.untracked"))
-                        .checked(untracked)
-                        .on_click(move |_, _, cx| {
-                            let _ = visibility.update(cx, |this, cx| {
-                                this.change_view_options("commit", |s| s.preferences.show_unversioned = !untracked, cx);
-                            });
-                        }),
-                )
-                .separator()
-                .item(Item::new(tr("list.new")).on_click(move |_, window, cx| {
-                    let _ = new_list.update(cx, |this, cx| this.new_changelist(window, cx));
-                }))
+                let menu = menu
+                    .item(Item::new(tr("changes.directories")).checked(dirs).on_click(move |_, _, cx| {
+                        let _ = tree.update(cx, |this, cx| {
+                            this.change_view_options("commit", |s| s.preferences.group_changes = !dirs, cx);
+                        });
+                    }))
+                    .item(
+                        Item::new(tr("changes.show.untracked"))
+                            .checked(untracked)
+                            .on_click(move |_, _, cx| {
+                                let _ = visibility.update(cx, |this, cx| {
+                                    this.change_view_options("commit", |s| s.preferences.show_unversioned = !untracked, cx);
+                                });
+                            }),
+                    )
+                    .separator()
+                    .item(Item::new(tr("list.new")).on_click(move |_, window, cx| {
+                        let _ = new_list.update(cx, |this, cx| this.new_changelist(window, cx));
+                    }));
+                Self::patch_menu(menu, &root, cx)
             });
         let files = self.project.active.file.clone();
         let active = files
@@ -1007,6 +1011,21 @@ mod tests {
         range: true,
         toggle: false,
     };
+
+    #[test]
+    fn m5_patch_selection_includes_rename_sources_and_rejects_mixed_groups() {
+        let mut panel = panel_with(&[('R', ' ', "new"), (' ', 'M', "other"), ('U', 'U', "conflict"), ('?', '?', "local")]);
+        panel.status[0].original_path = Some("old".into());
+        panel.select_change(2);
+        assert_eq!(panel.patch_paths().unwrap(), ["old", "new"]);
+        panel.select_rows(3, RANGE);
+        assert_eq!(panel.patch_paths().unwrap(), ["old", "new", "other"]);
+        panel.select_rows(1, TOGGLE);
+        assert!(panel.patch_paths().is_none());
+        panel.select_rows(1, TOGGLE);
+        panel.select_rows(4, TOGGLE);
+        assert!(panel.patch_paths().is_none());
+    }
 
     #[test]
     fn m5_project_status_refresh_keeps_the_active_path_and_drops_missing_files() {

@@ -1,0 +1,18 @@
+{
+  "head": "d7c0638a563e6d723aad1cdb356ddfe6956700fc",
+  "dpi": 192,
+  "client": [
+    2880,
+    1704
+  ],
+  "export_matches_git": true,
+  "patch_bytes": 6061,
+  "cancel_preserved_files": true,
+  "back_preserved_path": true,
+  "stale_patch_rejected": true,
+  "untracked_unchanged": true,
+  "preview_read_only": true,
+  "round_trip": true,
+  "index_unchanged": true,
+  "unchanged": true
+}

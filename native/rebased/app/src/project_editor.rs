@@ -52,6 +52,10 @@ impl Options {
 }
 
 impl FileEditor {
+    pub(super) fn has_pending_edits(&self) -> bool {
+        self.dirty || self.saving
+    }
+
     pub(super) fn needs_guard(&self, cx: &App) -> bool {
         self.saving || self.modified(cx)
     }
