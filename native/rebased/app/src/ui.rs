@@ -540,6 +540,22 @@ pub fn form_row() -> f32 {
     (metrics::SETTINGS_STEP - metrics::SETTINGS_GAP).max(body() + 6.)
 }
 
+pub fn radio(selected: bool) -> Div {
+    let p = palette();
+    div()
+        .size(px(16.))
+        .rounded_full()
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .border_1()
+        .border_color(rgb(if selected { p.accent } else { secondary() }))
+        .when(selected, |d| {
+            d.bg(rgb(p.accent)).child(div().size(px(6.)).rounded_full().bg(rgb(0xffffff)))
+        })
+}
+
 pub fn checkbox(checked: bool) -> impl IntoElement {
     check_state(checked, false)
 }

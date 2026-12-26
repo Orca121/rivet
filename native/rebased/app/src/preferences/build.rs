@@ -2,22 +2,6 @@
 use super::*;
 use rebased_core::settings::BuildSync;
 
-fn radio(selected: bool) -> Div {
-    let p = ui::palette();
-    div()
-        .size(px(16.))
-        .rounded_full()
-        .flex_none()
-        .flex()
-        .items_center()
-        .justify_center()
-        .border_1()
-        .border_color(rgb(if selected { p.accent } else { ui::secondary() }))
-        .when(selected, |d| {
-            d.bg(rgb(p.accent)).child(div().size(px(6.)).rounded_full().bg(rgb(0xffffff)))
-        })
-}
-
 impl Dialog {
     pub(super) fn build_page(&self, mut body: Div, root: &RootView, cx: &Context<RootView>) -> Div {
         let Some(project) = root.settings_project() else {
@@ -31,7 +15,7 @@ impl Dialog {
                 .id(key)
                 .h(px(ui::form_row()))
                 .gap(px(8.))
-                .when_some(any, |d, any| d.ml(px(24.)).child(radio(policy.any == any)))
+                .when_some(any, |d, any| d.ml(px(24.)).child(ui::radio(policy.any == any)))
                 .when(any.is_none(), |d| d.child(ui::checkbox(policy.enabled)))
                 .child(label(key));
             if disabled {

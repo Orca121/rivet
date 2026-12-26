@@ -226,6 +226,18 @@ impl RootView {
         true
     }
 
+    pub(super) fn reload_clean_editors(&mut self, cx: &mut Context<Self>) {
+        let files = self
+            .project
+            .tabs()
+            .filter(|tab| tab.editor.as_ref().is_some_and(|e| !e.has_pending_edits()))
+            .filter_map(|tab| tab.file.clone())
+            .collect::<Vec<_>>();
+        for file in files {
+            self.read_project_file(file, cx);
+        }
+    }
+
     pub(super) fn editor_dirty(&self) -> bool {
         self.project.active.editor.as_ref().is_some_and(|editor| editor.dirty)
     }

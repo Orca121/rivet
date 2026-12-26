@@ -54,7 +54,7 @@ fn read_marker(dir: &Path, name: &str) -> Result<Option<String>, String> {
     Ok(Some(text.trim().to_owned()))
 }
 
-fn worktree_git_dir(repo: &Path) -> Result<PathBuf, String> {
+pub(super) fn worktree_git_dir(repo: &Path) -> Result<PathBuf, String> {
     let dir = repo.join(".git");
     if dir.is_dir() && std::env::var_os("GIT_DIR").is_none() {
         return Ok(dir);
@@ -171,7 +171,7 @@ impl AbortReview {
 }
 
 /// Compare live changes without saving patches or loading entire diffs into memory.
-fn fingerprint(repo: &Path, flags: &[&str]) -> Result<u64, String> {
+pub(super) fn fingerprint(repo: &Path, flags: &[&str]) -> Result<u64, String> {
     let mut child = crate::process::git_command()
         .arg("-C")
         .arg(repo)

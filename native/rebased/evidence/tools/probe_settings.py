@@ -193,6 +193,16 @@ def exercise(exe, out, root, mode):
                                '<plugin id="org.jetbrains.plugins.github" min-version="243" max-version="251.*"/>'
                                '<plugin id="vendor.fixture"/></component></project>', encoding="utf8")
         original_xml = declaration.read_bytes()
+    if mode == "--reset":
+        def reset_git(*args):
+            return subprocess.check_output(["git", *args], cwd=repo, env=env)
+
+        (repo / "README.md").write_bytes(b"# Second revision\n")
+        reset_git("commit", "-m", "Edit project title", "--", "README.md")
+        tip = reset_git("rev-parse", "HEAD").decode().strip()
+        (repo / "docs/notes.md").write_bytes(b"# Staged notes\n")
+        reset_git("add", "--", "docs/notes.md")
+        saved_files = {p: (repo / p).read_bytes() for p in ("README.md", "docs/notes.md", "src/main.rs", "binary.dat", "src/local.txt")}
     before = state()
     user = ctypes.windll.user32
     report = dict(head=head, dpi=192, client=[2880, 1704])
@@ -203,8 +213,8 @@ def exercise(exe, out, root, mode):
     runs = 1 if mode in ("--layout", "--font-scroll", "--git-update", "--patch") else 2
     for iteration in range(6 if mode == "--panes" else runs):
         app_env = env
-        if mode == "--patch":
-            app_env = dict(env, REBASED_START="status")
+        if mode in ("--patch", "--reset"):
+            app_env = dict(env, REBASED_START="status" if mode == "--patch" else "log")
         if mode == "--panes":
             placement = ("bottom", "right", "tool")[iteration % 3]
             config.write_text("theme=dark\nenable_indexing=false\nlog_branches=true\n"
@@ -1719,6 +1729,82 @@ def exercise(exe, out, root, mode):
                     if saved.get(k) != "false":
                         raise RuntimeError(f"Did not save {k}")
                 continue
+            if mode == "--reset":
+                def open_reset(y, name):
+                    point = round(552 * scale) | (round(y * scale) << 16)
+                    for message, pressed in ((0x200, 0), (0x204, 2), (0x205, 0)):
+                        user.PostMessageW(hwnd, message, pressed, point)
+                    time.sleep(0.85)
+                    frame(name + "-menu")
+                    click(hwnd, 635, y + 153)
+                    time.sleep(1.25)
+                    frame(name)
+
+                def selected_option(name, position):
+                    with Image.open(out / (name + ".png")) as shot:
+                        active = [i for i in range(4)
+                                  if shot.getpixel((round(456 * scale), round((383 + 51 * i) * scale)))[:3] == (56, 113, 225)]
+                        if active != [position]:
+                            raise RuntimeError(f"Unexpected Reset mode in {name}: {active}")
+
+                if not iteration:
+                    open_reset(157, "mixed")
+                    selected_option("mixed", 1)
+                    key(hwnd, 0x28)
+                    key(hwnd, 0x0D)
+                    frame("hard-blocked")
+                    if state() != before:
+                        raise RuntimeError("Hard reset ran without the discard confirmation")
+                    key(hwnd, 0x1B)
+                    frame("cancelled")
+                    if state() != before or "reset_mode" in settings():
+                        raise RuntimeError("Cancel changed the repository or saved a mode")
+                    open_reset(157, "second")
+                    key(hwnd, 0x26)
+                    frame("soft")
+                    selected_option("soft", 0)
+                    key(hwnd, 0x0D)
+                    for _ in range(40):
+                        if settings().get("reset_mode", "").startswith("soft="):
+                            break
+                        time.sleep(0.25)
+                    frame("after")
+                    if reset_git("rev-parse", "HEAD").decode().strip() != head or reset_git("rev-parse", "ORIG_HEAD").decode().strip() != tip:
+                        raise RuntimeError("Reset did not move to the selected commit")
+                    if not settings().get("reset_mode", "").startswith("soft="):
+                        raise RuntimeError("Soft mode was not saved")
+                    post_reset = state()
+                else:
+                    open_reset(131, "restored")
+                    selected_option("restored", 0)
+                    key(hwnd, 0x1B)
+                    if state() != post_reset:
+                        raise RuntimeError("Reopening the dialog modified the repository")
+                    open_reset(131, "before-edit")
+                    click(hwnd, 491, 485)
+                    click(hwnd, 461, 571)
+                    frame("hard-confirmed")
+                    readme = repo / "README.md"
+                    readme.write_bytes(b"External edit after preview\n")
+                    stale = state()
+                    key(hwnd, 0x0D)
+                    for _ in range(15):
+                        time.sleep(0.5)
+                        frame("stale")
+                        with Image.open(out / "stale.png") as shot:
+                            message = shot.crop(tuple(round(v * scale) for v in (455, 378, 990, 464))).convert("RGB")
+                            if sum(n for n, (r, g, b) in message.getcolors(65536) if r > 175 and g < 118 and b < 118) > 80:
+                                break
+                    else:
+                        raise RuntimeError("No rejection was shown for an edit after review")
+                    if stale != state() or readme.read_bytes() != b"External edit after preview\n":
+                        raise RuntimeError("Reset overwrote a late edit")
+                    key(hwnd, 0x1B)
+                    readme.write_bytes(saved_files["README.md"])
+                    if state() != post_reset or not settings().get("reset_mode", "").startswith("soft="):
+                        raise RuntimeError("Stale reset modified the repository or remembered Hard")
+                continue
+
             if mode == "--patch":
                 patch = root / "review.patch"
                 source = repo / "src/main.rs"
@@ -2150,7 +2236,15 @@ def exercise(exe, out, root, mode):
         if process.returncode:
             raise RuntimeError("Terminal window exited with an error")
     after = state()
-    if mode == "--git-recovery":
+    if mode == "--reset":
+        if after[1] != before[1] or after[3] != before[3] or any((repo / p).read_bytes() != contents for p, contents in saved_files.items()):
+            raise RuntimeError("Soft reset modified the index or worktree")
+        if reset_git("diff", "--cached", "--name-only").splitlines() != [b"README.md", b"docs/notes.md"]:
+            raise RuntimeError("Unexpected staged paths after soft reset")
+        report.update(original_head=tip, target=head, mode="soft", orig_head_verified=True, index_unchanged=True,
+                      files_unchanged=True, cancelled=True, hard_confirmation_required=True, reopened=True,
+                      restored_mode="soft", late_edit_preserved=True)
+    elif mode == "--git-recovery":
         recovery.verify_recovery(after, report)
     elif mode == "--git-update":
         git_options.verify_update(after, report)

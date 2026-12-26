@@ -1,0 +1,19 @@
+{
+  "head": "d7c0638a563e6d723aad1cdb356ddfe6956700fc",
+  "dpi": 192,
+  "client": [
+    2880,
+    1704
+  ],
+  "original_head": "7b5b1b405b4b532875fb83e8365564ac5e5fba5a",
+  "target": "d7c0638a563e6d723aad1cdb356ddfe6956700fc",
+  "mode": "soft",
+  "orig_head_verified": true,
+  "index_unchanged": true,
+  "files_unchanged": true,
+  "cancelled": true,
+  "hard_confirmation_required": true,
+  "reopened": true,
+  "restored_mode": "soft",
+  "late_edit_preserved": true
+}

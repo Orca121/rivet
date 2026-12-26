@@ -14,9 +14,11 @@ use crate::diff::{DiffHunk, DiffLine};
 mod conflict;
 mod patch;
 mod recovery;
+mod reset;
 pub use conflict::ConflictFile;
 pub use patch::PatchReview;
 pub use recovery::{AbortReview, OperationKind, PendingOperation};
+pub use reset::{ResetMode, ResetReview};
 
 /// One local or remote-tracking branch from `git for-each-ref`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1498,6 +1500,7 @@ fn run_git_with_env(repo: &Path, args: &[&str], envs: &[(&str, &str)]) -> Result
 mod tests {
     mod patch;
     mod recovery;
+    mod reset;
     use super::*;
     use crate::git_compat::init_repo;
     use std::process::Command;

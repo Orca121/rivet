@@ -288,8 +288,11 @@ impl LogTable {
                 let _ = open.update(cx, |this, cx| this.workspace_selected(WorkspacePanelKind::Diff, window, cx));
             }
         })
-        .context_menu(move |menu, _, _| {
+        .context_menu(move |menu, _, cx| {
             let diff = owner.clone();
+            let reset = owner.clone();
+            let target = hash.clone();
+            let allow_reset = owner.upgrade().is_some_and(|root| root.read(cx).can_reset(&target));
             let hash = hash.clone();
             let message = subject.clone();
             let parent = owner.clone();
@@ -310,6 +313,10 @@ impl LogTable {
                 }))
                 .item(Item::new(tr("child")).on_click(move |_, _, cx| {
                     let _ = child.update(cx, |this, cx| this.select_log_related(false, cx));
+                }))
+                .separator()
+                .item(Item::new(tr("reset.menu")).disabled(!allow_reset).on_click(move |_, window, cx| {
+                    let _ = reset.update(cx, |this, cx| this.begin_reset(&target, window, cx));
                 }))
         })
         .into_any_element()

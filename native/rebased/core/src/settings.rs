@@ -443,6 +443,7 @@ pub struct Preferences {
     pub textmate_bundles: std::collections::BTreeMap<PathBuf, bool>,
     pub languages: crate::language::Languages,
     pub build_sync: std::collections::BTreeMap<PathBuf, BuildSync>,
+    pub reset_modes: std::collections::BTreeMap<PathBuf, crate::write_ops::ResetMode>,
     pub terminal_enabled: bool,
     pub github_enabled: bool,
     pub gitlab_enabled: bool,
@@ -583,6 +584,7 @@ impl Default for Preferences {
             textmate_bundles: Default::default(),
             languages: Default::default(),
             build_sync: Default::default(),
+            reset_modes: Default::default(),
             terminal_enabled: true,
             github_enabled: true,
             gitlab_enabled: true,
@@ -818,6 +820,16 @@ impl Preferences {
                         crate::language::Language::parse(id).filter(|_| crate::language::Languages::valid_path(Path::new(path)))
                     {
                         self.languages.0.insert(path.into(), lang);
+                    }
+                }
+            }
+            "reset_mode" => {
+                if let Some((name, path)) = value.split_once('=') {
+                    if let Some(mode) = crate::write_ops::ResetMode::ALL
+                        .into_iter()
+                        .find(|mode| mode.name() == name && crate::locations::valid_folder(Path::new(path)))
+                    {
+                        self.reset_modes.insert(path.into(), mode);
                     }
                 }
             }
@@ -1058,6 +1070,9 @@ impl Preferences {
         }
         for (path, policy) in &self.build_sync {
             let _ = writeln!(text, "build_sync={}={}", policy.name(), path.display());
+        }
+        for (path, mode) in &self.reset_modes {
+            let _ = writeln!(text, "reset_mode={}={}", mode.name(), path.display());
         }
         for (path, ids) in &self.required_plugins {
             for id in ids {
@@ -1545,6 +1560,23 @@ mod tests {
             root.display()
         ));
         assert!(ignored.preferences.languages.0.is_empty());
+    }
+
+    #[test]
+    fn m5_reset_keeps_modes_separate_for_each_repository() {
+        use crate::write_ops::ResetMode;
+        let mut settings = Settings::default();
+        let root = std::env::temp_dir().join("项目=sample");
+        for mode in ResetMode::ALL {
+            settings.preferences.reset_modes.insert(root.join(mode.name()), mode);
+        }
+        let text = format!(
+            "{}reset_mode=invalid={}\nreset_mode=hard=relative\n",
+            settings.render(),
+            root.display()
+        );
+        assert_eq!(Settings::parse(&text).preferences.reset_modes, settings.preferences.reset_modes);
+        assert_eq!(ResetMode::default(), ResetMode::Mixed);
     }
 
     #[test]

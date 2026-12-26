@@ -174,15 +174,7 @@ impl RootView {
                         this.refresh_file_status(cx);
                         this.update_project_files(cx);
                         if !create {
-                            let files = this
-                                .project
-                                .tabs()
-                                .filter(|tab| tab.editor.as_ref().is_some_and(|e| !e.has_pending_edits()))
-                                .filter_map(|tab| tab.file.clone())
-                                .collect::<Vec<_>>();
-                            for file in files {
-                                this.read_project_file(file, cx);
-                            }
+                            this.reload_clean_editors(cx);
                         }
                     }
                     Err(error) => {
