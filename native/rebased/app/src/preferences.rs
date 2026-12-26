@@ -3,6 +3,7 @@ mod build;
 mod bundles;
 mod fields;
 pub(crate) mod git;
+mod inspections;
 mod keymap;
 mod languages;
 mod locations;
@@ -227,6 +228,7 @@ fn matches_query(key: &'static str, query: &str) -> bool {
         "languageDefaults" => tr("searchTokenColors"),
         "schemeGeneral" => tr("searchSchemeGeneral"),
         "commit" => tr("searchCommit"),
+        "inspections" => tr("searchInspections"),
         "advanced" => tr("searchProject"),
         "log" => tr("searchLog"),
         _ => "",
@@ -267,7 +269,7 @@ pub(super) struct Dialog {
     tree_wheel: wheel::Wheel,
     content_wheel: wheel::Wheel,
     content: ScrollHandle,
-    inspection: usize,
+    inspection: commit::Inspection,
     os_dark: bool,
     help: bool,
     sidebar: Option<f32>,
@@ -305,7 +307,7 @@ impl Dialog {
             tree_wheel: wheel::Wheel::default(),
             content_wheel: wheel::Wheel::default(),
             content: ScrollHandle::new(),
-            inspection: 0,
+            inspection: commit::Inspection::Blank,
             os_dark: true,
             help: false,
             sidebar: None,
@@ -1527,104 +1529,6 @@ impl Dialog {
         }
         preview
     }
-    fn commit(&self, cx: &Context<RootView>) -> Div {
-        let o = &self.draft.preferences;
-        let p = ui::palette();
-        let mut list = column()
-            .w(px(316.))
-            .h(px(120.))
-            .border_1()
-            .border_color(rgb(p.border))
-            .pl(px(12.))
-            .pr(px(3.));
-        let mut active = false;
-        for (i, (key, checked)) in [
-            ("checkBlank", o.check_blank),
-            ("checkBody", o.check_body),
-            ("checkSubject", o.check_subject),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            if i == self.inspection {
-                active = checked;
-            }
-            list = list.child(
-                row()
-                    .h(px(24.))
-                    .gap(px(25.))
-                    .child(
-                        row()
-                            .id(("inspection", i))
-                            .flex_1()
-                            .h_full()
-                            .rounded(px(4.))
-                            .pl(px(10.))
-                            .child(label(key))
-                            .when(i == self.inspection, |el| el.bg(rgb(p.inactive)))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                if let Some(d) = &mut this.preferences {
-                                    d.inspection = i;
-                                }
-                                cx.notify();
-                            })),
-                    )
-                    .child(
-                        div()
-                            .id(("inspection-box", i))
-                            .cursor_pointer()
-                            .child(ui::checkbox(checked))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                if let Some(d) = &mut this.preferences {
-                                    d.inspection = i;
-                                    let o = &mut d.draft.preferences;
-                                    match i {
-                                        0 => o.check_blank = !checked,
-                                        1 => o.check_body = !checked,
-                                        _ => o.check_subject = !checked,
-                                    }
-                                }
-                                cx.notify();
-                            })),
-                    ),
-            );
-        }
-        let mut details = column().pt(px(5.)).gap(px(8.)).when(!active, |el| el.opacity(0.45)).child(
-            row().gap_2().child(label("severity")).child(
-                row()
-                    .w(px(101.))
-                    .h(px(22.))
-                    .border_1()
-                    .border_color(rgb(p.outline))
-                    .rounded(px(4.))
-                    .px_2()
-                    .gap_1()
-                    .child(div().text_color(rgb(0xe3ae45)).child("⚠"))
-                    .child(tr("warning"))
-                    .child(ui::icon("icons/chevronDown.svg")),
-            ),
-        );
-        if self.inspection != 0 {
-            let (limit, set): (u8, SetChoice) = if self.inspection == 1 {
-                (o.body_limit, |s, v| s.preferences.body_limit = v.parse().unwrap_or(72))
-            } else {
-                (o.subject_limit, |s, v| s.preferences.subject_limit = v.parse().unwrap_or(72))
-            };
-            details = details.child(
-                row().gap_2().child(label("limit")).child(
-                    Choice::new("limit", limit, 67., [40, 50, 60, 70, 72, 80, 88, 100, 120, 140], set)
-                        .disabled(!active)
-                        .render(cx),
-                ),
-            );
-        }
-        column()
-            .px(px(16.))
-            .pt(px(9.))
-            .child(check("clear", o.clear_initial, |s, v| s.preferences.clear_initial = v, cx))
-            .child(label("inspect").mt(px(28.)).mb(px(6.)))
-            .child(row().items_start().gap(px(8.)).child(list).child(details))
-    }
     fn preview_location(&self, cx: &Context<RootView>) -> Div {
         let o = &self.draft.preferences;
         let mut group = row().ml(px(24.)).h(px(ui::form_row())).gap(px(16.)).child(label("previewLocation"));
@@ -2009,7 +1913,7 @@ impl Dialog {
                 .child(check("shelfStage", o.shelf_stage, |s, v| s.preferences.shelf_stage = v, cx))
                 .child(note("shelfNote"))
                 .child(row().child(visit("confirmation", "confirmation", cx))),
-            "commit" | "inspections" => self.commit(cx),
+            "commit" | "inspections" => self.inspection_page(body, cx),
             "log" => self.log(cx),
             "font" | "schemeFont" | "consoleFont" => self.font_page(cx),
             "scheme" => self.scheme(cx),
@@ -2351,6 +2255,7 @@ mod tests {
             ("soft wrap", "general"),
             ("read-only line height", "reader"),
             ("Commit", "commit"),
+            ("inspection severity", "inspections"),
             ("issue navigation", "issue"),
             ("scopes", "scopes"),
             ("File and Code", "templates"),

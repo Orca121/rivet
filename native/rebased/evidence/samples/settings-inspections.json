@@ -1,0 +1,32 @@
+{
+  "head": "d7c0638a563e6d723aad1cdb356ddfe6956700fc",
+  "dpi": 192,
+  "client": [
+    2880,
+    1704
+  ],
+  "inspections": {
+    "check_blank": "true",
+    "check_subject": "true",
+    "check_body": "true",
+    "blank_severity": "error",
+    "subject_severity": "weak_warning",
+    "body_severity": "warning",
+    "subject_limit": "40",
+    "body_limit": "72"
+  },
+  "cancel": true,
+  "restart": true,
+  "notices": [
+    "weak_warning",
+    "error",
+    "weak_warning",
+    "error"
+  ],
+  "linked_rules": [
+    "blank",
+    "subject"
+  ],
+  "shared_subject_options": true,
+  "unchanged": true
+}

@@ -89,6 +89,30 @@ impl ThemeMode {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum InspectionLevel {
+    WeakWarning,
+    #[default]
+    Warning,
+    Error,
+}
+
+impl InspectionLevel {
+    pub const ALL: [Self; 3] = [Self::Error, Self::Warning, Self::WeakWarning];
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::WeakWarning => "weak_warning",
+            Self::Warning => "warning",
+            Self::Error => "error",
+        }
+    }
+
+    fn parse(value: &str) -> Self {
+        Self::ALL.into_iter().find(|level| level.name() == value).unwrap_or_default()
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum MainMenu {
     #[default]
@@ -387,6 +411,9 @@ pub struct Preferences {
     pub check_blank: bool,
     pub check_subject: bool,
     pub check_body: bool,
+    pub blank_severity: InspectionLevel,
+    pub subject_severity: InspectionLevel,
+    pub body_severity: InspectionLevel,
     pub clear_initial: bool,
     pub log_refs: bool,
     pub log_first_ref: bool,
@@ -522,6 +549,9 @@ impl Default for Preferences {
             check_blank: false,
             check_subject: false,
             check_body: false,
+            blank_severity: InspectionLevel::Warning,
+            subject_severity: InspectionLevel::Warning,
+            body_severity: InspectionLevel::Warning,
             clear_initial: true,
             log_refs: true,
             log_first_ref: true,
@@ -729,6 +759,9 @@ impl Preferences {
             "check_blank" => self.check_blank = value.parse().unwrap_or(self.check_blank),
             "check_subject" => self.check_subject = value.parse().unwrap_or(self.check_subject),
             "check_body" => self.check_body = value.parse().unwrap_or(self.check_body),
+            "blank_severity" => self.blank_severity = InspectionLevel::parse(value),
+            "subject_severity" => self.subject_severity = InspectionLevel::parse(value),
+            "body_severity" => self.body_severity = InspectionLevel::parse(value),
             "clear_initial" => self.clear_initial = value.parse().unwrap_or(self.clear_initial),
             "log_refs" => self.log_refs = value.parse().unwrap_or(self.log_refs),
             "log_first_ref" => self.log_first_ref = value.parse().unwrap_or(self.log_first_ref),
@@ -977,6 +1010,9 @@ impl Preferences {
         let _ = writeln!(text, "check_blank={}", self.check_blank);
         let _ = writeln!(text, "check_subject={}", self.check_subject);
         let _ = writeln!(text, "check_body={}", self.check_body);
+        let _ = writeln!(text, "blank_severity={}", self.blank_severity.name());
+        let _ = writeln!(text, "subject_severity={}", self.subject_severity.name());
+        let _ = writeln!(text, "body_severity={}", self.body_severity.name());
         let _ = writeln!(text, "clear_initial={}", self.clear_initial);
         let _ = writeln!(text, "log_refs={}", self.log_refs);
         let _ = writeln!(text, "log_first_ref={}", self.log_first_ref);
@@ -1697,6 +1733,19 @@ mod tests {
             Settings::parse("reader_mode=1\nreader_ligatures=yes\nreader_line_spacing=bad\n"),
             Settings::default()
         );
+    }
+
+    #[test]
+    fn m5_commit_severities_survive_disabled_rules_and_legacy_settings() {
+        let mut settings = Settings::parse("check_subject=true\nsubject_limit=50\nbody_severity=unknown\n");
+        let o = &mut settings.preferences;
+        assert_eq!(o.subject_severity, InspectionLevel::Warning);
+        assert_eq!(o.body_severity, InspectionLevel::Warning);
+        assert_eq!(o.subject_limit, 50);
+        o.subject_severity = InspectionLevel::Error;
+        o.blank_severity = InspectionLevel::WeakWarning;
+        o.check_subject = false;
+        assert_eq!(Settings::parse(&settings.render()), settings);
     }
 
     #[test]

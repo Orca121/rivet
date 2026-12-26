@@ -856,17 +856,7 @@ impl RootView {
                     .child(self.commit_message_field(cx))
                     .when_some(
                         commit::inspection(&self.git.write_message, &self.settings.preferences),
-                        |el, issue| {
-                            el.child(
-                                div()
-                                    .mx(px(12.))
-                                    .mb(px(6.))
-                                    .text_size(px(ui::small()))
-                                    .text_color(rgb(if ui::is_dark() { 0xe4b668 } else { 0x996700 }))
-                                    .truncate()
-                                    .child(issue),
-                            )
-                        },
+                        |el, issue| el.child(self.inspection_notice(issue, cx)),
                     )
                     .when(remote, |el| el.child(self.remote_controls(cx)))
                     .when(!remote, |el| {

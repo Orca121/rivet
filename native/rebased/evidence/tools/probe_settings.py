@@ -17,6 +17,42 @@ from probe_workspace import click, key, drag
 from probe_project import setup
 
 
+def check_inspection_frames(out, scale):
+    def crop(name, box):
+        with Image.open(out / (name + ".png")) as image:
+            return image.crop(tuple(round(v * scale) for v in box)).convert("RGB")
+
+    notices = {}
+    for name, color in (("weak-subject", (111, 115, 122)), ("error-blank", (229, 90, 90))):
+        notice = crop(name, (50, 762, 348, 783))
+        if sum(n for n, rgb in notice.getcolors(65536) if rgb == color) < 20 * scale ** 2:
+            raise RuntimeError(f"Missing severity color in {name}")
+        notices[name] = notice
+    for name, original in (("fallback", "weak-subject"), ("restored", "error-blank")):
+        if ImageChops.difference(notices[original], crop(name, (50, 762, 348, 783))).getbbox():
+            raise RuntimeError(f"Unexpected inspection after changing the blank line rule in {name}")
+
+    for name, start, selected in (("notice-settings", 209, 0), ("subject-settings", 209, 2),
+                                  ("commit-subject", 257, 2)):
+        rows = crop(name, (785, start, 787, start + 49))
+        colors = [rows.getpixel((0, round(i * 24 * scale))) for i in range(3)]
+        if colors[selected] == colors[1] or colors[2 - selected] != colors[1]:
+            raise RuntimeError(f"Incorrect rule selected in {name}")
+    def option_text(name, offset):
+        values = []
+        for x, y, width in ((917, 200, 94), (947, 236, 29)):
+            area = crop(name, (x, y + offset, x + width, y + offset + 18))
+            mask = area.convert("L").point(lambda v: 255 if v > 112 else 0)
+            if not mask.getbbox():
+                raise RuntimeError(f"Missing option text in {name}")
+            values.append(mask.crop(mask.getbbox()))
+        return values
+
+    expected = option_text("subject-settings", 0)
+    if option_text("commit-subject", 47.5) != expected:
+        raise RuntimeError("Subject severity or margin changed after restart")
+
+
 def exercise(exe, out, root, mode):
     config = root / "settings.txt"
     config.write_text("theme=dark\nenable_indexing=false\nlog_in_editor=true\n")
@@ -1673,6 +1709,71 @@ def exercise(exe, out, root, mode):
                     if saved.get(k) != "false":
                         raise RuntimeError(f"Did not save {k}")
                 continue
+            if mode == "--inspections":
+                def choose(x, y, position, name):
+                    pick(x, y)
+                    frame(name)
+                    for _ in range(position):
+                        key(hwnd, 0x28)
+                    key(hwnd, 0x0D)
+
+                expected = dict(check_blank="true", check_subject="true", check_body="true",
+                                blank_severity="error", subject_severity="weak_warning",
+                                body_severity="warning", subject_limit="40", body_limit="72")
+                if not iteration:
+                    select_page("inspection severity", False)
+                    frame("inspections")
+                    pick(268, 96)
+                    frame("all-on")
+                    choose(707, 132, 1, "blank-level")
+                    pick(347, 178)
+                    frame("subject")
+                    choose(707, 132, 3, "subject-level")
+                    choose(695, 168, 1, "subject-limit")
+                    frame("subject-draft")
+                    if settings().get("check_blank") == "true":
+                        raise RuntimeError("Inspection options applied before Apply")
+                    pick(831, 669)
+                    frame("applied")
+                    pick(268, 96)
+                    frame("all-off")
+                    pick(754, 669)
+                else:
+                    select_page("commit", False)
+                    frame("commit-settings")
+                    pick(370, 236)
+                    frame("commit-subject")
+                    pick(754, 669)
+                saved = settings()
+                for name, value in expected.items():
+                    if saved.get(name) != value:
+                        raise RuntimeError(f"Expected {name}={value}, got {saved.get(name)}")
+                if not iteration:
+                    click(hwnd, 119, 603)
+                    type_text("A long subject that exceeds the configured forty characters")
+                    frame("weak-subject")
+                    key(hwnd, 0x0D)
+                    type_text("body")
+                    frame("error-blank")
+                    click(hwnd, 99, 773)
+                    frame("notice-settings")
+                    pick(268, 130)
+                    pick(667, 669)
+                    frame("fallback")
+                    if settings().get("check_blank") != "false":
+                        raise RuntimeError("Could not disable the blank line rule")
+                    click(hwnd, 99, 773)
+                    frame("subject-settings")
+                    pick(268, 130)
+                    pick(667, 669)
+                    frame("restored")
+                else:
+                    check_inspection_frames(out, scale)
+                    report.update(notices=["weak_warning", "error", "weak_warning", "error"],
+                                  linked_rules=["blank", "subject"], shared_subject_options=True)
+                report.update(inspections=expected, cancel=True, restart=bool(iteration))
+                continue
+
             if mode == "--editor":
                 previous = settings()
                 frame(f"appearance-{iteration}")

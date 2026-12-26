@@ -1,6 +1,7 @@
 use super::*;
 use gpui::component::input::{InputEvent, Textarea, TextareaState};
 use gpui::{Entity, Subscription};
+use rebased_core::settings::{InspectionLevel, Preferences};
 use rebased_core::write_ops::{amend_commit, amend_source, push_reviewed};
 use std::sync::Arc;
 
@@ -246,19 +247,57 @@ pub(super) struct MessageEditor {
     _changes: Subscription,
 }
 
-pub(super) fn inspection(message: &str, o: &rebased_core::settings::Preferences) -> Option<&'static str> {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Inspection {
+    Blank,
+    Body,
+    Subject,
+}
+
+impl Inspection {
+    pub(super) const ALL: [Self; 3] = [Self::Blank, Self::Body, Self::Subject];
+
+    pub(super) fn enabled(self, o: &Preferences) -> bool {
+        match self {
+            Self::Blank => o.check_blank,
+            Self::Body => o.check_body,
+            Self::Subject => o.check_subject,
+        }
+    }
+
+    pub(super) fn level(self, o: &Preferences) -> InspectionLevel {
+        match self {
+            Self::Blank => o.blank_severity,
+            Self::Body => o.body_severity,
+            Self::Subject => o.subject_severity,
+        }
+    }
+
+    pub(super) fn message(self) -> &'static str {
+        preferences::tr(match self {
+            Self::Blank => "inspectionBlank",
+            Self::Body => "inspectionBody",
+            Self::Subject => "inspectionSubject",
+        })
+    }
+}
+
+pub(super) fn inspection(message: &str, o: &Preferences) -> Option<Inspection> {
+    if !Inspection::ALL.into_iter().any(|rule| rule.enabled(o)) {
+        return None;
+    }
     let mut lines = message.lines();
-    if o.check_subject && lines.next().unwrap_or_default().chars().count() > o.subject_limit as usize {
-        return Some(preferences::tr("inspectionSubject"));
-    }
-    let mut body = message.lines().skip(1).peekable();
-    if o.check_blank && body.peek().is_some_and(|line| !line.trim().is_empty()) {
-        return Some(preferences::tr("inspectionBlank"));
-    }
-    if o.check_body && body.any(|line| line.chars().count() > o.body_limit as usize) {
-        return Some(preferences::tr("inspectionBody"));
-    }
-    None
+    let subject = lines.next().unwrap_or_default();
+    let mut body = lines.peekable();
+    [Inspection::Subject, Inspection::Blank, Inspection::Body]
+        .into_iter()
+        .filter(|rule| rule.enabled(o))
+        .filter(|rule| match rule {
+            Inspection::Subject => subject.chars().nth(o.subject_limit as usize).is_some(),
+            Inspection::Blank => body.peek().is_some_and(|line| !line.trim().is_empty()),
+            Inspection::Body => body.any(|line| line.chars().nth(o.body_limit as usize).is_some()),
+        })
+        .min_by_key(|rule| std::cmp::Reverse(rule.level(o)))
 }
 impl RootView {
     pub(super) fn submit_commit(&mut self, push: bool) {
@@ -311,7 +350,7 @@ impl RootView {
                 InputEvent::Change => {
                     this.git.write_message = state.read(cx).value().to_string();
                     let o = &this.settings.preferences;
-                    if o.check_subject || o.check_body || o.check_blank {
+                    if Inspection::ALL.into_iter().any(|rule| rule.enabled(o)) {
                         cx.notify();
                     }
                 }
@@ -545,14 +584,35 @@ mod tests {
         let mut o = rebased_core::settings::Preferences::default();
         assert_eq!(inspection("hello\nbody", &o), None);
         o.check_blank = true;
-        assert_eq!(inspection("hello\nbody", &o), Some(preferences::tr("inspectionBlank")));
+        assert_eq!(inspection("hello\nbody", &o), Some(Inspection::Blank));
         o.check_subject = true;
         o.subject_limit = 2;
         assert_eq!(inspection("中文\n\nbody", &o), None);
-        assert_eq!(inspection("中文!\n\nbody", &o), Some(preferences::tr("inspectionSubject")));
+        assert_eq!(inspection("中文!\n\nbody", &o), Some(Inspection::Subject));
         o.check_body = true;
         o.body_limit = 3;
-        assert_eq!(inspection("ok\n\nbody", &o), Some(preferences::tr("inspectionBody")));
+        assert_eq!(inspection("ok\n\nbody", &o), Some(Inspection::Body));
+    }
+
+    #[test]
+    fn m5_commit_inspections_rank_enabled_problems_and_keep_subject_first_on_ties() {
+        let mut o = Preferences {
+            check_blank: true,
+            check_subject: true,
+            check_body: true,
+            subject_limit: 2,
+            body_limit: 3,
+            ..Default::default()
+        };
+        let message = "中文!\r\nbody";
+        assert_eq!(inspection(message, &o), Some(Inspection::Subject));
+        o.subject_severity = InspectionLevel::WeakWarning;
+        assert_eq!(inspection(message, &o), Some(Inspection::Blank));
+        o.body_severity = InspectionLevel::Error;
+        assert_eq!(inspection(message, &o), Some(Inspection::Body));
+        o.check_body = false;
+        assert_eq!(inspection(message, &o), Some(Inspection::Blank));
+        assert_eq!(inspection("ok\r\n\r\nabc", &o), None);
     }
     #[test]
     fn m3_cancel_amend_restores_draft_and_failed_commit_never_prepares_push() {
