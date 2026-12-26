@@ -103,6 +103,14 @@ fn checked(root: &Path, path: &Path) -> io::Result<(PathBuf, fs::Metadata)> {
     Ok((full, fs::metadata(root)?))
 }
 
+pub(crate) fn regular_file(root: &Path, path: &Path) -> io::Result<PathBuf> {
+    let (full, meta) = checked(root, path)?;
+    if kind(&meta) != EntryKind::File {
+        return Err(invalid_path());
+    }
+    Ok(full)
+}
+
 /// Create one new entry in an existing work tree directory. Never replace a file.
 pub fn create_entry(root: &Path, parent: &Path, name: &str, folder: bool) -> io::Result<PathBuf> {
     create_with_content(root, parent, name, folder, &[])

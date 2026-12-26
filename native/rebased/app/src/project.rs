@@ -480,6 +480,7 @@ impl RootView {
         .into_owned();
         let full = self.git.repo_path.join(path).to_string_lossy().into_owned();
         let relative = git_path(path);
+        let git_file = relative.clone().filter(|_| !scratch && entry.kind == EntryKind::File);
         let depth = if scratch {
             0
         } else if path.is_absolute() {
@@ -602,7 +603,7 @@ impl RootView {
                     this.select_project(index, window, cx);
                 }
             }))
-            .context_menu(move |menu, _, _| {
+            .context_menu(move |menu, window, cx| {
                 let owner = action.clone();
                 let path = target.clone();
                 let history = history.clone();
@@ -660,14 +661,19 @@ impl RootView {
                         });
                     }));
                 }
-                menu.separator()
+                let menu = menu
+                    .separator()
                     .item(
                         Item::new(tr("copy.path")).on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(full.clone()))),
                     )
                     .item(
                         Item::new(tr("project.copy.relative"))
                             .on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()))),
-                    )
+                    );
+                match &git_file {
+                    Some(path) => Self::git_file_menu(menu, &action, vec![path.clone()], window, cx),
+                    None => menu,
+                }
             })
             .into_any_element()
     }

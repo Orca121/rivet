@@ -657,10 +657,15 @@ impl RootView {
             let menu = Self::patch_menu(menu, &owner, cx);
             let enabled = owner.upgrade().is_some_and(|root| root.read(cx).git.rollback_paths().is_some());
             let root = owner.clone();
-            menu.separator()
+            let menu = menu
+                .separator()
                 .item(Item::new(tr("rollback.menu")).disabled(!enabled).on_click(move |_, window, cx| {
                     let _ = root.update(cx, |this, cx| this.begin_rollback(window, cx));
-                }))
+                }));
+            let Some(view) = owner.upgrade() else { return menu };
+            let git = &view.read(cx).git;
+            let paths = git.selected_changes().into_iter().map(|i| git.status[i].path.clone()).collect();
+            Self::git_file_menu(menu, &owner, paths, window, cx)
         })
         .into_any_element()
     }

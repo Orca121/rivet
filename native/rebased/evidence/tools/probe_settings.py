@@ -218,10 +218,10 @@ def exercise(exe, out, root, mode):
     def settings():
         return dict(line.split("=", 1) for line in config.read_text(encoding="utf-8").splitlines() if "=" in line)
 
-    runs = 1 if mode in ("--layout", "--font-scroll", "--git-update", "--patch", "--rollback") else 2
+    runs = 1 if mode in ("--layout", "--font-scroll", "--git-update", "--patch", "--rollback", "--git-files") else 2
     for iteration in range(6 if mode == "--panes" else runs):
         app_env = env
-        if mode in ("--patch", "--reset", "--rollback"):
+        if mode in ("--patch", "--reset", "--rollback", "--git-files"):
             app_env = dict(env, REBASED_START="log" if mode == "--reset" else "status")
         if mode == "--panes":
             placement = ("bottom", "right", "tool")[iteration % 3]
@@ -1737,6 +1737,11 @@ def exercise(exe, out, root, mode):
                     if saved.get(k) != "false":
                         raise RuntimeError(f"Did not save {k}")
                 continue
+            if mode == "--git-files":
+                from probe_git_files import exercise_files
+                exercise_files(repo, env, out, hwnd, scale, frame, state, report)
+                continue
+
             if mode == "--rollback":
                 def review(name):
                     click(hwnd, 86, 102)
@@ -2281,7 +2286,11 @@ def exercise(exe, out, root, mode):
         if process.returncode:
             raise RuntimeError("Terminal window exited with an error")
     after = state()
-    if mode == "--rollback":
+    if mode == "--git-files":
+        if before[0] != after[0] or before[3] != after[3]:
+            raise RuntimeError("File actions changed HEAD or the unrelated unstaged diff")
+        report.update(head_unchanged=True, unrelated_diff_unchanged=True)
+    elif mode == "--rollback":
         if before[:2] != after[:2] or source.read_bytes() != staged or subprocess.check_output(["git", "diff"], cwd=repo, env=env):
             raise RuntimeError("Rollback left unstaged changes or changed HEAD or the index")
         if (repo / "binary.dat").read_bytes() != b"\0abcd" or (repo / "src/local.txt").read_bytes() != b"untracked\n":

@@ -12,11 +12,13 @@ use std::process::Stdio;
 use crate::diff::{DiffHunk, DiffLine};
 
 mod conflict;
+mod files;
 mod patch;
 mod recovery;
 mod reset;
 mod rollback;
 pub use conflict::ConflictFile;
+pub use files::{FileAction, FileReview};
 pub use patch::PatchReview;
 pub use recovery::{AbortReview, OperationKind, PendingOperation};
 pub use reset::{ResetMode, ResetReview};
@@ -1503,6 +1505,7 @@ fn run_git_with_env(repo: &Path, args: &[&str], envs: &[(&str, &str)]) -> Result
 
 #[cfg(test)]
 mod tests {
+    mod files;
     mod patch;
     mod recovery;
     mod reset;
