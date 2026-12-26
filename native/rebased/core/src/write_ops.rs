@@ -15,10 +15,12 @@ mod conflict;
 mod patch;
 mod recovery;
 mod reset;
+mod rollback;
 pub use conflict::ConflictFile;
 pub use patch::PatchReview;
 pub use recovery::{AbortReview, OperationKind, PendingOperation};
 pub use reset::{ResetMode, ResetReview};
+pub use rollback::RollbackReview;
 
 /// One local or remote-tracking branch from `git for-each-ref`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -433,6 +435,11 @@ enum PatchDirection {
 }
 
 fn selected_line_patch(path: &str, hunk: &DiffHunk, selected: &[usize], direction: PatchDirection) -> Result<String, String> {
+    let body = selected_hunk(hunk, selected, direction)?;
+    Ok(format!("diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n{body}"))
+}
+
+fn selected_hunk(hunk: &DiffHunk, selected: &[usize], direction: PatchDirection) -> Result<String, String> {
     if selected.is_empty() {
         return Err("line selection must not be empty".to_string());
     }
@@ -493,9 +500,7 @@ fn selected_line_patch(path: &str, hunk: &DiffHunk, selected: &[usize], directio
         PatchDirection::Stage => (hunk.old_start, hunk.old_start),
         PatchDirection::Unstage => (hunk.old_start, hunk.new_start),
     };
-    Ok(format!(
-        "diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n@@ -{old_start},{old_count} +{new_start},{new_count} @@\n{body}"
-    ))
+    Ok(format!("@@ -{old_start},{old_count} +{new_start},{new_count} @@\n{body}"))
 }
 
 /// Read the full symbolic ref before removing the branch prefix.
@@ -1501,6 +1506,7 @@ mod tests {
     mod patch;
     mod recovery;
     mod reset;
+    mod rollback;
     use super::*;
     use crate::git_compat::init_repo;
     use std::process::Command;

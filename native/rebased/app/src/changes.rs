@@ -8,8 +8,10 @@ use ui::{message as tr, ContextMenuExt, DropdownMenu};
 
 mod lists;
 mod patch;
+mod rollback;
 pub(super) use lists::ListPrompt;
 pub(super) use patch::PatchPrompt;
+pub(super) use rollback::RollbackPrompt;
 
 const UNTRACKED: usize = 1;
 
@@ -652,7 +654,13 @@ impl RootView {
                         Item::new(tr("copy.path")).on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(path.clone()))),
                     );
             }
-            Self::patch_menu(menu, &owner, cx)
+            let menu = Self::patch_menu(menu, &owner, cx);
+            let enabled = owner.upgrade().is_some_and(|root| root.read(cx).git.rollback_paths().is_some());
+            let root = owner.clone();
+            menu.separator()
+                .item(Item::new(tr("rollback.menu")).disabled(!enabled).on_click(move |_, window, cx| {
+                    let _ = root.update(cx, |this, cx| this.begin_rollback(window, cx));
+                }))
         })
         .into_any_element()
     }
@@ -709,10 +717,9 @@ impl RootView {
                 })),
             )
             .child(
-                ui::action("changes-unstage", "icons/undo.svg", tr("changes.exclude"), false).on_click(cx.listener(|this, _, _, cx| {
-                    this.git.check_selection(Some(false));
-                    cx.notify();
-                })),
+                ui::action("changes-rollback", "icons/undo.svg", tr("rollback.menu"), false)
+                    .when(!self.git.rollback_available(), |button| button.opacity(0.4))
+                    .on_click(cx.listener(|this, _, window, cx| this.begin_rollback(window, cx))),
             )
             .child(
                 ui::action("changes-diff", "icons/diff.svg", tr("show.diff"), false).on_click(cx.listener(|this, _, window, cx| {
@@ -1011,6 +1018,27 @@ mod tests {
         range: true,
         toggle: false,
     };
+
+    #[test]
+    fn m5_rollback_group_keeps_only_unstaged_tracked_changes() {
+        let mut panel = panel_with(&[
+            ('M', ' ', "staged"),
+            ('M', 'M', "both"),
+            (' ', 'D', "deleted"),
+            ('U', 'U', "conflict"),
+            ('?', '?', "local"),
+        ]);
+        panel.select_change(0);
+        assert_eq!(panel.rollback_paths().unwrap(), ["both", "deleted"]);
+        panel.select_change(2);
+        assert!(panel.rollback_paths().is_none());
+        panel.select_change(5);
+        assert!(panel.rollback_paths().is_none());
+        panel.select_change(1);
+        assert_eq!(panel.rollback_paths().unwrap(), ["both"]);
+        panel.remote_running = true;
+        assert!(panel.rollback_paths().is_none());
+    }
 
     #[test]
     fn m5_patch_selection_includes_rename_sources_and_rejects_mixed_groups() {

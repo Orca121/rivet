@@ -203,6 +203,14 @@ def exercise(exe, out, root, mode):
         (repo / "docs/notes.md").write_bytes(b"# Staged notes\n")
         reset_git("add", "--", "docs/notes.md")
         saved_files = {p: (repo / p).read_bytes() for p in ("README.md", "docs/notes.md", "src/main.rs", "binary.dat", "src/local.txt")}
+    if mode == "--rollback":
+        source = repo / "src/main.rs"
+        staged = subprocess.check_output(["git", "show", "HEAD:src/main.rs"], cwd=repo, env=env) + b"// staged\n"
+        source.write_bytes(staged)
+        subprocess.check_call(["git", "add", "--", "src/main.rs"], cwd=repo, env=env)
+        kept = staged + b"// keep this edit\n"
+        local = kept + b"// discard this edit\n// discard another edit\n"
+        source.write_bytes(local)
     before = state()
     user = ctypes.windll.user32
     report = dict(head=head, dpi=192, client=[2880, 1704])
@@ -210,11 +218,11 @@ def exercise(exe, out, root, mode):
     def settings():
         return dict(line.split("=", 1) for line in config.read_text(encoding="utf-8").splitlines() if "=" in line)
 
-    runs = 1 if mode in ("--layout", "--font-scroll", "--git-update", "--patch") else 2
+    runs = 1 if mode in ("--layout", "--font-scroll", "--git-update", "--patch", "--rollback") else 2
     for iteration in range(6 if mode == "--panes" else runs):
         app_env = env
-        if mode in ("--patch", "--reset"):
-            app_env = dict(env, REBASED_START="status" if mode == "--patch" else "log")
+        if mode in ("--patch", "--reset", "--rollback"):
+            app_env = dict(env, REBASED_START="log" if mode == "--reset" else "status")
         if mode == "--panes":
             placement = ("bottom", "right", "tool")[iteration % 3]
             config.write_text("theme=dark\nenable_indexing=false\nlog_branches=true\n"
@@ -1729,6 +1737,43 @@ def exercise(exe, out, root, mode):
                     if saved.get(k) != "false":
                         raise RuntimeError(f"Did not save {k}")
                 continue
+            if mode == "--rollback":
+                def review(name):
+                    click(hwnd, 86, 102)
+                    for _ in range(15):
+                        time.sleep(0.45)
+                        frame(name)
+                        with Image.open(out / (name + ".png")) as shot:
+                            ys = [y for y in range(590, 760)
+                                  if shot.getpixel((round(930 * scale), round(y * scale)))[:3] == (56, 113, 225)]
+                            if len(ys) > 10:
+                                return ys[0] + 7
+                    raise RuntimeError("Missing rollback confirmation")
+
+                def confirm(y, expected, name):
+                    click(hwnd, 930, y)
+                    for _ in range(25):
+                        if source.read_bytes() == expected:
+                            break
+                        time.sleep(0.25)
+                    time.sleep(0.9)
+                    frame(name)
+                    if source.read_bytes() != expected or before[:2] != state()[:2]:
+                        raise RuntimeError(f"Wrong file, HEAD or index after {name}")
+
+                review("review")
+                key(hwnd, 0x1B)
+                if state() != before:
+                    raise RuntimeError("Cancel modified files or the index")
+                y = review("select")
+                key(hwnd, 0x20)
+                frame("partial")
+                confirm(y, kept, "kept")
+                y = review("remaining")
+                confirm(y, staged, "restored")
+                report.update(cancel_preserved_files=True, preserved_unchecked_line=True, restored_from_index=True)
+                continue
+
             if mode == "--reset":
                 def open_reset(y, name):
                     point = round(552 * scale) | (round(y * scale) << 16)
@@ -2236,7 +2281,13 @@ def exercise(exe, out, root, mode):
         if process.returncode:
             raise RuntimeError("Terminal window exited with an error")
     after = state()
-    if mode == "--reset":
+    if mode == "--rollback":
+        if before[:2] != after[:2] or source.read_bytes() != staged or subprocess.check_output(["git", "diff"], cwd=repo, env=env):
+            raise RuntimeError("Rollback left unstaged changes or changed HEAD or the index")
+        if (repo / "binary.dat").read_bytes() != b"\0abcd" or (repo / "src/local.txt").read_bytes() != b"untracked\n":
+            raise RuntimeError("Rollback modified an untracked file")
+        report.update(head_and_index_unchanged=True, untracked_unchanged=True)
+    elif mode == "--reset":
         if after[1] != before[1] or after[3] != before[3] or any((repo / p).read_bytes() != contents for p, contents in saved_files.items()):
             raise RuntimeError("Soft reset modified the index or worktree")
         if reset_git("diff", "--cached", "--name-only").splitlines() != [b"README.md", b"docs/notes.md"]:

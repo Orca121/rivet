@@ -632,6 +632,7 @@ struct RootView {
     list_prompt: Option<changes::ListPrompt>,
     patch_prompt: Option<changes::PatchPrompt>,
     reset_prompt: Option<reset::Prompt>,
+    rollback_prompt: Option<changes::RollbackPrompt>,
     finder: search::Finder,
     session_marker: PathBuf,
     startup_note: Option<String>,
@@ -2615,6 +2616,7 @@ impl RootView {
             list_prompt: None,
             patch_prompt: None,
             reset_prompt: None,
+            rollback_prompt: None,
             finder: search::Finder::default(),
             session_marker,
             startup_note,
@@ -2926,7 +2928,7 @@ impl RootView {
     /// starts a new branch name. Settings use a separate modal key handler.
     /// Escape returns to the parent surface.
     fn handle_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if self.list_prompt.is_some() || self.patch_prompt.is_some() || self.reset_prompt.is_some() {
+        if self.list_prompt.is_some() || self.patch_prompt.is_some() || self.reset_prompt.is_some() || self.rollback_prompt.is_some() {
             return;
         }
         if self.finder.visible() {
@@ -3568,7 +3570,7 @@ impl RootView {
 
     /// Open a repository path and remember it in the recent list.
     fn open_repository(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        if self.reset_prompt.is_some() {
+        if self.reset_prompt.is_some() || self.rollback_prompt.is_some() {
             return;
         }
         self.list_prompt = None;
@@ -5712,6 +5714,10 @@ impl Render for RootView {
                 cx.notify();
             }))
             .capture_key_down(cx.listener(|this, event, window, cx| {
+                if this.rollback_prompt.is_some() {
+                    this.rollback_key(event, window, cx);
+                    return;
+                }
                 if this.reset_prompt.is_some() {
                     this.reset_key(event, window, cx);
                     return;
@@ -5762,6 +5768,7 @@ impl Render for RootView {
             .when_some(self.list_prompt.as_ref(), |root, p| root.child(self.changelist_dialog(p, cx)))
             .when_some(self.patch_prompt.as_ref(), |root, p| root.child(self.patch_dialog(p, cx)))
             .when_some(self.reset_prompt.as_ref(), |root, p| root.child(self.reset_dialog(p, cx)))
+            .when_some(self.rollback_prompt.as_ref(), |root, p| root.child(self.rollback_dialog(p, cx)))
             .when(self.project.leave.is_some(), |root| root.child(self.unsaved_dialog(cx)))
             .children(self.presentation_overlay());
         root

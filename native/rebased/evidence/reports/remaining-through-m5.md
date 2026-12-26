@@ -16,18 +16,17 @@ Neither count measures completed workflows.
 | M4 | Complete migration, OS integration, restart, failure recovery and the MVP regression matrix. See the [Windows audit](native-review-2026-12-13.md). |
 | M5 | Finish the workflows below and remaining inventory. Run P9, P11 and P12. Complete the [paired desktop review](../../../../docs/rust-migration/UI-PLAN.md). |
 
-## Three post-MVP rows with missing user actions
+## Two post-MVP rows with missing user actions
 
 The source review checked the application entry points, Changes, Commit, Log, and native Git adapters.
 Each row needs implementation or a demonstrated route to the original workflow.
 
 | ID | Gap |
 | --- | --- |
-| POST-017 | Roll back selected working tree lines or files with a review step. Unstaging and Local History serve different actions. |
 | POST-018 | Complete file actions, including adding an ignore rule. Check removal with and without retaining a local file. |
 | POST-019 | Add the modal commit workflow alongside the [Commit tool window](../../app/src/commit.rs). |
 
-## Seventeen post-MVP rows with an implementation path
+## Eighteen post-MVP rows with an implementation path
 
 These rows still require behavioral checks and may need more implementation. This review does not grant parity.
 
@@ -44,6 +43,7 @@ These rows still require behavioral checks and may need more implementation. Thi
 | POST-014 | [Git Reset](git-reset.md) | Compare all four modes with Rebased. Check large trees and multi-root behavior. |
 | POST-015 | [Named changelists](named-changelists.md) | Compare list membership, active list behavior and commit selection with Rebased. |
 | POST-016 | [Create and apply patches](external-patches.md) | Compare file selection, formats, path mapping, conflicts and preview behavior with Rebased. |
+| POST-017 | [Working tree rollback](worktree-rollback.md) | Compare selection, file scope, line endings and recovery with Rebased. |
 | POST-020 | [Combined history](../../core/src/multi_repo.rs) | Review the current three-repository selection limit and multi-root actions. |
 
 Other visible surfaces also need checks, including [accessibility](settings-vision.md), Project, Welcome, Bookmarks and viewers.

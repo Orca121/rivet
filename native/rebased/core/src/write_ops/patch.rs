@@ -97,6 +97,10 @@ fn read_bytes(input: impl Read) -> Result<Vec<u8>, String> {
 }
 
 fn diff(repo: &Path, paths: &[String]) -> Result<Vec<u8>, String> {
+    selected_diff(repo, paths, true)
+}
+
+pub(super) fn selected_diff(repo: &Path, paths: &[String], from_head: bool) -> Result<Vec<u8>, String> {
     let paths = paths.iter().map(String::as_str).collect::<Vec<_>>();
     validate_paths(&paths)?;
     let mut args = vec![
@@ -110,9 +114,13 @@ fn diff(repo: &Path, paths: &[String]) -> Result<Vec<u8>, String> {
         "--no-renames",
         "--src-prefix=a/",
         "--dst-prefix=b/",
-        "HEAD",
-        "--",
     ];
+    if from_head {
+        args.push("HEAD");
+    } else {
+        args.extend(["--ignore-submodules=all", "--unified=3"]);
+    }
+    args.push("--");
     args.extend(paths);
     let mut child = crate::process::git_command()
         .arg("-C")
@@ -136,7 +144,7 @@ fn diff(repo: &Path, paths: &[String]) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-fn apply(repo: &Path, bytes: &[u8], options: &[&str]) -> Result<Vec<u8>, String> {
+pub(super) fn apply(repo: &Path, bytes: &[u8], options: &[&str]) -> Result<Vec<u8>, String> {
     let mut command = crate::process::git_command();
     command
         .arg("-C")
