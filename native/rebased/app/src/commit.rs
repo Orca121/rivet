@@ -203,22 +203,23 @@ impl GitPanel {
         }
     }
 
-    pub(super) fn submit_index(&mut self, review_push: bool) {
-        let Some(session) = self.session.clone() else { return };
+    pub(super) fn submit_index(&mut self, review_push: bool) -> bool {
+        let Some(session) = self.session.clone() else { return false };
         if self.recovery.active() || self.remote_review.is_some() || self.remote_running {
-            return;
+            return false;
         }
         let pending = rebased_core::write_ops::PendingOperation::read(session.path());
         if !matches!(pending, Ok(None)) {
             self.sync_operation(pending);
             self.refresh_status();
-            return;
+            return false;
         }
         self.snapshot_local("pre-commit");
         let result = match &self.amend {
             Some(amend) => amend_commit(&self.repo_path, &self.write_message, &amend.oid),
             None => session.create_commit(&self.write_message).map_err(|error| error.to_string()),
         };
+        let committed = result.is_ok();
         match result {
             Ok(result) => {
                 let saved = self.recent_messages.record(&self.write_message);
@@ -239,7 +240,15 @@ impl GitPanel {
             Err(error) => self.last_write_note = Some(format!("commit: {error}")),
         }
         self.refresh();
+        committed
     }
+}
+
+pub(super) struct CommitDialog {
+    previous: Option<FocusHandle>,
+    pub(super) scroll: UniformListScrollHandle,
+    pub(super) wheel: wheel::Wheel,
+    pub(super) error: Option<(u64, String)>,
 }
 
 pub(super) struct MessageEditor {
@@ -300,19 +309,86 @@ pub(super) fn inspection(message: &str, o: &Preferences) -> Option<Inspection> {
         .min_by_key(|rule| std::cmp::Reverse(rule.level(o)))
 }
 impl RootView {
-    pub(super) fn submit_commit(&mut self, push: bool) {
-        if self.preferences.is_some() {
+    pub(super) fn submit_commit(&mut self, push: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.preferences.is_some() || self.settings.preferences.commit_dialog && self.commit_dialog.is_none() {
+            return;
+        }
+        if let Some(problem) = self.git.commit_problem() {
+            if let Some(dialog) = &mut self.commit_dialog {
+                dialog.error = Some((self.git.status_revision, problem.into()));
+            } else {
+                self.git.last_write_note = Some(problem.into());
+            }
+            cx.notify();
             return;
         }
         let keep = (!self.settings.preferences.clear_initial && self.git.amend.is_none()).then(|| self.git.write_message.clone());
-        self.git.submit_index(push);
+        let committed = self.git.submit_index(push);
         if let Some(text) = keep.filter(|_| self.git.write_message.is_empty()) {
             self.git.write_message = text;
         }
+        if committed {
+            self.close_commit_dialog(window, cx);
+            if self.git.remote_review.is_some() {
+                self.workspace_selected(WorkspacePanelKind::Commit, window, cx);
+            }
+        } else if let Some(dialog) = &mut self.commit_dialog {
+            dialog.error = self.git.last_write_note.clone().map(|error| (self.git.status_revision, error));
+        }
+        cx.notify();
     }
-    pub(super) fn open_commit_editor(&mut self, cx: &mut Context<Self>) {
-        self.set_surface(Surface::Status, cx);
+
+    pub(super) fn open_commit_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.git.recovery.active() || self.git.remote_running || self.git.remote_review.is_some() {
+            self.workspace_selected(WorkspacePanelKind::Commit, window, cx);
+            return;
+        }
+        if self.settings.preferences.commit_dialog {
+            self.commit_dialog = Some(CommitDialog {
+                previous: window.focused(cx),
+                scroll: UniformListScrollHandle::new(),
+                wheel: wheel::Wheel::default(),
+                error: None,
+            });
+        } else {
+            self.set_surface(Surface::Status, cx);
+        }
         self.focus_commit = true;
+        cx.notify();
+    }
+
+    pub(super) fn close_commit_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(dialog) = self.commit_dialog.take() else { return };
+        self.focus_commit = false;
+        window.focus(dialog.previous.as_ref().unwrap_or(&self.focus_handle), cx);
+        cx.notify();
+    }
+
+    pub(super) fn commit_dialog_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if ui::popup_open(window) {
+            return;
+        }
+        let editor = self
+            .commit_editor
+            .as_ref()
+            .is_some_and(|e| e.state.read(cx).focus_handle(cx).is_focused(window));
+        let mods = event.keystroke.modifiers;
+        match event.keystroke.key.as_str() {
+            "escape" => self.close_commit_dialog(window, cx),
+            "tab" if !mods.alt && !mods.secondary(cx) => {
+                if editor {
+                    window.focus(&self.focus_handle, cx);
+                } else {
+                    self.focus_commit = true;
+                }
+                cx.notify();
+            }
+            "enter" if mods.secondary(cx) && !mods.shift && !mods.alt => self.submit_commit(false, window, cx),
+            _ if self.shortcut_action(event, cx) == Some("commit.amend") => self.toggle_commit_amend(cx),
+            _ if editor || !self.changes_key(event, window, cx) => return,
+            _ => {}
+        }
+        cx.stop_propagation();
     }
 
     pub(super) fn toggle_commit_amend(&mut self, cx: &mut Context<Self>) {
@@ -321,16 +397,23 @@ impl RootView {
             return;
         }
         self.git.toggle_amend();
+        if let Some(dialog) = &mut self.commit_dialog {
+            dialog.error = None;
+        }
         self.focus_commit = true;
         cx.notify();
     }
 
     pub(super) fn sync_commit_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.settings.preferences.commit_dialog || self.git.recovery.active() {
+            self.close_commit_dialog(window, cx);
+        }
         if self.git.recovery.active() {
             self.focus_commit = false;
             return;
         }
-        if !self.surface.workspace() {
+        if self.commit_dialog.is_none() && (!self.surface.workspace() || self.settings.preferences.commit_dialog) {
+            self.focus_commit = false;
             return;
         }
         if self
@@ -345,10 +428,15 @@ impl RootView {
                     .placeholder(label("message"))
                     .default_value(draft)
             });
-            let changes = cx.subscribe(&state, |this, state, event: &InputEvent, cx| match event {
+            let changes = cx.subscribe_in(&state, window, |this, state, event: &InputEvent, window, cx| match event {
                 InputEvent::Focus => cx.notify(),
                 InputEvent::Change => {
                     this.git.write_message = state.read(cx).value().to_string();
+                    if let Some(dialog) = &mut this.commit_dialog {
+                        if dialog.error.take().is_some() {
+                            cx.notify();
+                        }
+                    }
                     let o = &this.settings.preferences;
                     if Inspection::ALL.into_iter().any(|rule| rule.enabled(o)) {
                         cx.notify();
@@ -359,9 +447,8 @@ impl RootView {
                     shift: false,
                 } => {
                     this.git.write_message = state.read(cx).value().to_string();
-                    this.submit_commit(false);
-                    this.focus_commit = true;
-                    cx.notify();
+                    this.focus_commit = this.commit_dialog.is_none();
+                    this.submit_commit(false, window, cx);
                 }
                 _ => {}
             });
@@ -384,8 +471,10 @@ impl RootView {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| {
-                    this.surface = Surface::Status;
-                    this.log_focused = false;
+                    if this.commit_dialog.is_none() {
+                        this.surface = Surface::Status;
+                        this.log_focused = false;
+                    }
                     cx.stop_propagation();
                 }),
             );
@@ -414,6 +503,13 @@ impl RootView {
                     && !self.log_focused
                     && self.input.is_none())
         {
+            if self.settings.preferences.commit_dialog {
+                self.open_commit_editor(window, cx);
+                if self.commit_dialog.is_none() {
+                    cx.stop_propagation();
+                    return true;
+                }
+            }
             self.toggle_commit_amend(cx);
         } else if !focused {
             return false;
@@ -620,9 +716,10 @@ mod tests {
         panel.write_message = "draft".into();
         panel.toggle_amend();
         assert_eq!(panel.write_message, "Add a third line");
+        assert!(panel.commit_problem().is_none());
         panel.toggle_amend();
         assert_eq!(panel.write_message, "draft");
-        panel.submit_index(true);
+        assert!(!panel.submit_index(true));
         assert!(panel.recent_messages.entries.is_empty());
         assert_eq!(panel.write_message, "draft");
         assert!(panel.remote_review.is_none());
@@ -689,7 +786,7 @@ mod tests {
         let settings = dir.join(".git/test-settings.txt");
         panel.recent_messages = RecentMessages::load(&settings, &dir);
         panel.write_message = "fourth line\n\nDetails".into();
-        panel.submit_index(true);
+        assert!(panel.submit_index(true));
         let saved = RecentMessages::load(&settings, &dir);
         assert_eq!(saved.entries.as_slice(), ["fourth line\n\nDetails"]);
         assert!(panel.write_message.is_empty(), "{:?}", panel.last_write_note);

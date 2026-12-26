@@ -192,6 +192,9 @@ impl Dialog {
         }
         body.child(div().flex().items_start().gap(px(12.)).flex_wrap().child(list).child(details))
             .child(note("inspectionBehavior").whitespace_normal())
+            .when(!editor, |body| {
+                body.child(check("commitDialog", o.commit_dialog, |s, v| s.preferences.commit_dialog = v, cx))
+            })
             .child(if editor {
                 visit("commit", "commit", cx)
             } else {

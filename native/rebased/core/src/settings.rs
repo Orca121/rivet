@@ -417,6 +417,7 @@ pub struct Preferences {
     pub subject_severity: InspectionLevel,
     pub body_severity: InspectionLevel,
     pub clear_initial: bool,
+    pub commit_dialog: bool,
     pub log_refs: bool,
     pub log_first_ref: bool,
     pub log_tag_names: bool,
@@ -558,6 +559,7 @@ impl Default for Preferences {
             subject_severity: InspectionLevel::Warning,
             body_severity: InspectionLevel::Warning,
             clear_initial: true,
+            commit_dialog: false,
             log_refs: true,
             log_first_ref: true,
             log_tag_names: false,
@@ -771,6 +773,7 @@ impl Preferences {
             "subject_severity" => self.subject_severity = InspectionLevel::parse(value),
             "body_severity" => self.body_severity = InspectionLevel::parse(value),
             "clear_initial" => self.clear_initial = value.parse().unwrap_or(self.clear_initial),
+            "commit_dialog" => self.commit_dialog = value.parse().unwrap_or(self.commit_dialog),
             "log_refs" => self.log_refs = value.parse().unwrap_or(self.log_refs),
             "log_first_ref" => self.log_first_ref = value.parse().unwrap_or(self.log_first_ref),
             "log_tag_names" => self.log_tag_names = value.parse().unwrap_or(self.log_tag_names),
@@ -1034,6 +1037,7 @@ impl Preferences {
         let _ = writeln!(text, "subject_severity={}", self.subject_severity.name());
         let _ = writeln!(text, "body_severity={}", self.body_severity.name());
         let _ = writeln!(text, "clear_initial={}", self.clear_initial);
+        let _ = writeln!(text, "commit_dialog={}", self.commit_dialog);
         let _ = writeln!(text, "log_refs={}", self.log_refs);
         let _ = writeln!(text, "log_first_ref={}", self.log_first_ref);
         let _ = writeln!(text, "log_tag_names={}", self.log_tag_names);
@@ -1797,6 +1801,17 @@ mod tests {
         o.blank_severity = InspectionLevel::WeakWarning;
         o.check_subject = false;
         assert_eq!(Settings::parse(&settings.render()), settings);
+    }
+
+    #[test]
+    fn m5_commit_dialog_is_opt_in_and_independent_of_message_retention() {
+        for text in ["", "commit_dialog=unknown", "clear_initial=false"] {
+            assert!(!Settings::parse(text).preferences.commit_dialog);
+        }
+        let settings = Settings::parse("commit_dialog=true\nclear_initial=false\n");
+        let saved = Settings::parse(&settings.render());
+        assert!(saved.preferences.commit_dialog);
+        assert!(!saved.preferences.clear_initial);
     }
 
     #[test]

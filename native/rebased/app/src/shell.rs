@@ -587,7 +587,7 @@ impl RootView {
                 self.diff_open = false;
                 self.workspace_selected(WorkspacePanelKind::Log, window, cx);
             }
-            "commit.editor" => self.open_commit_editor(cx),
+            "commit.editor" => self.open_commit_editor(window, cx),
             "push" => self.review_push(cx),
             "menu.update" => self.review_update(cx),
             _ => return false,

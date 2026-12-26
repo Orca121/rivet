@@ -669,6 +669,7 @@ struct RootView {
     log_ui: Option<log_view::LogUi>,
     commit_editor: Option<commit::MessageEditor>,
     focus_commit: bool,
+    commit_dialog: Option<commit::CommitDialog>,
     console_tab: usize,
     terminal: Option<gpui::Entity<terminal::Terminal>>,
     indexing: Option<rebased_core::CancelToken>,
@@ -2658,6 +2659,7 @@ impl RootView {
             log_ui: None,
             commit_editor: None,
             focus_commit: false,
+            commit_dialog: None,
             console_tab: 1,
             terminal: None,
             indexing: None,
@@ -2957,6 +2959,9 @@ impl RootView {
             self.settings_key(event, window, cx);
             return;
         }
+        if self.commit_dialog.is_some() {
+            return;
+        }
         if self.surface == Surface::Welcome || self.welcome.pending() {
             return;
         }
@@ -3111,7 +3116,7 @@ impl RootView {
             "3" => self.set_surface(Surface::CommitDiff, cx),
             "4" => self.set_surface(Surface::WriteDiff, cx),
             "5" => self.set_surface(Surface::WriteMerge, cx),
-            "6" => self.open_commit_editor(cx),
+            "6" => self.open_commit_editor(window, cx),
             "7" => self.set_surface(Surface::Branches, cx),
             "8" => self.set_surface(Surface::Credentials, cx),
             "9" => self.set_surface(Surface::Settings, cx),
@@ -3406,7 +3411,11 @@ impl RootView {
                 cx.notify();
             }
             "c" if self.surface == Surface::Status => {
-                self.submit_commit(false);
+                if self.settings.preferences.commit_dialog {
+                    self.open_commit_editor(window, cx);
+                } else {
+                    self.submit_commit(false, window, cx);
+                }
                 cx.notify();
             }
             "space" if self.surface == Surface::WriteDiff => {
@@ -5742,6 +5751,10 @@ impl Render for RootView {
                     this.changelist_key(event, window, cx);
                     return;
                 }
+                if this.commit_dialog.is_some() && this.preferences.is_none() && this.project.leave.is_none() {
+                    this.commit_dialog_key(event, window, cx);
+                    return;
+                }
                 if this.keymap_capture(event, window, cx) || this.welcome_key(event, window, cx) {
                     return;
                 }
@@ -5772,6 +5785,7 @@ impl Render for RootView {
                     })
             })
             .children(self.quick_overlay(cx))
+            .when(self.commit_dialog.is_some(), |root| root.child(self.commit_dialog_overlay(cx)))
             .children(self.welcome_overlay(cx))
             .when_some(self.intentions.as_ref(), |root, menu| root.child(self.intentions_popup(menu, cx)))
             .when(self.finder.visible(), |root| root.child(self.search_overlay(cx)))

@@ -34,6 +34,7 @@ pub(super) struct OpenMenu {
 enum MenuCommand {
     Group(Group),
     EditQuick,
+    Commit,
     Fetch,
     Recover(recovery::Action),
     Update,
@@ -92,7 +93,7 @@ impl Entry {
             "search" | "menu.find" => "icons/search.svg",
             "git" | "log" => "icons/vcs.svg",
             "project" => "icons/project.svg",
-            "commit" => "icons/commit.svg",
+            "commit" | "commit.editor" => "icons/commit.svg",
             "branches" => "icons/branch.svg",
             "tags" => "icons/tag.svg",
             "menu.file" | "open" => "icons/file.svg",
@@ -115,6 +116,7 @@ pub(super) fn quick_keys() -> impl Iterator<Item = &'static str> {
         "menu.fetch",
         "menu.update",
         "push",
+        "commit.editor",
     ])
 }
 
@@ -192,6 +194,7 @@ impl RootView {
                 let mut available = [Group::Tools, Group::Git, Group::File]
                     .into_iter()
                     .flat_map(|group| self.menu_entries(group, cx))
+                    .chain([visit(&("commit", Surface::Status))])
                     .filter(|item| quick_keys().any(|key| key == item.key))
                     .collect::<Vec<_>>();
                 for key in &prefs.quick_actions {
@@ -265,7 +268,10 @@ impl RootView {
                 entries.extend(
                     shell::GIT_PAGES
                         .iter()
-                        .map(visit)
+                        .map(|page| match page.1 {
+                            Surface::Status => item("commit.editor", "", C::Commit).enabled(available),
+                            _ => visit(page),
+                        })
                         .enumerate()
                         .map(|(i, entry)| if i == 0 { entry.divider() } else { entry }),
                 );
@@ -313,6 +319,7 @@ impl RootView {
             MenuCommand::Visit(surface) => self.set_surface(surface, cx),
             MenuCommand::Recover(action) => self.recover(action, cx),
             MenuCommand::Fetch => self.review_fetch(cx),
+            MenuCommand::Commit => self.open_commit_editor(window, cx),
             MenuCommand::Update => self.review_update(cx),
             MenuCommand::Push => self.review_push(cx),
             MenuCommand::Save => self.save_project_editor(window, cx),

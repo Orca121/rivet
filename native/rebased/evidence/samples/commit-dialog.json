@@ -1,0 +1,18 @@
+{
+  "head": "d7c0638a563e6d723aad1cdb356ddfe6956700fc",
+  "dpi": 192,
+  "client": [
+    2880,
+    1704
+  ],
+  "restarted": true,
+  "cancelled": true,
+  "empty_index_rejected": true,
+  "draft_preserved": true,
+  "selection_preserved": true,
+  "returned_to_tool_window": true,
+  "unrelated_files_unchanged": true,
+  "committed_head": "c988f5622e604bc1ab93e9c71c481ea2a1015ec9",
+  "committed_path": "src/main.rs",
+  "committed": true
+}

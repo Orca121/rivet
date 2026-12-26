@@ -161,6 +161,16 @@ impl GitPanel {
         }
     }
 
+    pub(super) fn commit_problem(&self) -> Option<&'static str> {
+        if self.amend.is_none() && self.changes.included == [0; 3] {
+            Some(commit::label("empty.selection"))
+        } else if self.write_message.trim().is_empty() {
+            Some(commit::label("empty.message"))
+        } else {
+            None
+        }
+    }
+
     pub(super) fn rebuild_change_tree(&mut self) {
         let view = &mut self.changes;
         view.groups.resize_with(view.lists.len(), Group::default);
@@ -353,8 +363,10 @@ impl RootView {
     }
     fn focus_rows(&mut self, index: usize, mode: Select, window: &mut Window, cx: &mut Context<Self>) {
         self.git.select_rows(index, mode);
-        self.surface = Surface::Status;
-        self.log_focused = false;
+        if self.commit_dialog.is_none() {
+            self.surface = Surface::Status;
+            self.log_focused = false;
+        }
         window.focus(&self.focus_handle, cx);
         cx.notify();
     }
@@ -369,6 +381,7 @@ impl RootView {
         cx.notify();
     }
     fn open_change(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_commit_dialog(window, cx);
         let Some(entry) = self.git.status.get(index) else { return };
         let path = entry.path.clone();
         if entry.is_unmerged() {
@@ -380,10 +393,11 @@ impl RootView {
         }
     }
     pub(super) fn changes_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.surface != Surface::Status
-            || self.log_focused
-            || self.input.is_some()
-            || !self.panel_visible(WorkspacePanelKind::Commit, cx)
+        if self.commit_dialog.is_none()
+            && (self.surface != Surface::Status
+                || self.log_focused
+                || self.input.is_some()
+                || !self.panel_visible(WorkspacePanelKind::Commit, cx))
         {
             return false;
         }
@@ -469,7 +483,7 @@ impl RootView {
                 toggle: false,
             },
         );
-        self.status_scroll.scroll_to_item(self.git.changes.cursor, ScrollStrategy::Center);
+        self.change_scroll().scroll_to_item(self.git.changes.cursor, ScrollStrategy::Center);
         cx.notify();
         true
     }
@@ -505,7 +519,7 @@ impl RootView {
             }
         };
         let selected = self.git.changes.selection.contains(pos);
-        let active = focused && self.surface == Surface::Status && !self.log_focused;
+        let active = focused && (self.commit_dialog.is_some() || self.surface == Surface::Status && !self.log_focused);
         let owner = cx.weak_entity();
         let copy = file.map(|entry| entry.path.clone());
         let tip = copy.clone().unwrap_or_else(|| name.clone());
@@ -648,7 +662,10 @@ impl RootView {
                 menu = menu
                     .separator()
                     .item(Item::new(tr("project.open")).on_click(move |_, window, cx| {
-                        let _ = open.update(cx, |this, cx| this.open_project_file(file.clone(), window, cx));
+                        let _ = open.update(cx, |this, cx| {
+                            this.close_commit_dialog(window, cx);
+                            this.open_project_file(file.clone(), window, cx);
+                        });
                     }))
                     .item(
                         Item::new(tr("copy.path")).on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(path.clone()))),
@@ -674,6 +691,7 @@ impl RootView {
         let root = cx.weak_entity();
         let dirs = self.git.changes.directories;
         let untracked = self.git.changes.show_unversioned;
+        let dialog = self.settings.preferences.commit_dialog;
         let options = shell::trigger("change-view", tr("view.options"))
             .size(px(26.))
             .px_0()
@@ -701,7 +719,18 @@ impl RootView {
                     .item(Item::new(tr("list.new")).on_click(move |_, window, cx| {
                         let _ = new_list.update(cx, |this, cx| this.new_changelist(window, cx));
                     }));
+                let mode = root.clone();
                 Self::patch_menu(menu, &root, cx)
+                    .separator()
+                    .item(
+                        Item::new(preferences::tr("commitDialog"))
+                            .checked(dialog)
+                            .on_click(move |_, _, cx| {
+                                let _ = mode.update(cx, |this, cx| {
+                                    this.change_view_options("commit", |s| s.preferences.commit_dialog = !dialog, cx);
+                                });
+                            }),
+                    )
             });
         let files = self.project.active.file.clone();
         let active = files
@@ -737,8 +766,10 @@ impl RootView {
                 })),
             )
             .child(
-                ui::action("changes-shelve", "icons/shelve.svg", tr("shelf"), false)
-                    .on_click(cx.listener(|this, _, _, cx| this.set_surface(Surface::Shelf, cx))),
+                ui::action("changes-shelve", "icons/shelve.svg", tr("shelf"), false).on_click(cx.listener(|this, _, window, cx| {
+                    this.close_commit_dialog(window, cx);
+                    this.set_surface(Surface::Shelf, cx);
+                })),
             )
             .child(options)
             .child(div().w(px(1.)).h(px(20.)).mx(px(3.)).bg(rgb(ui::border())))
@@ -752,7 +783,7 @@ impl RootView {
                                 (0..this.git.change_count()).find(|i| this.git.change_node(*i).and_then(|n| n.file()) == Some(index))
                             {
                                 this.focus_change(row, window, cx);
-                                this.status_scroll.scroll_to_item(row, ScrollStrategy::Center);
+                                this.change_scroll().scroll_to_item(row, ScrollStrategy::Center);
                             }
                         }
                     })),
@@ -828,16 +859,75 @@ impl RootView {
             .into_any_element()
     }
 
+    fn change_scroll(&self) -> &UniformListScrollHandle {
+        self.commit_dialog.as_ref().map_or(&self.status_scroll, |dialog| &dialog.scroll)
+    }
+
+    pub(super) fn commit_dialog_overlay(&self, cx: &mut Context<Self>) -> AnyElement {
+        let form = div()
+            .id("commit-dialog")
+            .flex()
+            .flex_col()
+            .w(px(760.))
+            .h(px(680.))
+            .max_w(gpui::relative(0.95))
+            .max_h(gpui::relative(0.92))
+            .bg(rgb(ui::panel()))
+            .rounded(px(8.))
+            .shadow_xl()
+            .border_1()
+            .border_color(rgb(ui::palette().outline))
+            .overflow_hidden()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .flex_none()
+                    .h(px(38.))
+                    .pl(px(13.))
+                    .pr(px(7.))
+                    .border_b_1()
+                    .border_color(rgb(ui::border()))
+                    .child(div().font_weight(gpui::FontWeight::BOLD).child(commit::label("dialog.title")))
+                    .child(
+                        ui::action("close-commit", "icons/close.svg", tr("close"), false)
+                            .on_click(cx.listener(|this, _, window, cx| this.close_commit_dialog(window, cx))),
+                    ),
+            )
+            .child(div().flex_1().min_h_0().child(self.commit_content(true, cx)));
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .occlude()
+            .bg(gpui::rgba(0x00000044))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(form)
+            .into_any_element()
+    }
+
     pub(super) fn commit_pane(&self, cx: &mut Context<Self>) -> AnyElement {
+        self.commit_content(false, cx)
+    }
+
+    fn commit_content(&self, modal: bool, cx: &mut Context<Self>) -> AnyElement {
+        let dialog = self.commit_dialog.as_ref().filter(|_| modal);
+        let scroll = dialog.map_or(&self.status_scroll, |d| &d.scroll);
+        let wheel = dialog.map_or(&self.status_wheel, |d| &d.wheel);
+        let launcher = self.settings.preferences.commit_dialog && !modal;
         let rows = uniform_list(
-            "commit-change-list",
+            if modal { "dialog-change-list" } else { "commit-change-list" },
             self.git.change_count(),
-            cx.processor(|this, range: std::ops::Range<usize>, window, cx| {
-                let focused = this.focus_handle.is_focused(window);
+            cx.processor(move |this, range: std::ops::Range<usize>, window, cx| {
+                let focused = this.commit_dialog.is_some() == modal && this.focus_handle.is_focused(window);
                 range.map(|pos| this.change_row(pos, focused, cx)).collect::<Vec<_>>()
             }),
         )
-        .track_scroll(&self.status_scroll)
+        .track_scroll(scroll)
         .h_full();
         let owner = cx.weak_entity();
         let recent = self.git.recent_messages.entries.clone();
@@ -861,6 +951,9 @@ impl RootView {
                         menu = menu.item(Item::new(title).on_click(move |_, _, cx| {
                             let _ = owner.update(cx, |this, cx| {
                                 this.git.write_message = message.clone();
+                                if let Some(dialog) = &mut this.commit_dialog {
+                                    dialog.error = None;
+                                }
                                 this.focus_commit = true;
                                 cx.notify();
                             });
@@ -893,11 +986,35 @@ impl RootView {
                     .pt(px(2.))
                     .px(px(13.))
                     .child(rows)
-                    .child(self.status_wheel.list(&self.status_scroll))
-                    .child(Scrollbar::vertical(&self.status_scroll).viewport_from_layout()),
+                    .child(wheel.list(scroll))
+                    .child(Scrollbar::vertical(scroll).viewport_from_layout()),
             )
             .when(self.git.recovery.active(), |el| el.child(self.recovery_controls(cx)))
-            .when(!self.git.recovery.active(), |el| {
+            .when(launcher && !self.git.recovery.active(), |el| {
+                if remote {
+                    return el.child(self.remote_controls(cx));
+                }
+                el.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .flex_none()
+                        .px(px(13.))
+                        .py(px(9.))
+                        .border_t_1()
+                        .border_color(rgb(ui::border()))
+                        .child(
+                            ui::button("open-commit-dialog", commit::label("dialog.open"), true)
+                                .on_click(cx.listener(|this, _, window, cx| this.open_commit_editor(window, cx))),
+                        )
+                        .child(div().flex_1())
+                        .child(
+                            ui::action("commit-preferences", "icons/settings.svg", tr("settings"), false)
+                                .on_click(cx.listener(|this, _, _, cx| this.open_settings("commit", cx))),
+                        ),
+                )
+            })
+            .when(!launcher && !self.git.recovery.active(), |el| {
                 el.child(self.pane_split("split-message", ui::SplitHandle::Message, cx))
                     .child(
                         div()
@@ -926,6 +1043,24 @@ impl RootView {
                     )
                     .child(self.commit_message_field(cx))
                     .when_some(
+                        dialog
+                            .and_then(|d| d.error.as_ref())
+                            .filter(|(revision, _)| *revision == self.git.status_revision),
+                        |el, (_, error)| {
+                            el.child(
+                                div()
+                                    .id("commit-error")
+                                    .max_h(px(60.))
+                                    .overflow_y_scroll()
+                                    .px(px(13.))
+                                    .pb_1()
+                                    .text_color(rgb(ui::palette().error))
+                                    .whitespace_normal()
+                                    .child(error.clone()),
+                            )
+                        },
+                    )
+                    .when_some(
                         commit::inspection(&self.git.write_message, &self.settings.preferences),
                         |el, issue| el.child(self.inspection_notice(issue, cx)),
                     )
@@ -939,6 +1074,7 @@ impl RootView {
                                 .items_start()
                                 .px(px(13.))
                                 .gap(px(6.))
+                                .when(modal, |row| row.child(div().flex_1()))
                                 .child(
                                     ui::button(
                                         "workspace-commit-button",
@@ -950,10 +1086,8 @@ impl RootView {
                                     .px(px(11.))
                                     .min_w(px(73.))
                                     .rounded(px(ui::metrics::FIELD_RADIUS))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.input = None;
-                                        this.submit_commit(false);
-                                        cx.notify();
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.submit_commit(false, window, cx);
                                     })),
                                 )
                                 .child(
@@ -967,13 +1101,17 @@ impl RootView {
                                     .min_w(px(140.))
                                     .bg(rgb(ui::panel()))
                                     .rounded(px(ui::metrics::FIELD_RADIUS))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.input = None;
-                                        this.submit_commit(true);
-                                        cx.notify();
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.submit_commit(true, window, cx);
                                     })),
                                 )
-                                .child(div().flex_1())
+                                .when(modal, |row| {
+                                    row.child(
+                                        ui::button("cancel-commit-dialog", tr("cancel"), false)
+                                            .on_click(cx.listener(|this, _, window, cx| this.close_commit_dialog(window, cx))),
+                                    )
+                                })
+                                .when(!modal, |row| row.child(div().flex_1()))
                                 .child(
                                     ui::action("commit-settings", "icons/settings.svg", tr("settings"), false)
                                         .on_click(cx.listener(|this, _, _, cx| this.open_settings("commit", cx))),
@@ -1019,6 +1157,18 @@ mod tests {
         range: false,
         toggle: true,
     };
+
+    #[test]
+    fn m5_commit_needs_an_index_change_and_nonblank_message() {
+        let mut panel = panel_with(&[(' ', 'M', "edited"), ('?', '?', "local")]);
+        panel.write_message = "Draft".into();
+        assert_eq!(panel.commit_problem(), Some(commit::label("empty.selection")));
+        panel.status[0].index = 'M';
+        panel.count_included();
+        assert_eq!(panel.commit_problem(), None);
+        panel.write_message = " \t\n".into();
+        assert_eq!(panel.commit_problem(), Some(commit::label("empty.message")));
+    }
     const RANGE: Select = Select::Extend {
         range: true,
         toggle: false,
