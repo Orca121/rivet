@@ -27,6 +27,9 @@ def exercise(exe, out, root, mode):
                  "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"):
         env.pop(name, None)
     repo, state, head = setup(root, env)
+    if mode == "--editor":
+        for name in ("sample.rs", "second.rs"):
+            (repo / name).write_bytes(b"\n")
     if mode == "--reader":
         sample = repo / "sample.rs"
         original = b"pub fn greet() {}\npub fn build() {}\npub fn main() {}\n"
@@ -260,7 +263,7 @@ def exercise(exe, out, root, mode):
                     raise RuntimeError(f"Settings search did not take focus before opening {page}")
                 type_text(page)
 
-            def open_sample():
+            def open_sample(y=220):
                 layout = config.with_suffix(".editor.dock.json")
                 project_visible = False
                 if layout.exists():
@@ -270,7 +273,7 @@ def exercise(exe, out, root, mode):
                     project_visible = left["open"] and pane["children"][active]["panel_name"] == "RivetProject"
                 if not project_visible:
                     click(hwnd, 20, 112)
-                click(hwnd, 138, 220, twice=True)
+                click(hwnd, 138, y, twice=True)
                 user.PostMessageW(hwnd, 0x200, 0, round(710*scale) | (round(461*scale) << 16))
                 time.sleep(0.8)
 
@@ -1673,10 +1676,9 @@ def exercise(exe, out, root, mode):
             if mode == "--editor":
                 previous = settings()
                 frame(f"appearance-{iteration}")
-                pick(78, 64)
-                type_text("ligatures")
-                frame(f"font-{iteration}")
                 if not iteration:
+                    select_page("ligatures", False)
+                    frame("font")
                     pick(262, 179)
                     pick(262, 214)
                     frame("font-checked")
@@ -1689,23 +1691,64 @@ def exercise(exe, out, root, mode):
                     if selected.get("monospaced") != "true" or selected.get("ligatures") != "true":
                         raise RuntimeError("Font preferences did not apply")
                     pick(219, 64)
-                    pick(78, 64)
-                    type_text("soft wrap")
+                    select_page("soft wrap", False)
                     frame("general")
-                    pick(268,122)
-                    pick(268,152)
-                    pick(268,182)
+                    pick(268, 125)
+                    pick(268, 155)
                     frame("general-checked")
-                    pick(670, 669)
-                    if settings().get("soft_wrap") != "true" or settings().get("monospaced") != "true":
-                        raise RuntimeError("Editor settings did not apply in General")
+                    pick(219, 64)
+                    select_page("tab size", False)
+                    frame("style")
+                    pick(268, 125)
+                    pick(349, 155)
+                    frame("tab-sizes")
+                    for _ in range(2):
+                        key(hwnd, 0x28)
+                    key(hwnd, 0x0D)
+                    frame("style-tabs")
+                    pick(219, 64)
+                    select_page("paired brackets", False)
+                    frame("editing")
+                    if settings().get("hard_tabs") == "true":
+                        raise RuntimeError("Code Style saved before Apply")
+                    pick(831, 669)
+                    previous = settings()
+                    pick(268, 125)
+                    pick(754, 669)
                 else:
-                    for name in ("ligatures", "monospaced", "hard_tabs", "soft_wrap"):
-                        if previous.get(name) != "true":
-                            raise RuntimeError(f"Lost setting after restart: {name}")
-                    if previous.get("indent_guides") != "false":
-                        raise RuntimeError("Indent guides setting was lost")
-                    report.update(font=True, formatting=True, restart=True)
+                    select_page("font", False)
+                    frame("font-restart")
+                    pick(219, 64)
+                    select_page("smart indent", False)
+                    frame("editing-restart")
+                    pick(268, 125)
+                    pick(268, 155)
+                    frame("editing-off")
+                    pick(667, 669)
+                expected = dict(ligatures="true", monospaced="true", hard_tabs="true", soft_wrap="true",
+                                indent_guides="false", tab_size="2", auto_close_pairs="true", smart_indent="true")
+                for name, value in expected.items():
+                    if previous.get(name) != value:
+                        raise RuntimeError(f"Expected {name}={value}, got {previous.get(name)}")
+                if iteration:
+                    expected.update(auto_close_pairs="false", smart_indent="false")
+                if any(settings().get(k) != v for k, v in expected.items()):
+                    raise RuntimeError("Editor settings did not respect Cancel or OK")
+                open_sample(244 if iteration else 220)
+                frame(f"source-{iteration}")
+                type_text("{")
+                key(hwnd, 0x0D)
+                type_text('"v')
+                frame(f"typed-{iteration}")
+                click(hwnd, 1375, 839)
+                time.sleep(0.7)
+                frame(f"saved-{iteration}")
+                path = repo / ("second.rs" if iteration else "sample.rs")
+                data = path.read_bytes()
+                if data != (b'{\n"v\n' if iteration else b'{\n\t"v"\n}\n'):
+                    raise RuntimeError(f"Unexpected saved editor text {data!r}")
+                report[path.name] = data.decode()
+                report.update(font=True, formatting=True, restart=bool(iteration), cancel=True)
                 continue
 
             if iteration:

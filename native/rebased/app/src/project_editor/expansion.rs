@@ -71,11 +71,7 @@ pub(super) fn expand(prefix: &str, file: &Path, settings: &Preferences) -> Optio
     if abbreviation.len() > 256 {
         return None;
     }
-    let unit = if settings.hard_tabs {
-        "\t".to_string()
-    } else {
-        " ".repeat(settings.tab_size as usize)
-    };
+    let unit = settings.indent_unit();
     let (text, caret) = if abbreviation == "!" {
         let template = format!("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n{unit}<meta charset=\"UTF-8\">\n{unit}<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n{unit}<title>Document</title>\n</head>\n<body>\n{unit}$END$\n</body>\n</html>");
         live(&template.replace('\n', r"\n"), name, indent)

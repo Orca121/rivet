@@ -64,10 +64,8 @@ impl Scope {
                 p.editor_font = defaults.editor_font;
                 p.editor_size = defaults.editor_size;
                 p.line_spacing = defaults.line_spacing;
-                p.tab_size = defaults.tab_size;
                 p.ligatures = defaults.ligatures;
                 p.monospaced = defaults.monospaced;
-                p.hard_tabs = defaults.hard_tabs;
             }
             Self::Scheme(name, target) => {
                 p.scheme_fonts.set(name, target, None);
@@ -207,14 +205,7 @@ impl Dialog {
             settings = settings
                 .child(row().gap_1().child(note("readerHint")).child(visit("reader", "reader", cx)))
                 .child(heading("typography").mt(px(40.)))
-                .child(
-                    row().gap_2().child(label("tabs")).child(
-                        Choice::new("tabs", o.tab_size, 62., 1..=8, |s, v| {
-                            s.preferences.tab_size = v.parse().unwrap_or(4)
-                        })
-                        .render(cx),
-                    ),
-                );
+                .child(self.tab_size_row(cx).child(visit("style", "style", cx)));
         }
         let edited = match scope {
             Scope::Default => true,
@@ -311,6 +302,20 @@ impl Dialog {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn m5_restoring_fonts_preserves_code_style() {
+        let mut p = Preferences {
+            tab_size: 2,
+            hard_tabs: true,
+            editor_size: 20,
+            ..Default::default()
+        };
+        Scope::Default.reset(&mut p);
+        assert_eq!(p.editor_size, Preferences::default().editor_size);
+        assert_eq!(p.tab_size, 2);
+        assert!(p.hard_tabs);
+    }
+
     #[test]
     fn m5_scope_switch_keeps_inactive_faces_and_resets_only_one_target() {
         let mut settings = Settings::default();

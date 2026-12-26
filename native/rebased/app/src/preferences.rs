@@ -218,6 +218,8 @@ fn matches_query(key: &'static str, query: &str) -> bool {
         "gitlab" => tr("searchGitlab"),
         "appearance" => tr("searchTheme"),
         "general" => tr("searchEditor"),
+        "editing" => tr("searchEditing"),
+        "style" => tr("searchStyle"),
         "reader" => tr("searchReader"),
         "font" | "schemeFont" | "consoleFont" => tr("searchFont"),
         "keymap" => tr("keySearch"),
@@ -1443,6 +1445,15 @@ impl Dialog {
             )
     }
 
+    fn tab_size_row(&self, cx: &Context<RootView>) -> Div {
+        row().gap_2().child(label("tabs")).child(
+            Choice::new("tabs", self.draft.preferences.tab_size, 64., 1..=8, |s, v| {
+                s.preferences.tab_size = v.parse().unwrap_or(4)
+            })
+            .render(cx),
+        )
+    }
+
     fn preview(&self) -> Div {
         let e = ui::editor();
         let opts = &self.draft.preferences;
@@ -1460,18 +1471,36 @@ impl Dialog {
             .bg(rgb(e.bg))
             .text_color(rgb(e.fg))
             .overflow_hidden();
-        let sample = vec![
-            tr("sampleComment").to_owned(),
-            "pub fn commit() {".into(),
-            format!("\tlet message = \"{}\";", tr("sampleMessage")),
-            if reader {
-                "\tlet ready = message.len() >= 1 && message != \"\";"
-            } else {
-                "\tlet files = 42;"
+        let sample = if self.page == "editing" {
+            let indent = if opts.smart_indent { opts.indent_unit() } else { String::new() };
+            let mut lines = vec![tr("sampleComment").to_owned(), "pub fn commit() {".into(), format!("{indent}│")];
+            if opts.auto_close_pairs {
+                if opts.smart_indent {
+                    lines.push("}".into());
+                } else {
+                    lines[2].push('}');
+                }
             }
-            .into(),
-            "}".into(),
-        ];
+            lines
+        } else {
+            let indent = match self.page {
+                "style" if opts.hard_tabs => format!("→{}", " ".repeat(opts.tab_size.saturating_sub(1) as usize)),
+                "style" => "·".repeat(opts.tab_size as usize),
+                _ => opts.indent_unit(),
+            };
+            let statement = if reader {
+                "let ready = message.len() >= 1 && message != \"\";"
+            } else {
+                "let files = 42;"
+            };
+            vec![
+                tr("sampleComment").to_owned(),
+                "pub fn commit() {".into(),
+                format!("{indent}let message = \"{}\";", tr("sampleMessage")),
+                format!("{indent}{statement}"),
+                "}".into(),
+            ]
+        };
         for (i, text) in sample.into_iter().enumerate() {
             preview = preview.child(
                 row()
@@ -1985,28 +2014,39 @@ impl Dialog {
             "font" | "schemeFont" | "consoleFont" => self.font_page(cx),
             "scheme" => self.scheme(cx),
             "reader" => self.reader_page(body, cx),
-            "general" | "editing" | "style" => body
+            "general" => body
                 .child(check("lineNumbers", o.line_numbers, |s, v| s.preferences.line_numbers = v, cx))
                 .child(check("softWrap", o.soft_wrap, |s, v| s.preferences.soft_wrap = v, cx))
                 .child(check("indentGuides", o.indent_guides, |s, v| s.preferences.indent_guides = v, cx))
-                .child(check("hardTabs", o.hard_tabs, |s, v| s.preferences.hard_tabs = v, cx))
+                .child(check("whitespace", o.whitespace, |s, v| s.preferences.whitespace = v, cx))
+                .child(heading("preview").mt(px(12.)))
+                .child(self.preview()),
+            "editing" => body
+                .child(heading("smartKeys"))
+                .child(check(
+                    "autoClosePairs",
+                    o.auto_close_pairs,
+                    |s, v| s.preferences.auto_close_pairs = v,
+                    cx,
+                ))
+                .child(check("smartIndent", o.smart_indent, |s, v| s.preferences.smart_indent = v, cx))
+                .child(heading("editorHighlight").mt(px(10.)))
                 .child(check(
                     "lineHighlight",
                     o.highlight_line,
                     |s, v| s.preferences.highlight_line = v,
                     cx,
                 ))
-                .child(check("whitespace", o.whitespace, |s, v| s.preferences.whitespace = v, cx))
                 .child(check("syntax", o.highlight_syntax, |s, v| s.preferences.highlight_syntax = v, cx))
-                .child(
-                    row().gap_2().child(label("tabs")).child(
-                        Choice::new("tabs", o.tab_size, 64., 1..=8, |s, v| {
-                            s.preferences.tab_size = v.parse().unwrap_or(4)
-                        })
-                        .render(cx),
-                    ),
-                )
                 .child(heading("preview").mt(px(12.)))
+                .child(note("editingPreview"))
+                .child(self.preview()),
+            "style" => body
+                .child(heading("tabsAndIndents"))
+                .child(check("hardTabs", o.hard_tabs, |s, v| s.preferences.hard_tabs = v, cx))
+                .child(self.tab_size_row(cx))
+                .child(heading("preview").mt(px(12.)))
+                .child(note("indentPreview"))
                 .child(self.preview()),
             "changelists" => body
                 .child(check(
@@ -2305,6 +2345,10 @@ mod tests {
         for (term, page) in [
             ("File Types", "fileTypes"),
             ("reader ligatures", "reader"),
+            ("paired brackets", "editing"),
+            ("smart indent", "editing"),
+            ("tab size", "style"),
+            ("soft wrap", "general"),
             ("read-only line height", "reader"),
             ("Commit", "commit"),
             ("issue navigation", "issue"),

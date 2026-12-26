@@ -38,6 +38,8 @@ struct Options {
     wrap: bool,
     guides: bool,
     hard_tabs: bool,
+    auto_close_pairs: bool,
+    smart_indent: bool,
 }
 
 impl Options {
@@ -92,6 +94,8 @@ impl RootView {
             wrap: prefs.soft_wrap,
             guides: prefs.indent_guides,
             hard_tabs: prefs.hard_tabs,
+            auto_close_pairs: prefs.auto_close_pairs,
+            smart_indent: prefs.smart_indent,
         };
         let mut focus = false;
         let root = &self.git.settings_root;
@@ -126,6 +130,8 @@ impl RootView {
                     state.set_soft_wrap(options.wrap, window, cx);
                     state.set_show_whitespaces(options.whitespace, window, cx);
                     state.set_tab_size(options.tabs(), cx);
+                    state.set_auto_close(options.auto_close_pairs, window, cx);
+                    state.set_smart_indent(options.smart_indent, window, cx);
                     state.set_highlighter_factory(colors::editor_highlighter(options.syntax, options.language.clone()), cx);
                 });
                 editor.options = options;
@@ -142,6 +148,8 @@ impl RootView {
                 .line_number(options.numbers)
                 .show_whitespaces(options.whitespace)
                 .tab_size(options.tabs())
+                .auto_close(options.auto_close_pairs)
+                .smart_indent(options.smart_indent)
                 .indent_guides(options.guides)
                 .soft_wrap(options.wrap)
                 .searchable(true);

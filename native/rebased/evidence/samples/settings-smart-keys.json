@@ -1,0 +1,15 @@
+{
+  "head": "d7c0638a563e6d723aad1cdb356ddfe6956700fc",
+  "dpi": 192,
+  "client": [
+    2880,
+    1704
+  ],
+  "sample.rs": "{\n\t\"v\"\n}\n",
+  "font": true,
+  "formatting": true,
+  "restart": true,
+  "cancel": true,
+  "second.rs": "{\n\"v\n",
+  "unchanged": true
+}

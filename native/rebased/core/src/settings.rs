@@ -377,6 +377,8 @@ pub struct Preferences {
     pub reader_line_spacing: bool,
     pub indent_guides: bool,
     pub hard_tabs: bool,
+    pub auto_close_pairs: bool,
+    pub smart_indent: bool,
     pub highlight_line: bool,
     pub whitespace: bool,
     pub highlight_syntax: bool,
@@ -510,6 +512,8 @@ impl Default for Preferences {
             reader_line_spacing: false,
             indent_guides: true,
             hard_tabs: false,
+            auto_close_pairs: true,
+            smart_indent: true,
             highlight_line: true,
             whitespace: false,
             highlight_syntax: true,
@@ -594,6 +598,14 @@ impl Default for Preferences {
 }
 
 impl Preferences {
+    pub fn indent_unit(&self) -> String {
+        if self.hard_tabs {
+            "\t".into()
+        } else {
+            " ".repeat(self.tab_size as usize)
+        }
+    }
+
     pub fn default_face(&self) -> Typeface {
         Typeface {
             family: if self.editor_font.is_empty() {
@@ -707,6 +719,8 @@ impl Preferences {
             "reader_line_spacing" => self.reader_line_spacing = value.parse().unwrap_or(self.reader_line_spacing),
             "indent_guides" => self.indent_guides = value.parse().unwrap_or(self.indent_guides),
             "hard_tabs" => self.hard_tabs = value.parse().unwrap_or(self.hard_tabs),
+            "auto_close_pairs" => self.auto_close_pairs = value.parse().unwrap_or(self.auto_close_pairs),
+            "smart_indent" => self.smart_indent = value.parse().unwrap_or(self.smart_indent),
             "highlight_line" => self.highlight_line = value.parse().unwrap_or(self.highlight_line),
             "whitespace" => self.whitespace = value.parse().unwrap_or(self.whitespace),
             "highlight_syntax" => self.highlight_syntax = value.parse().unwrap_or(self.highlight_syntax),
@@ -953,6 +967,8 @@ impl Preferences {
         let _ = writeln!(text, "reader_line_spacing={}", self.reader_line_spacing);
         let _ = writeln!(text, "indent_guides={}", self.indent_guides);
         let _ = writeln!(text, "hard_tabs={}", self.hard_tabs);
+        let _ = writeln!(text, "auto_close_pairs={}", self.auto_close_pairs);
+        let _ = writeln!(text, "smart_indent={}", self.smart_indent);
         let _ = writeln!(text, "highlight_line={}", self.highlight_line);
         let _ = writeln!(text, "whitespace={}", self.whitespace);
         let _ = writeln!(text, "highlight_syntax={}", self.highlight_syntax);
@@ -1681,6 +1697,22 @@ mod tests {
             Settings::parse("reader_mode=1\nreader_ligatures=yes\nreader_line_spacing=bad\n"),
             Settings::default()
         );
+    }
+
+    #[test]
+    fn m5_smart_keys_and_indentation_round_trip_independently() {
+        let defaults = Settings::parse("auto_close_pairs=bad\nsmart_indent=invalid\n");
+        assert_eq!(defaults, Settings::default());
+        assert!(defaults.preferences.auto_close_pairs && defaults.preferences.smart_indent);
+        let mut settings = Settings::parse("tab_size=2\nauto_close_pairs=false\n");
+        assert_eq!(settings.preferences.indent_unit(), "  ");
+        assert!(settings.preferences.smart_indent);
+        assert!(!settings.preferences.auto_close_pairs);
+        settings.preferences.hard_tabs = true;
+        settings.preferences.smart_indent = false;
+        settings.preferences.auto_close_pairs = true;
+        assert_eq!(settings.preferences.indent_unit(), "\t");
+        assert_eq!(Settings::parse(&settings.render()), settings);
     }
 
     #[test]
