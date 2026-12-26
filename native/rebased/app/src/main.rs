@@ -628,6 +628,7 @@ struct RootView {
     surface: Surface,
     project: project::ProjectView,
     new_entry: Option<project_new::Prompt>,
+    list_prompt: Option<changes::ListPrompt>,
     finder: search::Finder,
     session_marker: PathBuf,
     startup_note: Option<String>,
@@ -725,13 +726,7 @@ struct GitPanel {
     status: Vec<StatusEntry>,
     status_revision: u64,
     status_by_path: std::collections::HashMap<String, usize>,
-    status_changes: Vec<usize>,
-    status_untracked: Vec<usize>,
     changes: changes::ChangeList,
-    change_rows: Vec<ChangeRow>,
-    untracked_rows: Vec<ChangeRow>,
-    expanded_change_dirs: HashSet<String>,
-    expanded_untracked_dirs: HashSet<String>,
     status_selected: Option<usize>,
     commits: Vec<CommitSummary>,
     graph_rows: Vec<GraphRow>,
@@ -841,13 +836,7 @@ impl GitPanel {
             status: Vec::new(),
             status_revision: 0,
             status_by_path: Default::default(),
-            status_changes: Vec::new(),
-            status_untracked: Vec::new(),
             changes: changes::ChangeList::default(),
-            change_rows: Vec::new(),
-            untracked_rows: Vec::new(),
-            expanded_change_dirs: HashSet::new(),
-            expanded_untracked_dirs: HashSet::new(),
             status_selected: None,
             commits: Vec::new(),
             graph_rows: Vec::new(),
@@ -953,6 +942,7 @@ impl GitPanel {
             Ok(session) => {
                 panel.requirements = integrations::Requirements::load(path);
                 panel.session = Some(session);
+                panel.load_changelists(&default_path());
                 panel.refresh_status();
                 panel.refresh_log(initial);
                 panel.load_branches();
@@ -1813,30 +1803,12 @@ impl GitPanel {
     }
 
     fn rebuild_status_groups(&mut self) {
-        self.status_changes.clear();
-        self.status_untracked.clear();
         self.status_by_path.clear();
         for (index, entry) in self.status.iter().enumerate() {
             self.status_by_path.entry(entry.path.clone()).or_insert(index);
-            if entry.index == '?' || entry.worktree == '?' {
-                self.status_untracked.push(index);
-            } else {
-                self.status_changes.push(index);
-            }
         }
+        self.sync_changelists();
         self.count_included();
-        self.rebuild_change_tree();
-    }
-
-    fn toggle_change_dir(&mut self, path: &str, untracked: bool) {
-        let set = if untracked {
-            &mut self.expanded_untracked_dirs
-        } else {
-            &mut self.expanded_change_dirs
-        };
-        if !set.remove(path) {
-            set.insert(path.to_string());
-        }
         self.rebuild_change_tree();
     }
 
@@ -2637,6 +2609,7 @@ impl RootView {
             surface,
             project: project::ProjectView::default(),
             new_entry: None,
+            list_prompt: None,
             finder: search::Finder::default(),
             session_marker,
             startup_note,
@@ -2948,6 +2921,9 @@ impl RootView {
     /// starts a new branch name. Settings use a separate modal key handler.
     /// Escape returns to the parent surface.
     fn handle_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.list_prompt.is_some() {
+            return;
+        }
         if self.finder.visible() {
             return;
         }
@@ -3587,6 +3563,7 @@ impl RootView {
 
     /// Open a repository path and remember it in the recent list.
     fn open_repository(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        self.list_prompt = None;
         if self.protect_editor(project_editor::Leave::Repository(path.clone()), cx) {
             return;
         }
@@ -5696,6 +5673,7 @@ impl Render for RootView {
         self.sync_conflict_editor(window, cx);
         self.sync_preferences(os_dark, window, cx);
         self.sync_new_entry(window, cx);
+        self.sync_list_prompt(window, cx);
         self.sync_project_editor(window, cx);
         self.sync_search(window, cx);
         self.sync_welcome(window, cx);
@@ -5724,6 +5702,10 @@ impl Render for RootView {
                 cx.notify();
             }))
             .capture_key_down(cx.listener(|this, event, window, cx| {
+                if this.list_prompt.is_some() {
+                    this.changelist_key(event, window, cx);
+                    return;
+                }
                 if this.keymap_capture(event, window, cx) || this.welcome_key(event, window, cx) {
                     return;
                 }
@@ -5759,6 +5741,7 @@ impl Render for RootView {
             .when(self.finder.visible(), |root| root.child(self.search_overlay(cx)))
             .when_some(self.preferences.as_ref(), |root, p| root.child(self.settings_overlay(p, cx)))
             .when_some(self.new_entry.as_ref(), |root, p| root.child(self.project_entry_dialog(p, cx)))
+            .when_some(self.list_prompt.as_ref(), |root, p| root.child(self.changelist_dialog(p, cx)))
             .when(self.project.leave.is_some(), |root| root.child(self.unsaved_dialog(cx)))
             .children(self.presentation_overlay());
         root

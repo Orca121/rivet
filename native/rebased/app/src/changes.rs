@@ -6,8 +6,24 @@ use gpui::{
 };
 use ui::{message as tr, ContextMenuExt, DropdownMenu};
 
+mod lists;
+pub(super) use lists::ListPrompt;
+
+const UNTRACKED: usize = 1;
+
+#[derive(Default)]
+struct Group {
+    closed: bool,
+    expanded: HashSet<String>,
+    indices: Vec<usize>,
+    rows: Vec<ChangeRow>,
+}
+
 pub(super) struct ChangeList {
-    open: [bool; 2],
+    lists: lists::Lists,
+    groups: Vec<Group>,
+    offsets: Vec<(usize, usize)>,
+    count: usize,
     pub(super) directories: bool,
     pub(super) show_unversioned: bool,
     cursor: usize,
@@ -20,7 +36,16 @@ pub(super) struct ChangeList {
 impl Default for ChangeList {
     fn default() -> Self {
         Self {
-            open: [true, false],
+            lists: Default::default(),
+            groups: vec![
+                Group::default(),
+                Group {
+                    closed: true,
+                    ..Default::default()
+                },
+            ],
+            offsets: vec![(0, 0)],
+            count: 1,
             directories: false,
             show_unversioned: true,
             cursor: 0,
@@ -133,48 +158,54 @@ impl GitPanel {
     }
 
     pub(super) fn rebuild_change_tree(&mut self) {
-        if self.changes.directories {
-            self.change_rows = build_change_rows(&self.status, &self.status_changes, &self.expanded_change_dirs);
-            self.untracked_rows = build_change_rows(&self.status, &self.status_untracked, &self.expanded_untracked_dirs);
-        } else {
-            self.change_rows = flat(&self.status, &self.status_changes);
-            self.untracked_rows = flat(&self.status, &self.status_untracked);
+        let view = &mut self.changes;
+        view.groups.resize_with(view.lists.len(), Group::default);
+        for group in &mut view.groups {
+            group.indices.clear();
         }
+        for (index, entry) in self.status.iter().enumerate() {
+            view.groups[view.lists.group(entry)].indices.push(index);
+        }
+        for group in &mut view.groups {
+            group.rows = if view.directories {
+                build_change_rows(&self.status, &group.indices, &group.expanded)
+            } else {
+                flat(&self.status, &group.indices)
+            };
+        }
+        self.reindex_changes();
         let cursor = self.changes.cursor.min(self.change_count().saturating_sub(1));
         self.changes.cursor = cursor;
         self.changes.anchor = cursor;
         self.changes.selection = Rows::single(cursor);
     }
-    fn group_rows(&self, group: usize) -> &[ChangeRow] {
-        if group == 0 {
-            &self.change_rows
-        } else {
-            &self.untracked_rows
-        }
-    }
-    fn group_count(&self, group: usize) -> usize {
-        if group == 1 && (!self.changes.show_unversioned || self.status_untracked.is_empty()) {
-            return 0;
-        }
-        1 + if self.changes.open[group] {
-            self.group_rows(group).len()
-        } else {
-            0
+    fn reindex_changes(&mut self) {
+        let view = &mut self.changes;
+        view.offsets.clear();
+        view.count = 0;
+        for id in std::iter::once(0).chain(2..view.groups.len()).chain([UNTRACKED]) {
+            let group = &view.groups[id];
+            if id == UNTRACKED && (!view.show_unversioned || group.indices.is_empty()) {
+                continue;
+            }
+            view.offsets.push((view.count, id));
+            view.count += 1 + if group.closed { 0 } else { group.rows.len() };
         }
     }
     fn change_count(&self) -> usize {
-        self.group_count(0) + self.group_count(1)
+        self.changes.count
     }
     fn change_node(&self, position: usize) -> Option<Node> {
-        let first = self.group_count(0);
-        let (group, relative) = if position < first { (0, position) } else { (1, position - first) };
-        if relative >= self.group_count(group) {
+        if position >= self.change_count() {
             return None;
         }
+        let offsets = &self.changes.offsets;
+        let (start, group) = offsets[offsets.partition_point(|&(start, _)| start <= position) - 1];
+        let relative = position - start;
         if relative == 0 {
             return Some(Node::Group(group));
         }
-        Some(match self.group_rows(group).get(relative - 1)? {
+        Some(match self.changes.groups[group].rows.get(relative - 1)? {
             ChangeRow::Dir { path, name, depth, count } => Node::Directory(group, path.clone(), name.clone(), *depth, *count),
             ChangeRow::File { index, name, depth } => Node::File(*index, name.clone(), *depth),
         })
@@ -185,7 +216,7 @@ impl GitPanel {
             Node::Directory(group, path, ..) => (*group, Some(format!("{path}/"))),
             Node::File(index, ..) => return vec![*index],
         };
-        let rows = if group == 0 { &self.status_changes } else { &self.status_untracked };
+        let rows = &self.changes.groups[group].indices;
         rows.iter()
             .copied()
             .filter(|&i| prefix.as_ref().is_none_or(|pre| self.status[i].path.starts_with(pre)))
@@ -193,16 +224,24 @@ impl GitPanel {
     }
     fn expanded(&self, node: &Node) -> bool {
         match node {
-            Node::Group(group) => self.changes.open[*group],
-            Node::Directory(0, path, ..) => self.expanded_change_dirs.contains(path),
-            Node::Directory(_, path, ..) => self.expanded_untracked_dirs.contains(path),
+            Node::Group(group) => !self.changes.groups[*group].closed,
+            Node::Directory(group, path, ..) => self.changes.groups[*group].expanded.contains(path),
             Node::File(..) => false,
         }
     }
     fn toggle_node(&mut self, node: &Node) {
         match node {
-            Node::Group(group) => self.changes.open[*group] = !self.changes.open[*group],
-            Node::Directory(group, path, ..) => self.toggle_change_dir(path, *group == 1),
+            Node::Group(group) => {
+                self.changes.groups[*group].closed ^= true;
+                self.reindex_changes();
+            }
+            Node::Directory(group, path, ..) => {
+                let dirs = &mut self.changes.groups[*group].expanded;
+                if !dirs.remove(path) {
+                    dirs.insert(path.clone());
+                }
+                self.rebuild_change_tree();
+            }
             Node::File(..) => {}
         }
         self.select_change(self.changes.cursor);
@@ -236,8 +275,8 @@ impl GitPanel {
     }
     fn selected_changes(&self) -> Vec<usize> {
         let mut files = HashSet::new();
-        let mut whole = [false; 2];
-        let mut folders = [HashSet::new(), HashSet::new()];
+        let mut whole = vec![false; self.changes.groups.len()];
+        let mut folders = vec![HashSet::new(); self.changes.groups.len()];
         for row in self.changes.selection.iter() {
             match self.change_node(row) {
                 Some(Node::Group(group)) => whole[group] = true,
@@ -250,7 +289,8 @@ impl GitPanel {
                 None => {}
             }
         }
-        for (group, indices) in [&self.status_changes, &self.status_untracked].into_iter().enumerate() {
+        for (group, list) in self.changes.groups.iter().enumerate() {
+            let indices = &list.indices;
             if whole[group] {
                 files.extend(indices.iter().copied());
             } else if !folders[group].is_empty() {
@@ -286,18 +326,15 @@ impl GitPanel {
         }
     }
     fn all_changes(&mut self, expand: bool) {
-        self.changes.open = [expand, expand];
-        self.expanded_change_dirs.clear();
-        self.expanded_untracked_dirs.clear();
-        if expand && self.changes.directories {
-            for entry in &self.status {
-                let set = if entry.index == '?' {
-                    &mut self.expanded_untracked_dirs
-                } else {
-                    &mut self.expanded_change_dirs
-                };
-                for (end, _) in entry.path.match_indices('/') {
-                    set.insert(entry.path[..end].into());
+        for group in &mut self.changes.groups {
+            group.closed = !expand;
+            group.expanded.clear();
+            if expand && self.changes.directories {
+                for &index in &group.indices {
+                    let path = &self.status[index].path;
+                    for (end, _) in path.match_indices('/') {
+                        group.expanded.insert(path[..end].into());
+                    }
                 }
             }
         }
@@ -439,6 +476,7 @@ impl RootView {
         };
         let p = ui::palette();
         let members = self.git.members(&node);
+        let empty = members.is_empty();
         let checked_count = members.iter().filter(|&&i| checked(&self.git.status[i])).count();
         let all = checked_count != 0 && checked_count == members.len();
         let partial = checked_count != 0 && !all;
@@ -450,12 +488,7 @@ impl RootView {
         let conflict = file.is_some_and(StatusEntry::is_unmerged);
         let count = |n: usize| format!("{n} {}", tr(if n == 1 { "file" } else { "files" }));
         let (name, hint, depth, color) = match &node {
-            Node::Group(g) => (
-                tr(if *g == 0 { "changes.title" } else { "changes.untracked" }).into(),
-                count(members.len()),
-                0,
-                p.fg,
-            ),
+            Node::Group(g) => (self.git.changes.lists.title(*g).to_owned(), count(members.len()), 0, p.fg),
             Node::Directory(_, _, name, depth, n) => (name.clone(), count(*n), depth + 1, p.fg),
             Node::File(i, name, depth) => {
                 let entry = &self.git.status[*i];
@@ -491,26 +524,38 @@ impl RootView {
             .text_color(rgb(color))
             .when(selected, |el| el.bg(rgb(if active { p.selection } else { p.inactive })))
             .when(!selected, |el| el.hover(move |s| s.bg(rgb(p.hover))))
-            .child(div().id(("commit-disclosure", pos)).w(px(23.)).flex_none().when(folder, |el| {
-                el.cursor_pointer()
-                    .child(ui::icon(arrow))
-                    .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
-                        cx.stop_propagation();
-                        if event.click_count() < 2 {
-                            this.activate_change(pos, window, cx);
-                        }
-                    }))
-            }))
-            .child(div().id(("commit-toggle", pos)).w(px(23.)).flex_none().when(!conflict, |el| {
-                el.cursor_pointer()
-                    .child(ui::check_state(all, partial))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        cx.stop_propagation();
-                        this.focus_rows(pos, Select::Preserve, window, cx);
-                        this.git.check_selection(None);
-                        cx.notify();
-                    }))
-            }))
+            .child(
+                div()
+                    .id(("commit-disclosure", pos))
+                    .w(px(23.))
+                    .flex_none()
+                    .when(folder && !empty, |el| {
+                        el.cursor_pointer().child(ui::icon(arrow)).on_click(cx.listener(
+                            move |this, event: &gpui::ClickEvent, window, cx| {
+                                cx.stop_propagation();
+                                if event.click_count() < 2 {
+                                    this.activate_change(pos, window, cx);
+                                }
+                            },
+                        ))
+                    }),
+            )
+            .child(
+                div()
+                    .id(("commit-toggle", pos))
+                    .w(px(23.))
+                    .flex_none()
+                    .when(!conflict && !empty, |el| {
+                        el.cursor_pointer()
+                            .child(ui::check_state(all, partial))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                cx.stop_propagation();
+                                this.focus_rows(pos, Select::Preserve, window, cx);
+                                this.git.check_selection(None);
+                                cx.notify();
+                            }))
+                    }),
+            )
             .when(!group, |el| {
                 el.child(
                     div()
@@ -522,7 +567,9 @@ impl RootView {
             .child(
                 div()
                     .truncate()
-                    .when(matches!(node, Node::Group(0)), |el| el.font_weight(gpui::FontWeight::BOLD))
+                    .when(matches!(node, Node::Group(id) if id == self.git.changes.lists.active), |el| {
+                        el.font_weight(gpui::FontWeight::BOLD)
+                    })
                     .child(name),
             )
             .when(!hint.is_empty(), |el| {
@@ -553,7 +600,7 @@ impl RootView {
                     this.focus_change(pos, window, cx);
                 }
             }));
-        row.context_menu(move |menu, _, cx| {
+        row.context_menu(move |menu, window, cx| {
             let include = owner.upgrade().is_some_and(|root| {
                 let git = &root.read(cx).git;
                 if git.changes.selection.contains(pos) {
@@ -576,19 +623,22 @@ impl RootView {
             } else {
                 "show.diff"
             };
-            let mut menu = menu.item(Item::new(tr(label)).on_click(move |_, window, cx| {
+            let mut menu = menu.item(Item::new(tr(label)).disabled(empty).on_click(move |_, window, cx| {
                 let _ = action.update(cx, |this, cx| this.activate_change(pos, window, cx));
             }));
             if !conflict {
                 menu = menu.item(
-                    Item::new(tr(if include { "changes.include" } else { "changes.exclude" })).on_click(move |_, _, cx| {
-                        let _ = stage.update(cx, |this, cx| {
-                            this.git.check_selection(Some(include));
-                            cx.notify();
-                        });
-                    }),
+                    Item::new(tr(if include || empty { "changes.include" } else { "changes.exclude" }))
+                        .disabled(empty)
+                        .on_click(move |_, _, cx| {
+                            let _ = stage.update(cx, |this, cx| {
+                                this.git.check_selection(Some(include));
+                                cx.notify();
+                            });
+                        }),
                 );
             }
+            menu = Self::list_menu(menu, &owner, pos, window, cx);
             if let Some(path) = copy.clone() {
                 let file = PathBuf::from(&path);
                 menu = menu
@@ -616,6 +666,7 @@ impl RootView {
             .dropdown_menu(move |menu, _, _| {
                 let tree = root.clone();
                 let visibility = root.clone();
+                let new_list = root.clone();
                 menu.item(Item::new(tr("changes.directories")).checked(dirs).on_click(move |_, _, cx| {
                     let _ = tree.update(cx, |this, cx| {
                         this.change_view_options("commit", |s| s.preferences.group_changes = !dirs, cx);
@@ -630,6 +681,10 @@ impl RootView {
                             });
                         }),
                 )
+                .separator()
+                .item(Item::new(tr("list.new")).on_click(move |_, window, cx| {
+                    let _ = new_list.update(cx, |this, cx| this.new_changelist(window, cx));
+                }))
             });
         let files = self.project.active.file.clone();
         let active = files

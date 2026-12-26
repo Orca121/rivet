@@ -1717,6 +1717,72 @@ def exercise(exe, out, root, mode):
                     if saved.get(k) != "false":
                         raise RuntimeError(f"Did not save {k}")
                 continue
+            if mode == "--changelists":
+                def menu(y, name):
+                    point = round(157 * scale) | (round(y * scale) << 16)
+                    for message, pressed in ((0x200, 0), (0x204, 2), (0x205, 0)):
+                        user.PostMessageW(hwnd, message, pressed, point)
+                    time.sleep(0.65)
+                    frame(name)
+
+                def move_menu(y, name):
+                    menu(y, name + "-menu")
+                    user.PostMessageW(hwnd, 0x200, 0, round(225 * scale) | (round((y + 70) * scale) << 16))
+                    time.sleep(0.8)
+                    frame(name + "-targets")
+                    click(hwnd, 407, y + 72)
+
+                def verify(name, names, active, paths):
+                    frame(name)
+                    files = list(root.glob("settings.changelists-*.json"))
+                    if len(files) != 1 or json.loads(files[0].read_bytes()) != [names, active, paths]:
+                        raise RuntimeError(f"Unexpected list assignments in {name}")
+                    if before != state():
+                        raise RuntimeError(f"Git state changed in {name}")
+                    report[name] = dict(names=names, active=active, paths=paths)
+                    if name in ("created", "returned"):
+                        with Image.open(out / (name + ".png")) as shot:
+                            selected = [y for y in (135, 159, 183, 207)
+                                        if shot.getpixel((round(295 * scale), round(y * scale)))[:3] == (42, 67, 113)]
+                        if selected != ([183] if name == "created" else [159]):
+                            raise RuntimeError(f"Selection did not follow the moved file in {name}: {selected}")
+                        report[name]["selected_file"] = "src/main.rs"
+
+                pick(754, 669)
+                assigned = {"src/main.rs": 2}
+                if not iteration:
+                    move_menu(159, "new")
+                    frame("prompt")
+                    type_text("Backend")
+                    key(hwnd, 0x0D)
+                    verify("created", ["Backend"], 0, assigned)
+                    menu(159, "group-menu")
+                    click(hwnd, 225, 277)
+                    frame("rename")
+                    type_text("Changes")
+                    key(hwnd, 0x0D)
+                    verify("duplicate", ["Backend"], 0, assigned)
+                    type_text("Fixes")
+                    key(hwnd, 0x0D)
+                    verify("renamed", ["Fixes"], 0, assigned)
+                    menu(159, "activate-menu")
+                    click(hwnd, 225, 253)
+                    verify("active", ["Fixes"], 2, assigned)
+                else:
+                    verify("reopened", ["Fixes"], 2, assigned)
+                    move_menu(183, "return")
+                    verify("returned", ["Fixes"], 2, {"src/main.rs": 0})
+                    menu(183, "remove-menu")
+                    click(hwnd, 225, 301)
+                    frame("confirm")
+                    key(hwnd, 0x1B)
+                    verify("cancelled", ["Fixes"], 2, {"src/main.rs": 0})
+                    menu(183, "retry-menu")
+                    click(hwnd, 225, 301)
+                    key(hwnd, 0x0D)
+                    verify("removed", [], 0, {})
+                continue
+
             if mode == "--panes":
                 from probe_workspace import restore_panes
                 restore_panes(hwnd, frame, out, config, report, placement, iteration >= 3)
