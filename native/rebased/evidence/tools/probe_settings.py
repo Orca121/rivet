@@ -203,9 +203,10 @@ def exercise(exe, out, root, mode):
         (repo / "docs/notes.md").write_bytes(b"# Staged notes\n")
         reset_git("add", "--", "docs/notes.md")
         saved_files = {p: (repo / p).read_bytes() for p in ("README.md", "docs/notes.md", "src/main.rs", "binary.dat", "src/local.txt")}
-    if mode in ("--rebase", "--rebase-conflict"):
+    rebase_modes = ("--rebase", "--rebase-conflict", "--rebase-successive", "--reword")
+    if mode in rebase_modes:
         from probe_rebase import RebaseFixture
-        rebase = RebaseFixture(repo, env, head, mode == "--rebase-conflict")
+        rebase = RebaseFixture(repo, env, head, mode)
     if mode == "--rollback":
         source = repo / "src/main.rs"
         staged = subprocess.check_output(["git", "show", "HEAD:src/main.rs"], cwd=repo, env=env) + b"// staged\n"
@@ -221,10 +222,10 @@ def exercise(exe, out, root, mode):
     def settings():
         return dict(line.split("=", 1) for line in config.read_text(encoding="utf-8").splitlines() if "=" in line)
 
-    runs = 1 if mode in ("--layout", "--font-scroll", "--git-update", "--patch", "--rollback", "--git-files", "--rebase") else 2
+    runs = 1 if mode in ("--layout", "--font-scroll", "--git-update", "--patch", "--rollback", "--git-files", "--rebase", "--reword") else 2
     for iteration in range(6 if mode == "--panes" else runs):
         app_env = env
-        if mode in ("--rebase", "--rebase-conflict"):
+        if mode in rebase_modes:
             app_env = dict(env, REBASED_START="log")
         if mode in ("--patch", "--reset", "--rollback", "--git-files", "--commit-dialog"):
             app_env = dict(env, REBASED_START="log" if mode == "--reset" else "status")
@@ -1742,7 +1743,7 @@ def exercise(exe, out, root, mode):
                     if saved.get(k) != "false":
                         raise RuntimeError(f"Did not save {k}")
                 continue
-            if mode in ("--rebase", "--rebase-conflict"):
+            if mode in rebase_modes:
                 rebase.exercise(out, hwnd, scale, frame, state, report, iteration)
                 continue
 
@@ -2300,7 +2301,7 @@ def exercise(exe, out, root, mode):
         if process.returncode:
             raise RuntimeError("Terminal window exited with an error")
     after = state()
-    if mode in ("--rebase", "--rebase-conflict"):
+    if mode in rebase_modes:
         rebase.verify(report)
     elif mode == "--commit-dialog":
         if before[0] == after[0] or before[1] == after[1]:

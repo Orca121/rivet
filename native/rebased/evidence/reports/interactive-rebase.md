@@ -7,6 +7,7 @@ A page stops at a merge or the root. The dialog preserves edits when it loads ea
 
 The [editor](../../app/src/rebase.rs) lists commits from oldest to newest.
 Use the toolbar or P, D, S and F to pick, drop, squash or fix up a commit.
+Press R to [edit the selected commit message](rebase-reword.md).
 Use the arrow buttons or square brackets to move a commit with its action.
 Home and End move to the first and last rows.
 A or Enter opens the review. Use Back to edit the plan or Escape to cancel.
@@ -57,11 +58,25 @@ The recovery check passed. The repeated long-range check produced the same JSON 
 The application suite passed 143 tests and skipped four after the change. The release build and formatting check passed.
 The desktop shortcut targeted this release with SHA-256 `D73242F8C333D37BE1710CAB763A2BADB7582B41D83CF718E76478527EE4AE4C`.
 
+## Two successive conflicts
+
+The [second Windows scenario](../samples/rebase-successive.json) uses the same Project fixture at 192 DPI.
+Drop a commit that changed two files. Retain two later commits that each changed one of those files.
+The first run checks Cancel and Abort. The next run checks both resolutions.
+
+1. Resolve [src/main.rs](../screenshots/rebase-successive/conflict-1.png) and continue.
+2. Verify that [docs/notes.md](../screenshots/rebase-successive/second-conflict.png) is the next conflict. Check the first resolution and its parent.
+3. Preview the [second resolution](../screenshots/rebase-successive/second-conflict-editor.png). Verify that Git state did not change.
+4. [Stage only that file](../screenshots/rebase-successive/second-staged.png) and continue. Check the [final log](../screenshots/rebase-successive/resumed.png).
+
+Both resolutions passed. The new tip has the original tree. The index and tracked worktree are clean.
+The script checked both subjects, parent links and untracked files. A window capture timed out once and succeeded on retry.
+
 ## Limits
 
-The editor supports linear history. It does not edit merge topology or offer Reword.
+The editor supports linear history. It does not edit merge topology.
 Squash keeps the message Git prepares. Git requires a clean index and tracked worktree for this workflow.
-Other platforms, the Rebased comparison, large-range performance and multiple successive conflicts still need checks.
+Other platforms, the Rebased comparison and large-range performance still need checks.
 
 ## Reproduction
 
@@ -76,4 +91,5 @@ cargo build --offline --locked --release --target-dir target/verify -p rebased-a
 $env:REBASED_FRAME=(Resolve-Path target/frame/debug/rebased-frame.exe).Path
 python -B evidence/tools/probe_settings.py target/verify/release/rivet.exe target/rebase --rebase
 python -B evidence/tools/probe_settings.py target/verify/release/rivet.exe target/rebase-conflict --rebase-conflict
+python -B evidence/tools/probe_settings.py target/verify/release/rivet.exe target/rebase-successive --rebase-successive
 ```

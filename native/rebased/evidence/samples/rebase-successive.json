@@ -1,0 +1,24 @@
+{
+  "head": "d7c0638a563e6d723aad1cdb356ddfe6956700fc",
+  "dpi": 192,
+  "client": [
+    2880,
+    1704
+  ],
+  "abort_cancelled": true,
+  "abort_restored_state": true,
+  "first_replay": "51d74f392c9655fd3ab6552029436bab43f28f9e",
+  "first_resolution": "890c15f9b021285b4475a6767b73886efc6eb2d5",
+  "original_head": "8705bd78dbddc98a9b7d43535908dfe85557fdc9",
+  "dropped_commit": "dc2dfd28b1fd0cb44ce85e756aa340405b13ab16",
+  "preview_read_only": true,
+  "resolution_staged": true,
+  "new_head": "fc7628187dafcc95d0137a5c02051c93fc7c6206",
+  "resumed": true,
+  "index_clean": true,
+  "untracked_unchanged": true,
+  "resolved_in_order": [
+    "src/main.rs",
+    "docs/notes.md"
+  ]
+}

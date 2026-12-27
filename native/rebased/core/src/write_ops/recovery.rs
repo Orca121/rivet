@@ -133,7 +133,11 @@ impl PendingOperation {
     fn run(&self, action: &str) -> Result<(), String> {
         self.require_current()?;
         let cmd = self.kind.command();
-        let out = run_git_with_env(&self.repo, &[cmd, action], &[("GIT_EDITOR", "true"), ("GIT_TERMINAL_PROMPT", "0")])?;
+        let out = if self.kind == OperationKind::Rebase && action == "--continue" {
+            super::rebase::resume(&self.repo, &self.git_dir)?
+        } else {
+            run_git_with_env(&self.repo, &[cmd, action], &[("GIT_EDITOR", "true"), ("GIT_TERMINAL_PROMPT", "0")])?
+        };
         if !out.status.success() {
             return Err(format!("git {cmd} {action}: {}", String::from_utf8_lossy(&out.stderr).trim()));
         }

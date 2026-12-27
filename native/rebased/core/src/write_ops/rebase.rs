@@ -1,6 +1,9 @@
 use super::*;
 use crate::CommitSummary;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+
+mod messages;
+pub(super) use messages::{resume, run};
 
 #[derive(Debug)]
 pub struct RebaseReview {
@@ -8,6 +11,7 @@ pub struct RebaseReview {
     head: String,
     branch: String,
     commits: Vec<CommitSummary>,
+    messages: HashMap<String, String>,
 }
 
 fn source(repo: &Path) -> Result<(String, String), String> {
@@ -87,6 +91,7 @@ impl RebaseReview {
             head,
             branch,
             commits,
+            messages: HashMap::new(),
         })
     }
 
@@ -116,6 +121,36 @@ impl RebaseReview {
         self.commits[0].parents.first().map(String::as_str)
     }
 
+    pub fn reworded(&self, oid: &str) -> Option<&str> {
+        self.messages.get(oid).map(String::as_str)
+    }
+
+    pub fn message(&self, oid: &str) -> Result<String, String> {
+        if let Some(draft) = self.reworded(oid) {
+            return Ok(draft.to_owned());
+        }
+        if !self.commits.iter().any(|c| c.oid == oid) {
+            return Err("The commit is outside this rebase plan.".into());
+        }
+        let output = run_git(&self.repo, &["log", "-1", "--no-show-signature", "--format=%B", oid, "--"])?;
+        if !output.status.success() {
+            return Err(String::from_utf8_lossy(&output.stderr).trim().into());
+        }
+        let text = String::from_utf8(output.stdout).map_err(|e| e.to_string())?;
+        Ok(text.trim_end_matches(['\r', '\n']).replace("\r\n", "\n"))
+    }
+
+    pub fn reword(&mut self, oid: &str, message: &str) -> Result<(), String> {
+        if !self.commits.iter().any(|c| c.oid == oid) {
+            return Err("The commit is outside this rebase plan.".into());
+        }
+        if message.trim().is_empty() || message.contains('\0') {
+            return Err("Enter a non-empty commit message without NUL characters.".into());
+        }
+        self.messages.insert(oid.to_owned(), message.replace("\r\n", "\n"));
+        Ok(())
+    }
+
     pub fn validate(&self, steps: &[RebaseStep]) -> Result<(), String> {
         let mut expected: HashSet<_> = self.commits.iter().map(|c| c.oid.as_str()).collect();
         let mut kept = false;
@@ -128,7 +163,9 @@ impl RebaseReview {
                 RebaseAction::Squash | RebaseAction::Fixup if !kept => {
                     return Err("Keep a preceding commit before using Squash or Fixup.".into());
                 }
-                RebaseAction::Reword => return Err("A new commit message is required for Reword.".into()),
+                RebaseAction::Reword if !self.messages.contains_key(&step.oid) => {
+                    return Err("A new commit message is required for Reword.".into());
+                }
                 _ => kept = true,
             }
         }
@@ -160,6 +197,6 @@ impl RebaseReview {
         if head != self.head || branch != self.branch {
             return Err("The current branch or its tip changed. Review the rebase again.".into());
         }
-        apply_rebase(&self.repo, self.base(), steps)
+        apply_rebase(&self.repo, self.base(), steps, &self.messages)
     }
 }

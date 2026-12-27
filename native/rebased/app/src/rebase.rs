@@ -1,10 +1,12 @@
 use super::*;
+use gpui::component::input::{InputEvent, Textarea, TextareaState};
 use gpui::{component::scroll::Scrollbar, AnyElement};
 use rebased_core::write_ops::{RebaseAction, RebaseReview, RebaseStep};
 use ui::message as tr;
 
-const ACTIONS: [(RebaseAction, &str); 4] = [
+const ACTIONS: [(RebaseAction, &str); 5] = [
     (RebaseAction::Pick, "rebase.pick"),
+    (RebaseAction::Reword, "rebase.reword"),
     (RebaseAction::Squash, "rebase.squash"),
     (RebaseAction::Fixup, "rebase.fixup"),
     (RebaseAction::Drop, "rebase.drop"),
@@ -19,6 +21,23 @@ struct Plan {
 }
 
 impl Plan {
+    fn message(&self, pos: usize) -> Option<&str> {
+        let (index, action) = self.rows[pos];
+        if action == RebaseAction::Reword {
+            self.review.reworded(&self.review.commits()[index].oid)
+        } else {
+            None
+        }
+    }
+
+    fn save_message(&mut self, message: &str) -> Result<(), String> {
+        let (index, action) = &mut self.rows[self.selected];
+        let oid = self.review.commits()[*index].oid.clone();
+        self.review.reword(&oid, message)?;
+        *action = RebaseAction::Reword;
+        Ok(())
+    }
+
     fn steps(&self) -> Vec<RebaseStep> {
         self.rows
             .iter()
@@ -71,8 +90,17 @@ enum Step {
     Failed(String),
 }
 
+enum Message {
+    Loaded(String),
+    Editing {
+        field: gpui::Entity<TextareaState>,
+        _changes: gpui::Subscription,
+    },
+}
+
 pub(super) struct Prompt {
     step: Step,
+    message: Option<Message>,
     scroll: UniformListScrollHandle,
     wheel: wheel::Wheel,
     read: gpui::Task<()>,
@@ -122,6 +150,7 @@ impl RootView {
         });
         self.rebase_prompt = Some(Prompt {
             step: Step::Checking,
+            message: None,
             scroll: UniformListScrollHandle::new(),
             wheel: wheel::Wheel::default(),
             read,
@@ -129,8 +158,32 @@ impl RootView {
         cx.notify();
     }
 
-    pub(super) fn sync_rebase_focus(&self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.rebase_prompt.is_some() && !self.focus_handle.is_focused(window) {
+    pub(super) fn sync_rebase_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(p) = &mut self.rebase_prompt else { return };
+        if let Some(Message::Loaded(text)) = &mut p.message {
+            let text = std::mem::take(text);
+            let field = cx.new(|cx| TextareaState::new(window, cx).rows(9).default_value(text));
+            field.update(cx, |state, cx| {
+                state.focus(window, cx);
+                state.select_all(window, cx);
+            });
+            let changes = cx.subscribe(&field, |this, field, event: &InputEvent, cx| {
+                if !matches!(event, InputEvent::Change) {
+                    return;
+                }
+                let Some(Prompt {
+                    step: Step::Ready(plan), ..
+                }) = &mut this.rebase_prompt
+                else {
+                    return;
+                };
+                if plan.problem.is_some() && !field.read(cx).value().trim().is_empty() {
+                    plan.problem = None;
+                    cx.notify();
+                }
+            });
+            p.message = Some(Message::Editing { field, _changes: changes });
+        } else if p.message.is_none() && !self.focus_handle.is_focused(window) {
             window.focus(&self.focus_handle, cx);
         }
     }
@@ -138,6 +191,27 @@ impl RootView {
     fn rebase_command(&mut self, key: &str, cx: &mut Context<Self>) {
         let Some(p) = &mut self.rebase_prompt else { return };
         if matches!(p.step, Step::Running) {
+            return;
+        }
+        if let Some(Message::Editing { field, .. }) = &p.message {
+            let Step::Ready(plan) = &mut p.step else { return };
+            if key == "save" {
+                let value = field.read(cx).value().to_string();
+                if let Err(error) = plan.save_message(&value) {
+                    plan.problem = Some(if value.trim().is_empty() {
+                        tr("rebase.empty").into()
+                    } else {
+                        error
+                    });
+                    cx.notify();
+                    return;
+                }
+            } else if key != "escape" {
+                return;
+            }
+            p.message = None;
+            plan.problem = None;
+            cx.notify();
             return;
         }
         if key == "escape" {
@@ -156,14 +230,29 @@ impl RootView {
                 }
                 _ => return,
             }
-        } else if key == "earlier" {
+        } else if matches!(key, "earlier" | "r") {
+            let editing = key == "r";
             let Step::Ready(mut plan) = std::mem::replace(&mut p.step, Step::Checking) else {
                 return;
             };
             p.read = cx.spawn(async move |owner, cx| {
-                let plan = cx
+                let (plan, message) = cx
                     .background_executor()
                     .spawn(async move {
+                        if editing {
+                            let oid = &plan.review.commits()[plan.rows[plan.selected].0].oid;
+                            let message = match plan.review.message(oid) {
+                                Ok(text) => {
+                                    plan.problem = None;
+                                    Some(text)
+                                }
+                                Err(error) => {
+                                    plan.problem = Some(error);
+                                    None
+                                }
+                            };
+                            return (plan, message);
+                        }
                         match plan.review.prepend_earlier() {
                             Ok(n) => {
                                 for (i, _) in &mut plan.rows {
@@ -175,12 +264,15 @@ impl RootView {
                             }
                             Err(error) => plan.problem = Some(error),
                         }
-                        plan
+                        (plan, None)
                     })
                     .await;
                 let _ = owner.update(cx, |this, cx| {
                     if let Some(p) = &mut this.rebase_prompt {
-                        p.scroll.scroll_to_item_strict(plan.selected, ScrollStrategy::Top);
+                        if !editing {
+                            p.scroll.scroll_to_item_strict(plan.selected, ScrollStrategy::Top);
+                        }
+                        p.message = message.map(Message::Loaded);
                         p.step = Step::Ready(plan);
                         cx.notify();
                     }
@@ -250,7 +342,15 @@ impl RootView {
     pub(super) fn rebase_key(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
         let mods = event.keystroke.modifiers;
         let key = event.keystroke.key.as_str();
-        if key == "enter" && mods.secondary(cx) && !mods.alt && !mods.shift {
+        if self.rebase_prompt.as_ref().is_some_and(|p| p.message.is_some()) {
+            if key == "escape" {
+                self.rebase_command("escape", cx);
+            } else if key == "enter" && mods.secondary(cx) && !mods.alt && !mods.shift {
+                self.rebase_command("save", cx);
+            } else {
+                return;
+            }
+        } else if key == "enter" && mods.secondary(cx) && !mods.alt && !mods.shift {
             self.rebase_command("confirm", cx);
         } else if !mods.alt && !mods.secondary(cx) {
             self.rebase_command(key, cx);
@@ -309,7 +409,12 @@ impl RootView {
                                     .min_w_0()
                                     .truncate()
                                     .when(action == RebaseAction::Drop, |el| el.opacity(0.55))
-                                    .child(commit.subject.clone()),
+                                    .child(
+                                        plan.message(pos)
+                                            .and_then(|v| v.trim().lines().next())
+                                            .unwrap_or(&commit.subject)
+                                            .to_owned(),
+                                    ),
                             )
                             .child(
                                 div()
@@ -363,7 +468,11 @@ impl RootView {
             .shadow_xl()
             .border_1()
             .border_color(rgb(palette.outline))
-            .child(div().font_weight(gpui::FontWeight::BOLD).child(tr("rebase.title")));
+            .child(div().font_weight(gpui::FontWeight::BOLD).child(tr(if p.message.is_some() {
+                "rebase.message"
+            } else {
+                "rebase.title"
+            })));
         let mut footer = div().flex().flex_none().items_center().justify_end().gap_2();
         match &p.step {
             Step::Checking => form = form.child(tr("rebase.reading")),
@@ -379,6 +488,28 @@ impl RootView {
                         .child(note.clone()),
                 )
             }
+            Step::Ready(plan) if p.message.is_some() => {
+                let commit = &plan.review.commits()[plan.rows[plan.selected].0];
+                form = form.child(
+                    div()
+                        .truncate()
+                        .text_color(rgb(ui::secondary()))
+                        .child(format!("{}   {}", commit.short_oid, commit.subject)),
+                );
+                if let Some(Message::Editing { field, .. }) = &p.message {
+                    form = form.child(
+                        ui::editor_text(Textarea::new(field))
+                            .aria_label(tr("rebase.message"))
+                            .h(px(240.))
+                            .bg(rgb(ui::panel())),
+                    );
+                }
+                form = form.child(div().min_h(px(18.)).text_color(rgb(palette.error)).children(plan.problem.clone()));
+                footer = footer.child(
+                    ui::button("rebase-save-message", tr("rebase.save"), true)
+                        .on_click(cx.listener(|this, _, _, cx| this.rebase_command("save", cx))),
+                );
+            }
             Step::Ready(plan) => {
                 let branch = plan.review.branch();
                 let base = plan.review.base().map_or(tr("rebase.root"), |id| &id[..8]);
@@ -390,16 +521,18 @@ impl RootView {
                 )));
                 if plan.confirming {
                     let drops = plan.rows.iter().filter(|(_, a)| *a == RebaseAction::Drop).count();
+                    let rewords = plan.rows.iter().filter(|(_, a)| *a == RebaseAction::Reword).count();
                     let folds = plan
                         .rows
                         .iter()
                         .filter(|(_, a)| matches!(a, RebaseAction::Fixup | RebaseAction::Squash))
                         .count();
                     form = form.child(div().whitespace_normal().font_weight(gpui::FontWeight::BOLD).child(format!(
-                        "{} {branch}.    {drops} {}    ·    {folds} {}",
+                        "{} {branch}.    {drops} {}    ·    {folds} {}    ·    {rewords} {}",
                         tr("rebase.warning"),
                         tr("rebase.removed"),
-                        tr("rebase.combined")
+                        tr("rebase.combined"),
+                        tr("rebase.edited")
                     )));
                     footer = footer
                         .child(
@@ -413,7 +546,7 @@ impl RootView {
                         );
                 } else {
                     let mut tools = div().flex().flex_wrap().items_center().gap_1();
-                    for ((action, name), key) in ACTIONS.into_iter().zip(["p", "s", "f", "d"]) {
+                    for ((action, name), key) in ACTIONS.into_iter().zip(["p", "r", "s", "f", "d"]) {
                         tools = tools.child(
                             ui::button(name, tr(name), plan.rows[plan.selected].1 == action)
                                 .on_click(cx.listener(move |this, _, _, cx| this.rebase_command(key, cx))),
@@ -441,6 +574,20 @@ impl RootView {
                     );
                 }
                 form = form.child(self.rebase_list(p, plan, cx));
+                if let Some(message) = plan.message(plan.selected) {
+                    form = form.child(
+                        div()
+                            .id("rebase-preview")
+                            .max_h(px(98.))
+                            .overflow_y_scroll()
+                            .px_2()
+                            .py_1()
+                            .bg(rgb(ui::panel()))
+                            .font_family(ui::FONT_MONO)
+                            .whitespace_normal()
+                            .child(message.to_owned()),
+                    );
+                }
                 if let Some(problem) = &plan.problem {
                     form = form.child(div().text_color(rgb(palette.error)).child(problem.clone()));
                 } else if !plan.confirming {
@@ -490,6 +637,16 @@ mod tests {
             problem: None,
         };
         let first = plan.steps()[0].oid.clone();
+        assert!(plan.save_message(" \n ").is_err());
+        assert_eq!(plan.steps()[0].action, RebaseAction::Pick);
+        plan.save_message("New title\n\n#42").unwrap();
+        plan.edit("]");
+        assert_eq!(plan.message(0), None);
+        assert_eq!(plan.message(1), Some("New title\n\n#42"));
+        plan.edit("p");
+        assert_eq!(plan.message(1), None);
+        assert_eq!(plan.review.message(&first).unwrap(), "New title\n\n#42");
+        plan.edit("[");
         plan.edit("d");
         plan.edit("]");
         assert_eq!(plan.selected, 1);

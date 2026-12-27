@@ -661,15 +661,18 @@ impl RebaseAction {
 
 /// Run `git rebase -i` with a fixed plan.
 ///
-/// The plan is written oldest first. The sequence editor copies that plan into
-/// the Git todo file. Reword and squash use `GIT_EDITOR=true`, so Git keeps its
-/// default message. A failure leaves the rebase state in place for recovery.
+/// The plan is written oldest first. Use RebaseReview to supply edited messages.
 pub fn interactive_rebase(repo: &Path, base: &str, steps: &[RebaseStep]) -> Result<RebaseOutcome, String> {
     let oid = git_stdout(repo, &["rev-parse", "--verify", "--end-of-options", &format!("{base}^{{commit}}")])?;
-    apply_rebase(repo, Some(&oid), steps)
+    apply_rebase(repo, Some(&oid), steps, &Default::default())
 }
 
-fn apply_rebase(repo: &Path, base: Option<&str>, steps: &[RebaseStep]) -> Result<RebaseOutcome, String> {
+fn apply_rebase(
+    repo: &Path,
+    base: Option<&str>,
+    steps: &[RebaseStep],
+    messages: &std::collections::HashMap<String, String>,
+) -> Result<RebaseOutcome, String> {
     if steps.is_empty() {
         return Err("rebase: the plan is empty".to_string());
     }
@@ -680,42 +683,8 @@ fn apply_rebase(repo: &Path, base: Option<&str>, steps: &[RebaseStep]) -> Result
         }
         todo.push_str(&format!("{} {}\n", step.action.command(), step.oid));
     }
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|duration| duration.as_nanos())
-        .unwrap_or(0);
-    let path = std::env::temp_dir().join(format!("rebased_rebase_{}_{nanos}.todo", std::process::id()));
-    {
-        use std::io::Write;
-        let mut file = fs::File::create_new(&path).map_err(|error| format!("write {}: {error}", path.display()))?;
-        if let Err(error) = file.write_all(todo.as_bytes()) {
-            drop(file);
-            let _ = fs::remove_file(&path);
-            return Err(error.to_string());
-        }
-    }
-    let plan = path.to_string_lossy().replace('\\', "/");
     let base = base.unwrap_or("--root");
-    let output = run_git_with_env(
-        repo,
-        &[
-            "rebase",
-            "-i",
-            "--no-autostash",
-            "--no-autosquash",
-            "--no-update-refs",
-            "--no-rebase-merges",
-            base,
-        ],
-        &[
-            ("GIT_SEQUENCE_EDITOR", "cp \"$RIVET_TODO\""),
-            ("RIVET_TODO", &plan),
-            ("GIT_EDITOR", "true"),
-            ("GIT_TERMINAL_PROMPT", "0"),
-        ],
-    );
-    let _ = fs::remove_file(&path);
-    let output = output?;
+    let output = rebase::run(repo, base, &todo, steps, messages)?;
     if !output.status.success() {
         return Err(format!(
             "`git rebase -i {base}` failed in {}: {}",

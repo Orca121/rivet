@@ -20,6 +20,77 @@ fn history() -> TempRepo {
 }
 
 #[test]
+fn m5_reword_uses_the_reviewed_message_after_reordering_and_preserves_files() {
+    let tmp = history();
+    let repo = tmp.path();
+    let original = git_stdout(repo, &["rev-parse", "HEAD"]).unwrap();
+    let mut review = RebaseReview::read(repo, None).unwrap();
+    let mut steps = plan(&review);
+    let oid = &steps[1].oid;
+    assert_eq!(review.message(oid).unwrap(), "second");
+    assert!(review.reword(oid, " \t\n").is_err());
+    assert!(review.reword(oid, "bad\0text").is_err());
+    assert!(review.reword("outside", "new subject").is_err());
+    let text = "修正说明\n\n#123 'quoted' $HOME `echo ignored`\nSigned-off-by: Example <a@example.invalid>";
+    review.reword(oid, text).unwrap();
+    assert_eq!(review.message(oid).unwrap(), text);
+    steps[1].action = RebaseAction::Reword;
+    steps[0].action = RebaseAction::Reword;
+    assert!(review.validate(&steps).is_err());
+    review.reword(&steps[0].oid, "New root").unwrap();
+    steps.swap(1, 2);
+    review.confirm(&steps).unwrap();
+    assert_eq!(git_stdout(repo, &["log", "-1", "--format=%B"]).unwrap(), text);
+    assert_eq!(
+        git_stdout(repo, &["log", "--reverse", "--format=%s"]).unwrap(),
+        "New root\nthird\n修正说明"
+    );
+    assert!(git_stdout(repo, &["diff", &original, "HEAD"]).unwrap().is_empty());
+    assert!(!repo.join(".git/rebase-merge").exists());
+}
+
+#[test]
+fn m5_reword_survives_conflict_and_continue_for_current_and_later_commits() {
+    let tmp = history();
+    let repo = tmp.path();
+    commit_path(repo, "one", "changed\n", "depends on first");
+    commit_path(repo, "last", "last\n", "last");
+    let mut review = RebaseReview::read(repo, None).unwrap();
+    let mut steps = plan(&review);
+    steps[0].action = RebaseAction::Drop;
+    for (i, message) in [(3, "Current #1"), (4, "Later\n\n#2")] {
+        review.reword(&steps[i].oid, message).unwrap();
+        steps[i].action = RebaseAction::Reword;
+    }
+    assert!(review.confirm(&steps).is_err());
+    assert!(repo.join(".git/rebase-merge/rivet-messages").is_dir());
+    raw_git(repo, &["add", "one"]);
+    PendingOperation::read(repo).unwrap().unwrap().resume().unwrap();
+    assert_eq!(git_stdout(repo, &["log", "-1", "--format=%B", "HEAD~1"]).unwrap(), "Current #1");
+    assert_eq!(git_stdout(repo, &["log", "-1", "--format=%B"]).unwrap(), "Later\n\n#2");
+    assert!(!repo.join(".git/rebase-merge").exists());
+}
+
+#[test]
+fn m5_reword_abort_restores_tip_and_clears_pending_messages() {
+    let tmp = history();
+    let repo = tmp.path();
+    commit_path(repo, "one", "changed\n", "depends on first");
+    let original = git_stdout(repo, &["rev-parse", "HEAD"]).unwrap();
+    let mut review = RebaseReview::read(repo, None).unwrap();
+    let mut steps = plan(&review);
+    steps[0].action = RebaseAction::Drop;
+    review.reword(&steps[3].oid, "Proposed subject").unwrap();
+    steps[3].action = RebaseAction::Reword;
+    assert!(review.confirm(&steps).is_err());
+    let op = PendingOperation::read(repo).unwrap().unwrap();
+    op.review_abort().unwrap().confirm().unwrap();
+    assert!(!repo.join(".git/rebase-merge").exists());
+    assert_eq!(git_stdout(repo, &["rev-parse", "HEAD"]).unwrap(), original);
+    assert!(git_stdout(repo, &["status", "--porcelain"]).unwrap().is_empty());
+}
+
+#[test]
 fn m5_rebase_from_log_includes_the_selected_commit_beyond_twenty() {
     let tmp = history();
     let repo = tmp.path();
