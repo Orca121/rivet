@@ -42,6 +42,10 @@ pub(super) struct LogTable {
     pub(super) selected: Rows,
     pub(super) revision: u64,
     pub(super) commits: Vec<CommitSummary>,
+    roots: Option<multi::Roots>,
+    colors: Vec<u32>,
+    more: bool,
+    pending_read: bool,
     pub(super) graph_rows: Vec<GraphRow>,
     pub(super) log_start: usize,
     pub(super) vertical_scroll_handle: UniformListScrollHandle,
@@ -136,7 +140,11 @@ impl LogTable {
         if !self.display.show_refs {
             return None;
         }
-        let indices = self.labels.get(oid)?;
+        let indices = if let Some(roots) = &self.roots {
+            self.labels.get(&format!("{}/{oid}", roots.indices[global]))?
+        } else {
+            self.labels.get(oid)?
+        };
         let mut marks = div()
             .flex()
             .items_center()
@@ -184,7 +192,11 @@ impl LogTable {
             return placeholder();
         };
         let selected = self.selected.contains(global);
-        let head = self.head_oid == commit.oid;
+        let head = self
+            .roots
+            .as_ref()
+            .and_then(|r| r.at(global))
+            .map_or_else(|| self.head_oid == commit.oid, |r| r.head.as_ref() == Some(&commit.oid));
         let p = ui::palette();
         let mut row = div()
             .id(("git-log", global))
@@ -201,6 +213,58 @@ impl LogTable {
             .rounded(px(4.0))
             .when(selected, |el| el.bg(rgb(if self.focused { p.selection } else { p.inactive })))
             .when(!selected, |el| el.hover(move |s| s.bg(rgb(p.hover))));
+        if let Some(roots) = &self.roots {
+            let slot = roots.indices[global];
+            let root = &roots.roots[slot];
+            let tip = root.repo.display().to_string();
+            let owner = self.root.clone();
+            let start = global == 0 || roots.indices[global - 1] != slot;
+            let end = roots.indices.get(global + 1) != Some(&slot);
+            let stripe = div()
+                .flex_none()
+                .w(px(if roots.names { 104. } else { 5. }))
+                .h_full()
+                .when(start, |s| s.pt(px(1.)))
+                .when(end, |s| s.pb(px(1.)))
+                .child(
+                    div()
+                        .size_full()
+                        .bg(rgb(self.colors[slot]))
+                        .when(start, |s| s.rounded_t(px(2.)))
+                        .when(end, |s| s.rounded_b(px(2.)))
+                        .when(roots.names && start, |s| {
+                            s.flex()
+                                .items_center()
+                                .justify_center()
+                                .px_1()
+                                .text_color(rgb(0xffffff))
+                                .child(div().min_w_0().truncate().child(roots.labels[slot].clone()))
+                        }),
+                );
+            row = row.child(
+                div()
+                    .id(("log-root", global))
+                    .h_full()
+                    .pr(px(4.))
+                    .flex_none()
+                    .cursor_pointer()
+                    .child(stripe)
+                    .tooltip(move |window, cx| ui::row_tooltip(tip.clone(), window, cx))
+                    .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                        cx.stop_propagation();
+                        let _ = owner.update(cx, |this, cx| {
+                            if let Some(h) = &mut this.git.multi {
+                                h.view.names = !h.view.names;
+                                this.git.log_revision += 1;
+                                this.git.preserve_log_view = true;
+                                window.focus(&this.focus_handle, cx);
+                                cx.notify();
+                            }
+                        });
+                    })
+                    .on_click(|_, _, cx| cx.stop_propagation()),
+            );
+        }
         if let Some(graph) = self.graph_rows.get(index) {
             row = row.child(graph_canvas(graph.clone(), head, global > 0 && index == 0));
         }
@@ -280,7 +344,9 @@ impl LogTable {
                     .child(hash.chars().take(8).collect::<String>()),
             )
         })
-        .when(self.display.signature, |row| row.child(self.signatures.cell(&commit.oid, global)))
+        .when(self.display.signature, |row| {
+            row.child(self.signatures.cell(&self.signature_key(index), global))
+        })
         .on_mouse_down(MouseButton::Left, choose.clone())
         .on_mouse_down(MouseButton::Right, choose)
         .on_click(move |event, window, cx| {
@@ -347,7 +413,24 @@ impl Render for LogTable {
             "git-log-rows",
             self.total,
             cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
-                this.request_viewport(range.clone(), cx);
+                if this.roots.is_some() {
+                    if this.more && range.end.saturating_add(12) >= this.total {
+                        this.more = false;
+                        let owner = this.root.clone();
+                        let revision = this.revision;
+                        cx.spawn(async move |_, cx| {
+                            let _ = owner.update(cx, |this, cx| {
+                                if this.git.log_revision == revision {
+                                    this.read_combined_page(true, cx);
+                                    cx.notify();
+                                }
+                            });
+                        })
+                        .detach();
+                    }
+                } else {
+                    this.request_viewport(range.clone(), cx);
+                }
                 this.request_signatures(range.clone(), cx);
                 range.map(|index| this.row(index, cx)).collect()
             }),
@@ -373,7 +456,7 @@ impl Render for LogTable {
                         .top(px(30.0))
                         .left(px(24.0))
                         .text_color(rgb(ui::muted()))
-                        .child(tr("log.empty")),
+                        .child(tr(if self.pending_read { "multi.loading" } else { "log.empty" })),
                 )
             })
     }
@@ -397,18 +480,21 @@ impl RootView {
             left: o.log_refs_left,
             commit_time: o.log_committer_time,
             signature: o.log_signature,
-            hover_ms: o.log_issue_hover.then_some(o.log_issue_delay),
+            hover_ms: (o.log_issue_hover && self.git.multi.is_none()).then_some(o.log_issue_delay),
             issues: issues::Options {
                 hash: o.issue_hash,
                 merge: o.issue_mr,
                 key: o.issue_keys,
-                open: o.issue_open,
+                open: o.issue_open && self.git.multi.is_none(),
             },
             columns: [o.log_author, o.log_date, o.log_hash],
         };
         if let Some(table) = &self.log_table {
             let page = table.read(cx);
-            if page.revision == self.git.log_revision && page.head_oid == head && std::sync::Arc::ptr_eq(&self.git.log_refs, &page.refs) {
+            if page.revision == self.git.log_revision
+                && page.head_oid == head
+                && (self.git.multi.is_some() || std::sync::Arc::ptr_eq(&self.git.log_refs, &page.refs))
+            {
                 if page.selected != self.git.selected_commits || page.focused != focused || page.display != display {
                     table.update(cx, |page, cx| {
                         page.focused = focused;
@@ -428,15 +514,33 @@ impl RootView {
         }
         let mut labels: BTreeMap<String, Vec<usize>> = BTreeMap::new();
         let current = self.git.branches.iter().find(|b| b.current).map(|b| b.refname.as_str());
-        for (index, r) in self.git.log_refs.iter().enumerate() {
-            let list = labels.entry(r.oid.clone()).or_default();
-            if current == Some(r.refname.as_str()) {
-                list.insert(0, index);
-            } else {
-                list.push(index);
+        let mut colors = Vec::new();
+        let refs = if let Some(h) = &self.git.multi {
+            let mut refs = Vec::new();
+            for (slot, root) in h.view.roots.iter().enumerate() {
+                colors.push(multi::root_color(&self.settings.recent, &root.repo));
+                for r in &root.refs {
+                    labels.entry(format!("{slot}/{}", r.oid)).or_default().push(refs.len());
+                    refs.push(r.clone());
+                }
             }
-        }
+            std::sync::Arc::new(refs)
+        } else {
+            for (index, r) in self.git.log_refs.iter().enumerate() {
+                let list = labels.entry(r.oid.clone()).or_default();
+                if current == Some(r.refname.as_str()) {
+                    list.insert(0, index);
+                } else {
+                    list.push(index);
+                }
+            }
+            self.git.log_refs.clone()
+        };
         let mut page = LogTable {
+            roots: self.git.multi.as_ref().map(|h| h.view.clone()),
+            colors,
+            more: self.git.multi.as_ref().is_some_and(multi::History::more),
+            pending_read: self.git.multi.as_ref().is_some_and(multi::History::busy),
             total: self.git.log_total,
             session: self.git.session.clone(),
             query: self.git.log_query(),
@@ -455,7 +559,7 @@ impl RootView {
             signatures: Default::default(),
             hover: None,
             head_oid: head.to_string(),
-            refs: self.git.log_refs.clone(),
+            refs,
             labels,
             focused,
         };
@@ -463,7 +567,7 @@ impl RootView {
         if let Some(table) = &self.log_table {
             table.update(cx, |old, cx| {
                 let preserve = self.git.preserve_log_view || old.revision == page.revision;
-                if preserve {
+                if preserve && self.git.multi.is_none() {
                     log_refresh::restore_scroll(old, &self.git);
                 }
                 page.vertical_scroll_handle = old.vertical_scroll_handle.clone();

@@ -1,21 +1,61 @@
 use super::*;
-use gpui::{component::scroll::Scrollbar, AnyElement};
-use rebased_core::{multi_repo::CombinedLog, CancelToken, CombinedCommit};
+use gpui::component::menu::{PopupMenu, PopupMenuItem as Item};
+use rebased_core::{
+    multi_repo::{CombinedLog, LogRoot},
+    CancelToken, LogReference,
+};
+use std::sync::Arc;
 use ui::message as tr;
 
 const PAGE: usize = 100;
 
+pub(super) fn root_color(recent: &[PathBuf], path: &Path) -> u32 {
+    const COLORS: [u32; 10] = [
+        0x417ca5, 0x967044, 0x457e52, 0x8a62a9, 0xb04e68, 0x347a7b, 0x6768b5, 0xb75f36, 0x65793b, 0x905967,
+    ];
+    let order = recent.iter().position(|p| p == path).unwrap_or(0);
+    COLORS[order % COLORS.len()]
+}
+
+#[derive(Clone, Default)]
+pub(super) struct Roots {
+    pub roots: Arc<Vec<LogRoot>>,
+    pub indices: Vec<usize>,
+    pub labels: Vec<String>,
+    pub names: bool,
+}
+
+impl Roots {
+    pub fn at(&self, index: usize) -> Option<&LogRoot> {
+        self.roots.get(*self.indices.get(index)?)
+    }
+
+    pub fn graph(&self, commits: &[CommitSummary]) -> Vec<GraphRow> {
+        let keys: Vec<_> = commits
+            .iter()
+            .zip(&self.indices)
+            .map(|(c, root)| {
+                let key = |id: &str| format!("{root}/{id}");
+                (key(&c.oid), c.parents.iter().map(|p| key(p)).collect::<Vec<_>>())
+            })
+            .collect();
+        layout_graph_lanes(
+            &keys
+                .iter()
+                .map(|(id, parents)| (id.as_str(), parents.as_slice()))
+                .collect::<Vec<_>>(),
+        )
+    }
+}
+
 #[derive(Default)]
 pub(super) struct History {
-    pub(super) cursor: usize,
-    selected: Vec<PathBuf>,
-    rows: Vec<CombinedCommit>,
+    paths: Vec<PathBuf>,
+    pub view: Roots,
     reader: Option<CombinedLog>,
     loading: Option<CancelToken>,
-    problem: Option<String>,
-    repos: UniformListScrollHandle,
-    commits: UniformListScrollHandle,
-    wheel: wheel::Wheel,
+    pending: bool,
+    pub problem: Option<String>,
 }
 
 impl Drop for History {
@@ -25,51 +65,21 @@ impl Drop for History {
 }
 
 impl History {
-    pub(super) fn select(&mut self, index: usize) {
-        self.cursor = index;
-        self.repos.scroll_to_item(index, ScrollStrategy::Center);
-    }
-
-    pub(super) fn cancel(&mut self) {
+    fn cancel(&mut self) {
         if let Some(token) = self.loading.take() {
             token.cancel();
         }
     }
 
-    fn clear(&mut self) {
-        self.cancel();
-        self.problem = None;
-        self.reader = None;
-        self.rows.clear();
-        self.commits = UniformListScrollHandle::new();
-        self.wheel = wheel::Wheel::default();
+    pub fn busy(&self) -> bool {
+        self.loading.is_some() || self.pending
     }
-
-    pub(super) fn sync(&mut self, recent: &[PathBuf]) {
-        self.cursor = self.cursor.min(recent.len().saturating_sub(1));
-        let previous = self.selected.len();
-        self.selected.retain(|path| recent.contains(path));
-        if self.selected.len() != previous {
-            self.clear();
-        }
-    }
-
-    pub(super) fn toggle(&mut self, recent: &[PathBuf]) {
-        let Some(path) = recent.get(self.cursor) else { return };
-        self.clear();
-        if let Some(i) = self.selected.iter().position(|p| p == path) {
-            self.selected.remove(i);
-        } else {
-            self.selected.push(path.clone());
-        }
-    }
-
-    fn label(&self, repo: &Path) -> String {
-        unique_name(repo, &self.selected).display().to_string()
+    pub fn more(&self) -> bool {
+        self.reader.as_ref().is_some_and(CombinedLog::has_more)
     }
 }
 
-fn unique_name<'a>(repo: &'a Path, paths: &[PathBuf]) -> &'a Path {
+pub(super) fn unique_name<'a>(repo: &'a Path, paths: &[PathBuf]) -> &'a Path {
     for parent in repo.ancestors().skip(1) {
         if let Ok(suffix) = repo.strip_prefix(parent) {
             if !paths.iter().any(|path| path != repo && path.ends_with(suffix)) {
@@ -80,278 +90,239 @@ fn unique_name<'a>(repo: &'a Path, paths: &[PathBuf]) -> &'a Path {
     repo
 }
 
-fn row(repo: String, hash: String, subject: String, author: String, date: String) -> gpui::Div {
-    let cell = |text: String| div().min_w_0().truncate().child(text);
-    div()
-        .flex()
-        .items_center()
-        .w_full()
-        .h(px(ui::metrics::LOG_ROW))
-        .px_2()
-        .gap_2()
-        .child(cell(repo).w(gpui::relative(0.17)))
-        .child(cell(hash).w(px(78.)).flex_none().font_family(ui::FONT_MONO))
-        .child(cell(subject).flex_1())
-        .child(cell(author).w(gpui::relative(0.18)))
-        .child(cell(date).w(px(138.)).flex_none())
+impl GitPanel {
+    pub(super) fn same_log_root(&self, index: usize) -> bool {
+        self.multi
+            .as_ref()
+            .is_none_or(|h| self.selected.is_none_or(|s| h.view.indices.get(s) == h.view.indices.get(index)))
+    }
+
+    pub(super) fn one_log_root(&self, indices: &Rows) -> bool {
+        self.multi.as_ref().is_none_or(|h| {
+            let root = indices.first().and_then(|i| h.view.indices.get(i));
+            indices.iter().all(|i| h.view.indices.get(i) == root)
+        })
+    }
+
+    pub(super) fn log_session(&self, index: usize) -> Option<RepositorySession> {
+        match &self.multi {
+            Some(h) => h.view.at(index).map(|root| root.session.clone()),
+            None => self.session.clone(),
+        }
+    }
+
+    pub(super) fn selected_root(&self) -> Option<&LogRoot> {
+        self.multi.as_ref()?.view.at(self.selected?)
+    }
+
+    pub(super) fn log_choices(&self) -> Vec<&LogReference> {
+        if let Some(h) = &self.multi {
+            let mut seen = HashSet::new();
+            h.view
+                .roots
+                .iter()
+                .flat_map(|r| &r.refs)
+                .filter(|r| seen.insert(&r.refname))
+                .collect()
+        } else {
+            self.log_refs.iter().collect()
+        }
+    }
+
+    pub(super) fn reset_combined_log(&mut self) {
+        let Some(h) = &mut self.multi else { return };
+        h.cancel();
+        h.reader = None;
+        h.problem = None;
+        h.view.indices.clear();
+        h.pending = true;
+        self.clear_commit_selection();
+        self.log_start = 0;
+        self.log_total = 0;
+        self.commits.clear();
+        self.graph_rows.clear();
+        self.preserve_log_view = false;
+        self.log_revision += 1;
+    }
+
+    fn install_page(&mut self, reader: CombinedLog, rows: Vec<(usize, CommitSummary)>) {
+        let Some(h) = &mut self.multi else { return };
+        self.preserve_log_view = !self.commits.is_empty();
+        if !self.preserve_log_view {
+            h.view.roots = Arc::new(reader.roots().cloned().collect());
+            h.view.labels = h
+                .paths
+                .iter()
+                .map(|path| unique_name(path, &h.paths).display().to_string())
+                .collect();
+        }
+        for (root, commit) in rows {
+            h.view.indices.push(root);
+            self.commits.push(commit);
+        }
+        h.reader = Some(reader);
+        self.log_total = self.commits.len();
+        self.graph_rows = h.view.graph(&self.commits);
+        self.log_revision += 1;
+    }
 }
 
 impl RootView {
-    pub(super) fn load_multi(&mut self, more: bool, cx: &mut Context<Self>) {
-        let h = &mut self.multi;
-        h.sync(&self.settings.recent);
-        if h.loading.is_some() || h.selected.is_empty() {
+    pub(super) fn root_menu(&self, mut menu: PopupMenu, owner: &WeakEntity<Self>) -> PopupMenu {
+        let mut paths = self.settings.recent.clone();
+        let active = &self.git.repo_path;
+        if self.git.session.is_none() {
+            return menu;
+        }
+        if !paths.contains(active) {
+            paths.push(active.clone());
+        }
+        if paths.len() < 2 {
+            return menu;
+        }
+        paths.sort_by_key(|p| p.file_name().unwrap_or_default().to_ascii_lowercase());
+        menu = menu.separator().label(tr("multi.roots"));
+        let all = paths.clone();
+        let select = owner.clone();
+        menu = menu.item(
+            Item::new(tr("multi.all"))
+                .checked(self.git.multi.as_ref().is_some_and(|h| h.paths.len() == paths.len()))
+                .on_click(move |_, window, cx| {
+                    let _ = select.update(cx, |this, cx| this.set_log_roots(all.clone(), window, cx));
+                }),
+        );
+        for path in &paths {
+            let mut next = self.git.multi.as_ref().map_or_else(|| vec![active.clone()], |h| h.paths.clone());
+            let checked = next.contains(path);
+            if checked {
+                next.retain(|p| p != path);
+            } else {
+                next.push(path.clone());
+            }
+            let select = owner.clone();
+            let single = path.clone();
+            let label = unique_name(path, &paths).display().to_string();
+            let name = label.clone();
+            let color = root_color(&self.settings.recent, path);
+            menu = menu.item(
+                Item::element(move |_, _| {
+                    let mark = div()
+                        .flex_none()
+                        .size(px(14.))
+                        .rounded(px(3.))
+                        .border_1()
+                        .border_color(rgb(color))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .when(checked, |el| {
+                            el.bg(rgb(color)).child(ui::tinted_icon("icons/checked.svg", 13., 0xffffff))
+                        });
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .text_size(px(ui::body()))
+                        .child(mark)
+                        .child(div().max_w(px(280.)).truncate().child(name.clone()))
+                })
+                .accessibility_label(label)
+                .checked(checked)
+                .disabled(next.is_empty())
+                .on_click(move |_, window, cx| {
+                    let _ = select.update(cx, |this, cx| {
+                        let paths = if window.modifiers().secondary(cx) || !this.git.log_paths_filter.is_empty() {
+                            this.git.log_paths_filter.clear();
+                            vec![single.clone()]
+                        } else {
+                            next.clone()
+                        };
+                        this.set_log_roots(paths, window, cx);
+                    });
+                }),
+            );
+        }
+        let reset = owner.clone();
+        menu.item(
+            Item::new(tr("multi.current"))
+                .disabled(self.git.multi.is_none())
+                .on_click(move |_, window, cx| {
+                    let _ = reset.update(cx, |this, cx| this.set_log_roots(vec![this.git.repo_path.clone()], window, cx));
+                }),
+        )
+        .separator()
+    }
+
+    fn set_log_roots(&mut self, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
+        self.cancel_log_jump(cx);
+        window.focus(&self.focus_handle, cx);
+        self.log_focused = true;
+        let names = self.git.multi.as_ref().is_some_and(|h| h.view.names);
+        self.git.multi = if paths.as_slice() == std::slice::from_ref(&self.git.repo_path) {
+            None
+        } else {
+            let mut h = History::default();
+            h.paths = paths;
+            h.view.names = names;
+            Some(h)
+        };
+        self.git.clear_commit_selection();
+        self.git.refresh_log(LogLoad::Unselected);
+        cx.notify();
+    }
+
+    pub(super) fn stop_combined_read(&mut self, cx: &mut Context<Self>) {
+        if let Some(h) = &mut self.git.multi {
+            h.pending = false;
+            h.cancel();
+            h.problem = Some(tr("multi.cancelled").into());
+            self.git.log_revision += 1;
+            self.git.preserve_log_view = true;
+            cx.notify();
+        }
+    }
+
+    pub(super) fn read_combined_page(&mut self, more: bool, cx: &mut Context<Self>) {
+        let Some(h) = &mut self.git.multi else { return };
+        if h.loading.is_some() || (if more { !h.more() } else { !h.pending }) {
             return;
         }
-        if !more {
-            h.clear();
-        }
-        let roots = h.selected.clone();
-        let reader = h.reader.take();
+        h.pending = false;
         let token = CancelToken::new();
         h.loading = Some(token.clone());
-        h.problem = None;
-        cx.spawn(async move |this, cx| {
+        let reader = h.reader.take();
+        let paths = h.paths.clone();
+        let query = self.git.log_query();
+        cx.spawn(async move |owner, cx| {
             let cancel = token.clone();
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    let mut reader = match reader {
-                        Some(reader) => reader,
-                        None => CombinedLog::open(&roots, 50, Some(&cancel))?,
+                    let mut log = match reader {
+                        Some(log) => log,
+                        None => CombinedLog::open_filtered(&paths, 50, &query, Some(&cancel))?,
                     };
-                    let page = reader.read_page(PAGE, Some(&cancel))?;
-                    Ok::<_, String>((reader, page))
+                    let page = log.read_rows(PAGE, Some(&cancel))?;
+                    Ok::<_, String>((log, page))
                 })
                 .await;
-            let _ = this.update(cx, |this, cx| {
+            let _ = owner.update(cx, |this, cx| {
                 if token.is_cancelled() {
                     return;
                 }
-                let h = &mut this.multi;
+                let Some(h) = &mut this.git.multi else { return };
                 h.loading = None;
                 match result {
-                    Ok((reader, page)) => {
-                        h.rows.extend(page);
-                        h.reader = Some(reader);
+                    Ok((log, page)) => this.git.install_page(log, page),
+                    Err(error) => {
+                        h.problem = Some(error);
+                        this.git.log_revision += 1;
                     }
-                    Err(message) => h.problem = Some(message),
                 }
                 cx.notify();
             });
         })
         .detach();
-        cx.notify();
-    }
-
-    pub(super) fn multi_panel(&self, cx: &mut Context<Self>) -> AnyElement {
-        let h = &self.multi;
-        let mut bar = div()
-            .flex()
-            .items_center()
-            .h(px(ui::metrics::HEADER))
-            .flex_none()
-            .gap_2()
-            .px_2()
-            .child(div().font_weight(gpui::FontWeight::BOLD).child(tr("multi.title")))
-            .child(div().text_color(rgb(ui::secondary())).child(format!(
-                "{}  {}    ·    {}  {}",
-                tr("repositories"),
-                h.selected.len(),
-                tr("multi.commits"),
-                h.rows.len()
-            )))
-            .child(div().flex_1());
-        if h.loading.is_some() {
-            bar = bar
-                .child(tr("multi.loading"))
-                .child(
-                    ui::button("multi-cancel", tr("cancel"), false).on_click(cx.listener(|this, _, window, cx| {
-                        window.focus(&this.focus_handle, cx);
-                        this.multi.cancel();
-                        cx.notify();
-                    })),
-                );
-        } else {
-            if h.reader.as_ref().is_some_and(CombinedLog::has_more) {
-                bar = bar.child(
-                    ui::button("multi-more", tr("multi.more"), false).on_click(cx.listener(|this, _, window, cx| {
-                        window.focus(&this.focus_handle, cx);
-                        this.load_multi(true, cx);
-                    })),
-                );
-            }
-            let label = tr(if h.rows.is_empty() && h.reader.is_none() {
-                "multi.open"
-            } else {
-                "refresh"
-            });
-            bar = if h.selected.is_empty() {
-                bar.child(ui::disabled_button(label))
-            } else {
-                bar.child(ui::button("multi-load", label, true).on_click(cx.listener(|this, _, window, cx| {
-                    window.focus(&this.focus_handle, cx);
-                    this.load_multi(false, cx);
-                })))
-            };
-        }
-        let repos = uniform_list(
-            "multi-repos",
-            self.settings.recent.len(),
-            cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
-                range
-                    .map(|index| {
-                        let path = &this.settings.recent[index];
-                        let name = unique_name(path, &this.settings.recent);
-                        let parent = path.ancestors().nth(name.components().count());
-                        let active = this.multi.cursor == index;
-                        div()
-                            .id(("multi-repo", index))
-                            .flex()
-                            .items_center()
-                            .h(px(ui::metrics::LOG_ROW))
-                            .gap_2()
-                            .px_2()
-                            .rounded(px(4.))
-                            .cursor_pointer()
-                            .when(active, |el| el.bg(rgb(ui::selection())))
-                            .when(!active, |el| el.hover(|s| s.bg(rgb(ui::hover()))))
-                            .child(ui::checkbox(this.multi.selected.contains(path)))
-                            .child(
-                                div()
-                                    .max_w(gpui::relative(0.68))
-                                    .truncate()
-                                    .flex_none()
-                                    .child(name.display().to_string()),
-                            )
-                            .when_some(parent, |el, p| {
-                                el.child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .truncate()
-                                        .text_color(rgb(ui::secondary()))
-                                        .child(p.display().to_string()),
-                                )
-                            })
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                window.focus(&this.focus_handle, cx);
-                                this.multi.cursor = index;
-                                this.multi.toggle(&this.settings.recent);
-                                cx.notify();
-                            }))
-                    })
-                    .collect::<Vec<_>>()
-            }),
-        )
-        .track_scroll(&h.repos)
-        .h_full();
-        let logs = uniform_list(
-            "multi-log",
-            h.rows.len(),
-            cx.processor(|this, range: std::ops::Range<usize>, _, _| {
-                range
-                    .map(|index| {
-                        let h = &this.multi;
-                        let c = &h.rows[index];
-                        row(
-                            h.label(&c.repo),
-                            c.short_oid.clone(),
-                            c.subject.clone(),
-                            c.author.clone(),
-                            c.local_time.clone(),
-                        )
-                        .hover(|s| s.bg(rgb(ui::hover())))
-                    })
-                    .collect::<Vec<_>>()
-            }),
-        )
-        .track_scroll(&h.commits)
-        .h_full();
-        let mut left = div()
-            .flex()
-            .flex_col()
-            .w(gpui::relative(0.28))
-            .max_w(px(420.))
-            .min_w_0()
-            .flex_none()
-            .border_r_1()
-            .border_color(rgb(ui::border()))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .h(px(ui::metrics::LOG_ROW))
-                    .px_2()
-                    .text_color(rgb(ui::secondary()))
-                    .child(tr("repositories")),
-            );
-        if self.settings.recent.is_empty() {
-            left = left.child(div().p_2().text_color(rgb(ui::muted())).child(tr("multi.empty")));
-        } else {
-            left = left.child(
-                div()
-                    .relative()
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_hidden()
-                    .child(repos)
-                    .child(Scrollbar::vertical(&h.repos).viewport_from_layout()),
-            );
-        }
-        let mut right = div().flex().flex_col().flex_1().min_w_0().child(
-            row(
-                tr("multi.repository").into(),
-                tr("multi.hash").into(),
-                tr("multi.subject").into(),
-                tr("multi.author").into(),
-                tr("multi.date").into(),
-            )
-            .text_color(rgb(ui::secondary()))
-            .flex_none(),
-        );
-        if let Some(error) = &h.problem {
-            right = right.child(div().p_2().text_color(rgb(ui::palette().error)).child(error.clone()));
-        }
-        if !h.rows.is_empty() {
-            right = right.child(
-                div()
-                    .relative()
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_hidden()
-                    .child(logs)
-                    .child(h.wheel.list(&h.commits))
-                    .child(Scrollbar::vertical(&h.commits).viewport_from_layout()),
-            );
-        } else if h.loading.is_none() && h.problem.is_none() {
-            right = right.child(
-                div()
-                    .flex()
-                    .flex_1()
-                    .items_center()
-                    .justify_center()
-                    .text_color(rgb(ui::secondary()))
-                    .child(tr(if h.reader.is_some() { "multi.none" } else { "multi.hint" })),
-            );
-        }
-        div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_h_0()
-            .child(bar)
-            .child(
-                div()
-                    .flex()
-                    .flex_1()
-                    .min_h_0()
-                    .border_t_1()
-                    .border_color(rgb(ui::border()))
-                    .child(left)
-                    .child(right),
-            )
-            .into_any_element()
     }
 }
 
@@ -360,37 +331,47 @@ mod tests {
     use super::*;
 
     #[test]
-    fn m5_selection_changes_cancel_old_reads_and_clear_rows() {
-        let roots = ["a/same", "b/same", "third", "fourth"].map(PathBuf::from);
-        let mut h = History::default();
-        for i in 0..4 {
-            h.cursor = i;
-            h.toggle(&roots);
-        }
-        assert_eq!(h.selected, roots);
-        assert_eq!(unique_name(&roots[0], &roots), Path::new("a/same"));
-        let nested = ["work/a/shared/same", "work/b/shared/same"].map(PathBuf::from);
-        assert_eq!(unique_name(&nested[1], &nested), Path::new("b/shared/same"));
+    fn m5_root_labels_and_cancellation_follow_the_paths_filter() {
+        let paths = ["work/a/shared/same", "work/b/shared/same", "other/project"].map(PathBuf::from);
+        assert_eq!(unique_name(&paths[0], &paths), Path::new("a/shared/same"));
+        assert_eq!(unique_name(&paths[2], &paths), Path::new("project"));
+        let mut panel = GitPanel::empty();
         let token = CancelToken::new();
+        let mut h = History::default();
         h.loading = Some(token.clone());
-        h.rows.push(CombinedCommit {
-            repo: roots[0].clone(),
-            oid: "a".repeat(40),
-            short_oid: "a".repeat(7),
-            subject: "stale".into(),
-            author: "Fixture".into(),
-            seconds: 0,
-            local_time: "1970/01/01 00:00".into(),
-        });
-        h.problem = Some("stale".into());
-        h.toggle(&roots);
+        panel.multi = Some(h);
+        panel.reset_combined_log();
         assert!(token.is_cancelled());
-        assert!(h.rows.is_empty());
-        assert!(h.problem.is_none());
-        assert_eq!(h.selected.len(), 3);
-        h.sync(&roots[1..2]);
-        assert_eq!(h.label(&roots[1]), "same");
-        assert_eq!(h.cursor, 0);
-        assert_eq!(h.selected, roots[1..2]);
+        assert!(panel.multi.as_ref().unwrap().pending);
+    }
+
+    #[test]
+    fn m5_combined_log_uses_the_selected_repository_for_details_and_diff() {
+        let home = create_fixture().unwrap();
+        let other = create_fixture().unwrap();
+        std::fs::write(other.join("other.txt"), "only in the other repository\n").unwrap();
+        fixture_commit(&other, "Unique change").unwrap();
+        let mut panel = GitPanel::empty();
+        panel.session = Some(RepositorySession::open(&home).unwrap());
+        panel.repo_path = home.clone();
+        let mut h = History::default();
+        h.paths = vec![home.clone(), other.clone()];
+        let mut reader = CombinedLog::open_filtered(&h.paths, 2, &panel.log_query(), None).unwrap();
+        panel.multi = Some(h);
+        let rows = reader.read_rows(20, None).unwrap();
+        panel.install_page(reader, rows);
+        assert_eq!(panel.commits.len(), 7);
+        assert_eq!(panel.graph_rows.len(), 7);
+        let i = panel.commits.iter().position(|c| c.subject == "Unique change").unwrap();
+        panel.load_commit(i);
+        assert_eq!(panel.selected_root().unwrap().repo, other);
+        assert!(panel.detail.as_ref().unwrap().changed_paths.iter().any(|p| p == "other.txt"));
+        panel.load_file_diff("other.txt");
+        assert!(!panel.diff.is_empty());
+        assert!(panel.selected_commit_oid().is_none());
+        assert!(!panel.one_log_root(&Rows::all(7)));
+        assert_eq!(panel.repo_path, home);
+        std::fs::remove_dir_all(home).unwrap();
+        std::fs::remove_dir_all(other).unwrap();
     }
 }

@@ -114,7 +114,6 @@ pub(super) const TOOLS: &[(&str, Surface)] = &[
     ("file.history", Surface::History),
     ("blame", Surface::Blame),
     ("local.history", Surface::LocalHistory),
-    ("repositories", Surface::Multi),
     ("github", Surface::GitHub),
     ("gitlab", Surface::GitLab),
 ];

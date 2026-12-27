@@ -8,7 +8,7 @@ use std::collections::VecDeque;
 use std::path::PathBuf;
 
 use crate::cancel::CancelToken;
-use crate::repo::{CommitSummary, RepositorySession};
+use crate::repo::{CommitSummary, LogQuery, LogReference, RepositorySession};
 
 /// One commit with its repository.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,11 +29,18 @@ pub struct CombinedCommit {
     pub local_time: String,
 }
 
+#[derive(Clone)]
+pub struct LogRoot {
+    pub repo: PathBuf,
+    pub session: RepositorySession,
+    pub head: Option<String>,
+    pub refs: Vec<LogReference>,
+}
+
 struct RepoLog {
-    repo: PathBuf,
-    session: RepositorySession,
-    revision: String,
-    buffer: VecDeque<CombinedCommit>,
+    root: LogRoot,
+    query: LogQuery,
+    buffer: VecDeque<(i64, CommitSummary)>,
     offset: usize,
     exhausted: bool,
 }
@@ -44,22 +51,15 @@ impl RepoLog {
             return Ok(());
         }
         let mut page: Vec<CommitSummary> = self
+            .root
             .session
-            .log_at(&self.revision, self.offset, page_size.saturating_add(1))
-            .map_err(|error| format!("{}: {error}", self.repo.display()))?;
+            .log_query(self.offset, page_size.saturating_add(1), &self.query)
+            .map_err(|error| format!("{}: {error}", self.root.repo.display()))?;
         self.exhausted = page.len() <= page_size;
         page.truncate(page_size);
         self.offset += page.len();
         for commit in page {
-            self.buffer.push_back(CombinedCommit {
-                repo: self.repo.clone(),
-                oid: commit.oid,
-                short_oid: commit.short_oid,
-                author: commit.author_name,
-                subject: commit.subject,
-                seconds: parse_iso_seconds(&commit.author_time).unwrap_or(0),
-                local_time: commit.local_time,
-            });
+            self.buffer.push_back((parse_iso_seconds(&commit.author_time).unwrap_or(0), commit));
         }
         Ok(())
     }
@@ -96,22 +96,46 @@ fn check_cancel(cancel: Option<&CancelToken>) -> Result<(), String> {
 
 impl CombinedLog {
     pub fn open(repos: &[PathBuf], page_size: usize, cancel: Option<&CancelToken>) -> Result<Self, String> {
+        Self::open_filtered(repos, page_size, &LogQuery::default(), cancel)
+    }
+
+    pub fn open_filtered(repos: &[PathBuf], page_size: usize, filter: &LogQuery, cancel: Option<&CancelToken>) -> Result<Self, String> {
         let mut logs = Vec::with_capacity(repos.len());
         for repo in repos {
             check_cancel(cancel)?;
             let describe = |error| format!("{}: {error}", repo.display());
             let session = RepositorySession::open(repo).map_err(describe)?;
             check_cancel(cancel)?;
-            let Some(revision) = session.head_revision().map_err(describe)? else {
-                continue;
+            let head = session.head_revision().map_err(describe)?;
+            check_cancel(cancel)?;
+            let refs = if filter.all_branches || !filter.branches.is_empty() {
+                session.log_references().map_err(describe)?
+            } else {
+                Vec::new()
             };
+            let mut query = filter.clone();
+            query.branches.clear();
+            if filter.branches.is_empty() {
+                query.branches.extend(head.iter().cloned());
+            }
+            for r in &refs {
+                if filter.branches.is_empty() || filter.branches.iter().any(|name| name == &r.refname || name == &r.name) {
+                    query.branches.push(r.oid.clone());
+                }
+            }
+            query.branches.sort_unstable();
+            query.branches.dedup();
             logs.push(RepoLog {
-                repo: repo.clone(),
-                session,
-                revision,
+                root: LogRoot {
+                    repo: repo.clone(),
+                    session,
+                    head,
+                    refs,
+                },
+                exhausted: query.branches.is_empty(),
+                query,
                 buffer: VecDeque::new(),
                 offset: 0,
-                exhausted: false,
             });
         }
         Ok(Self {
@@ -126,6 +150,26 @@ impl CombinedLog {
 
     /// Discard the reader on error. A cancelled read can have consumed part of the page.
     pub fn read_page(&mut self, limit: usize, cancel: Option<&CancelToken>) -> Result<Vec<CombinedCommit>, String> {
+        Ok(self
+            .read_rows(limit, cancel)?
+            .into_iter()
+            .map(|(root, commit)| CombinedCommit {
+                repo: self.logs[root].root.repo.clone(),
+                oid: commit.oid,
+                short_oid: commit.short_oid,
+                author: commit.author_name,
+                subject: commit.subject,
+                seconds: parse_iso_seconds(&commit.author_time).unwrap_or(0),
+                local_time: commit.local_time,
+            })
+            .collect())
+    }
+
+    pub fn roots(&self) -> impl Iterator<Item = &LogRoot> {
+        self.logs.iter().map(|log| &log.root)
+    }
+
+    pub fn read_rows(&mut self, limit: usize, cancel: Option<&CancelToken>) -> Result<Vec<(usize, CommitSummary)>, String> {
         let logs = &mut self.logs;
         let mut result = Vec::with_capacity(limit.min(4096));
         while result.len() < limit {
@@ -143,7 +187,7 @@ impl CombinedLog {
                 };
                 let newer = match best {
                     None => true,
-                    Some(current) => logs[current].buffer.front().is_none_or(|other| front.seconds > other.seconds),
+                    Some(current) => logs[current].buffer.front().is_none_or(|other| front.0 > other.0),
                 };
                 if newer {
                     best = Some(index);
@@ -152,8 +196,8 @@ impl CombinedLog {
             let Some(index) = best else {
                 break;
             };
-            if let Some(commit) = logs[index].buffer.pop_front() {
-                result.push(commit);
+            if let Some((_, commit)) = logs[index].buffer.pop_front() {
+                result.push((index, commit));
             }
         }
         Ok(result)
@@ -307,6 +351,42 @@ mod tests {
             ["new3", "new2", "new1", "new0", "old3", "old2", "old1", "old0"]
         );
         assert_eq!(combined_log(&repos, 1, 1, None).unwrap()[0].subject, "late");
+    }
+
+    #[test]
+    fn m5_combined_filters_keep_equal_commits_in_separate_roots() {
+        let fixture = Fixture::new("roots");
+        let repos = [fixture.repo("a"), fixture.repo("b")];
+        for repo in &repos {
+            commit(repo, "same", "2026-01-01T10:00:00Z");
+        }
+        let mut query = LogQuery {
+            all_branches: true,
+            text: Some("sam".into()),
+            ..Default::default()
+        };
+        let mut log = CombinedLog::open_filtered(&repos, 1, &query, None).unwrap();
+        let rows = log.read_rows(10, None).unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].1.oid, rows[1].1.oid);
+        assert_ne!(rows[0].0, rows[1].0);
+        log.roots()
+            .next()
+            .unwrap()
+            .session
+            .create_branch("only-first", Some("HEAD"))
+            .unwrap();
+        query.branches = vec!["refs/heads/only-first".into()];
+        let mut log = CombinedLog::open_filtered(&repos, 1, &query, None).unwrap();
+        let rows = log.read_rows(10, None).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].0, 0);
+        query.paths = vec!["absent".into()];
+        assert!(CombinedLog::open_filtered(&repos, 1, &query, None)
+            .unwrap()
+            .read_rows(1, None)
+            .unwrap()
+            .is_empty());
     }
 
     #[test]

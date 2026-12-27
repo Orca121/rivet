@@ -35,7 +35,7 @@ pub(super) struct LogUi {
     pub(super) tree: bool,
     pub(super) files_open: bool,
     pub(super) containing: Vec<String>,
-    selected: Option<String>,
+    selected: Option<(PathBuf, String)>,
     containing_task: Option<gpui::Task<()>>,
 }
 
@@ -114,7 +114,7 @@ fn strip_ref(name: &str) -> &str {
 fn filter_options(git: &GitPanel, filter: Filter) -> Vec<String> {
     let mut values = filter.selected(git).to_vec();
     match filter {
-        Filter::Branch => values.extend(git.log_refs.iter().map(branch_choice)),
+        Filter::Branch => values.extend(git.log_choices().into_iter().map(branch_choice)),
         Filter::User => values.extend(git.commits.iter().map(|c| c.author_name.clone())),
         Filter::Paths => {
             if let Some(detail) = &git.detail {
@@ -191,7 +191,8 @@ impl RootView {
             });
         }
         let ui = self.log_ui.as_mut().unwrap();
-        let oid = self.git.detail.as_ref().map(|d| d.summary.oid.clone());
+        let root = self.git.selected_root().map_or(&self.git.repo_path, |r| &r.repo);
+        let oid = self.git.detail.as_ref().map(|d| (root.clone(), d.summary.oid.clone()));
         if ui.selected != oid {
             ui.selected = oid.clone();
             self.detail_selected = None;
@@ -200,10 +201,10 @@ impl RootView {
             ui.containing.clear();
             ui.containing_task = None;
             ui.files_open = true;
-            if let (Some(session), Some(oid)) = (self.git.session.clone(), oid) {
+            if let (Some(session), Some(oid)) = (self.git.selected.and_then(|i| self.git.log_session(i)), oid) {
                 ui.containing_task = Some(cx.spawn(async move |owner, cx| {
                     cx.background_executor().timer(std::time::Duration::from_millis(180)).await;
-                    let target = oid.clone();
+                    let target = oid.1.clone();
                     let result = cx
                         .background_executor()
                         .spawn(async move { session.containing_branches(&target) })
@@ -253,6 +254,30 @@ impl RootView {
     }
 
     pub(super) fn seek_log(&mut self, target: LogTarget, cx: &mut Context<Self>) {
+        if let Some(history) = &self.git.multi {
+            let index = self.git.commits.iter().enumerate().find_map(|(i, row)| {
+                let matches = match &target {
+                    LogTarget::ChildOf(id) => self.git.same_log_root(i) && row.parents.contains(id),
+                    LogTarget::Commit(id) => {
+                        row.oid.starts_with(id)
+                            || history
+                                .view
+                                .at(i)
+                                .is_some_and(|r| r.refs.iter().any(|v| v.oid == row.oid && (&v.name == id || &v.refname == id)))
+                    }
+                };
+                matches.then_some(i)
+            });
+            if let Some(ui) = &mut self.log_ui {
+                ui.jump_open = false;
+                ui.jump_status = index.is_none().then(|| tr("log.missing"));
+            }
+            if let Some(index) = index {
+                self.select_commit(index, cx);
+            }
+            cx.notify();
+            return;
+        }
         let Some(session) = self.git.session.clone() else { return };
         let Some(ui) = &mut self.log_ui else { return };
         let revision = self.git.log_revision;
@@ -362,7 +387,7 @@ impl RootView {
                 }
             })
         };
-        let active = title.is_some();
+        let active = title.is_some() || (filter == Filter::Paths && self.git.multi.is_some());
         let text = title.unwrap_or_else(|| filter.title().into());
         shell::trigger(filter.title(), filter.title())
             .px(px(3.0))
@@ -399,6 +424,9 @@ impl RootView {
                 }));
             }
         } else {
+            if filter == Filter::Paths {
+                menu = root.read(cx).root_menu(menu, owner);
+            }
             let reset = owner.clone();
             menu = menu
                 .item(
@@ -430,6 +458,7 @@ impl RootView {
     }
 
     fn clear_filters(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.git.multi = None;
         self.git.clear_log_filter();
         if let Some(ui) = &self.log_ui {
             ui.text.update(cx, |s, cx| s.set_value("", window, cx));
@@ -509,7 +538,8 @@ impl RootView {
         let refs = self.settings.preferences.log_refs;
         let branches = self.log_branches_visible();
         let details = self.settings.preferences.log_details;
-        let clear = !self.git.log_branch_filters.is_empty()
+        let clear = self.git.multi.is_some()
+            || !self.git.log_branch_filters.is_empty()
             || !self.git.log_author_filters.is_empty()
             || !self.git.log_paths_filter.is_empty()
             || self.git.log_filter.is_some()
@@ -606,28 +636,38 @@ impl RootView {
             )
         })
         .child(div().flex_1())
-        .child(
-            ui::action(
-                "log-refresh",
-                "icons/refresh.svg",
-                {
-                    let (first, last) = self
-                        .log_table
-                        .as_ref()
-                        .map(|table| {
-                            let page = table.read(cx);
-                            window_labels(page.total, page.log_start, page.commits.len())
-                        })
-                        .unwrap_or_default();
-                    let binding = self.settings.preferences.keymap.shortcut("menu.reload").unwrap_or_default();
-                    format!("{}  {binding}  {first}–{last} / {}", tr("refresh"), self.git.log_total)
-                },
-                false,
+        .when(self.git.multi.as_ref().is_some_and(multi::History::busy), |bar| {
+            bar.child(
+                ui::action("log-cancel", "icons/close.svg", tr("cancel"), false).on_click(cx.listener(|this, _, window, cx| {
+                    window.focus(&this.focus_handle, cx);
+                    this.stop_combined_read(cx);
+                })),
             )
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.refresh_log_action(cx);
-            })),
-        )
+        })
+        .when(!self.git.multi.as_ref().is_some_and(multi::History::busy), |bar| {
+            bar.child(
+                ui::action(
+                    "log-refresh",
+                    "icons/refresh.svg",
+                    {
+                        let (first, last) = self
+                            .log_table
+                            .as_ref()
+                            .map(|table| {
+                                let page = table.read(cx);
+                                window_labels(page.total, page.log_start, page.commits.len())
+                            })
+                            .unwrap_or_default();
+                        let binding = self.settings.preferences.keymap.shortcut("menu.reload").unwrap_or_default();
+                        format!("{}  {binding}  {first}–{last} / {}", tr("refresh"), self.git.log_total)
+                    },
+                    false,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.refresh_log_action(cx);
+                })),
+            )
+        })
         .child(view_options)
         .child(
             ui::action("log-search", "icons/search.svg", tr("log.search"), false)
@@ -695,7 +735,7 @@ impl RootView {
         let mut body = div().id("log-branches-tree").flex_1().min_h_0().overflow_y_scroll().px_1();
         let needle = &ui.branch_search;
         let owner = cx.weak_entity();
-        let current = self.git.branches.iter().find(|b| b.current);
+        let current = self.git.branches.iter().find(|b| b.current && self.git.multi.is_none());
         if let Some(branch) = current.filter(|b| b.name.to_lowercase().contains(needle)) {
             let name = branch.name.clone();
             body = body.child(
@@ -720,8 +760,8 @@ impl RootView {
         ] {
             let refs: Vec<_> = self
                 .git
-                .log_refs
-                .iter()
+                .log_choices()
+                .into_iter()
                 .filter(|r| r.kind == kind && r.name.to_lowercase().contains(needle))
                 .collect();
             if refs.is_empty() {
@@ -757,7 +797,7 @@ impl RootView {
                 let choice = branch_choice(reference);
                 let active = self.git.log_branch_filters.contains(&choice);
                 let name = reference.name.clone();
-                let local = kind == ReferenceKind::Local;
+                let local = kind == ReferenceKind::Local && self.git.multi.is_none();
                 let is_current = local && current.is_some_and(|b| b.refname == reference.refname);
                 let change = owner.clone();
                 let toggle = choice.clone();
@@ -873,6 +913,9 @@ impl RootView {
             .min_h_0()
             .h_full()
             .child(self.log_toolbar(ui, cx))
+            .when_some(self.git.multi.as_ref().and_then(|h| h.problem.clone()), |el, text| {
+                el.child(div().px_2().py_1().text_color(rgb(ui::palette().error)).child(text))
+            })
             .child(table.clone())
             .when(ui.jump_open || ui.jump_status.is_some(), |el| {
                 let mut popup = div()

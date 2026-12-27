@@ -1,5 +1,7 @@
 # POST-020 Combined history
 
+This record covers the retired standalone view. See [Git Log roots](log-roots.md) for the current workflow.
+
 Open Repositories. Select recent repositories with clicks or the arrow keys and Space.
 Choose Show Log or press Enter. The rows show the repository, short hash, subject, author and local date.
 Load More reads up to 100 additional commits. Refresh starts at the current revisions.

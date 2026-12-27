@@ -21,9 +21,12 @@ class Repositories:
             for n in range(34):
                 when = 1700050000 + (n * 3 + i) * 60
                 message = f"Update {name} sample {n + 1}"
+                content = f"{name} revision {n + 1}\n"
                 stream.append(f"commit refs/heads/main\ncommitter Fixture <test@example.invalid> {when} +0000\n"
-                              f"data {len(message)}\n{message}\n\n")
+                              f"data {len(message)}\n{message}\nM 100644 inline {name}.txt\n"
+                              f"data {len(content)}\n{content}\n\n")
             self.git(path, "fast-import", "--quiet", data="".join(stream).encode())
+            self.git(path, "restore", "--source", "HEAD", "--staged", "--worktree", "--", f"{name}.txt")
             self.paths.append(path)
         with config.open("a", encoding="utf-8") as file:
             for path in self.paths:
@@ -37,73 +40,74 @@ class Repositories:
         return [(self.git(p, "rev-parse", "HEAD"), self.git(p, "status", "--porcelain")) for p in self.paths]
 
     def exercise(self, out, hwnd, scale, frame, report):
-        def crop(name, rect):
+        purple = (138, 98, 169)
+        green = (69, 126, 82)
+        brown = (150, 112, 68)
+        blue = (65, 124, 165)
+        user = ctypes.windll.user32
+
+        def pixels(name, rect):
             with Image.open(out / (name + ".png")) as im:
                 return im.crop(tuple(round(v * scale) for v in rect)).convert("RGB")
 
         def wait(name, condition):
-            for _ in range(32):
-                time.sleep(0.7)
+            for _ in range(22):
+                time.sleep(0.6)
                 frame(name)
-                if condition():
+                if condition(name):
                     return
             raise RuntimeError("Unexpected view in " + name)
 
-        def has_rows(name):
-            region = crop(name, (500, 119, 1315, 347))
-            return sum(n for n, (r, g, b) in region.getcolors(1000000) if min(r, g, b) > 120) > 400 * scale**2
+        def stripes(name):
+            column = pixels(name, (85, 118, 86, 200))
+            return [column.getpixel((0, round(d * scale))) for d in (12, 38, 64)]
 
-        def blue(name, rect):
-            colors = crop(name, rect).getcolors(1000000)
-            return sum(n for n, (r, g, b) in colors if b > 180 and r < 105 and g < 160)
+        def opened(name):
+            return stripes(name) == [purple, green, brown]
 
-        def count(name):
-            return crop(name, (353, 51, 406, 73)).tobytes()
+        def file(name):
+            return pixels(name, (1066, 146, 1198, 168))
 
-        click(hwnd, 57, 123)
-        for _ in range(3):
-            key(hwnd, 0x28)
-            key(hwnd, 0x20)
-        frame("selected")
-        if blue("selected", (45, 111, 70, 216)) < 610 * scale**2:
-            raise RuntimeError("Four repositories were not selected")
-        key(hwnd, 0x0D)
-        frame("loading")
-        button = (1300, 44, 1396, 82)
-        if blue("loading", button) > 80 * scale**2 or has_rows("loading"):
-            raise RuntimeError("Load completed before cancellation")
-        click(hwnd, 1354, 63)
-        time.sleep(3)
-        frame("cancelled")
-        if blue("cancelled", button) < 500 * scale**2 or has_rows("cancelled") or count("cancelled") != count("selected"):
-            raise RuntimeError("Cancel left stale results or did not restore the load button")
-        report.update(cancelled_before_results=True)
-        key(hwnd, 0x0D)
-        wait("combined", lambda: has_rows("combined"))
-        click(hwnd, 1268, 63)
-        wait("more", lambda: count("combined") != count("more") and has_rows("more"))
-        user = ctypes.windll.user32
-        point = wintypes.POINT(round(838 * scale), round(379 * scale))
-        user.PostMessageW(hwnd, 0x200, 0, point.x | (point.y << 16))
-        if not user.ClientToScreen(hwnd, ctypes.byref(point)):
-            raise RuntimeError("Cannot locate the history list")
-        for _ in range(36):
-            user.PostMessageW(hwnd, 0x20A, (-120 & 0xffff) << 16, (point.x & 0xffff) | (point.y << 16))
-            time.sleep(0.04)
-        time.sleep(0.6)
+        def has_file(name):
+            return sum(n for n, (r, g, b) in file(name).getcolors(100000) if b > 150 and b > r + 35) > 16 * scale**2
+
+        def paths(name):
+            click(hwnd, 497, 99)
+            frame(name)
+
+        def scroll(ticks):
+            point = wintypes.POINT(round(668 * scale), round(379 * scale))
+            user.PostMessageW(hwnd, 0x200, 0, point.x | (point.y << 16))
+            if not user.ClientToScreen(hwnd, ctypes.byref(point)):
+                raise RuntimeError("Cannot locate the history list")
+            for _ in range(abs(ticks)):
+                delta = -120 if ticks < 0 else 120
+                user.PostMessageW(hwnd, 0x20A, (delta & 0xffff) << 16, (point.x & 0xffff) | (point.y << 16))
+                time.sleep(0.04)
+            time.sleep(0.7)
+
+        paths("paths")
+        click(hwnd, 554, 151)
+        wait("combined", opened)
+        click(hwnd, 355, 130)
+        wait("detail", has_file)
+        click(hwnd, 85, 130)
+        wait("names", lambda name: pixels(name, (178, 125, 181, 134)).getpixel((0, 0)) == purple)
+        click(hwnd, 355, 156)
+        wait("other-root", lambda name: has_file(name) and file(name).tobytes() != file("detail").tobytes())
+        click(hwnd, 85, 130)
+        scroll(-38)
         frame("scrolled")
-        first = (439, 117, 1275, 222)
-        if crop("scrolled", first).tobytes() == crop("more", first).tobytes():
-            raise RuntimeError("The combined history did not scroll")
-        click(hwnd, 1354, 63)
-        wait("refreshed", lambda: count("combined") == count("refreshed") and has_rows("refreshed"))
-        if crop("refreshed", first).tobytes() != crop("combined", first).tobytes():
-            raise RuntimeError("Refresh did not return to the newest entries")
-        click(hwnd, 57, 123)
-        frame("deselected")
-        if has_rows("deselected"):
-            raise RuntimeError("Repository selection retained stale rows")
-        report.update(paged=True, scrolled=True, refresh_restored_first_rows=True, deselection_cleared=True)
+        time.sleep(1.6)
+        scroll(-18)
+        wait("last", lambda name: blue in pixels(name, (84, 772, 88, 822)).getdata())
+        paths("selected-roots")
+        click(hwnd, 553, 197)
+        wait("filtered", lambda name: stripes(name) == [purple, brown, purple])
+        paths("filtered-roots")
+        click(hwnd, 554, 271)
+        wait("single", lambda name: all(c not in (blue, purple, brown, green) for c in stripes(name)))
         if self.state() != self.before:
             raise RuntimeError("Reading history changed a repository")
-        report.update(roots=len(self.paths) + 1, extra_heads=[head for head, _ in self.before])
+        report.update(roots=len(self.paths) + 1, extra_heads=[head for head, _ in self.before],
+                      distinct_files=True, names_toggled=True, loaded_oldest=True, filtered=True, restored_single=True)

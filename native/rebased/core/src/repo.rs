@@ -614,11 +614,7 @@ impl RepositorySession {
             return Ok(Vec::new());
         };
 
-        self.log_at(&start, skip, limit)
-    }
-
-    pub(crate) fn log_at(&self, revision: &str, skip: usize, limit: usize) -> Result<Vec<CommitSummary>, RepoError> {
-        let args = log_args(revision, skip, limit);
+        let args = log_args(&start, skip, limit);
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         let output = run_git(&self.path, &args)?;
         parse_log(&String::from_utf8_lossy(&output))

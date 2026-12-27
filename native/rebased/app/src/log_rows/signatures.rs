@@ -10,6 +10,14 @@ pub(super) struct Cache {
 }
 
 impl LogTable {
+    pub(super) fn signature_key(&self, index: usize) -> String {
+        let id = &self.commits[index].oid;
+        match &self.roots {
+            Some(roots) => format!("{}/{id}", roots.indices[index]),
+            None => id.clone(),
+        }
+    }
+
     pub(super) fn request_signatures(&mut self, range: std::ops::Range<usize>, cx: &mut Context<Self>) {
         self.signatures.viewport = range.clone();
         if !self.display.signature || self.signatures.task.is_some() {
@@ -17,39 +25,54 @@ impl LogTable {
         }
         let Some(session) = self.session.clone() else { return };
         let needs_load = range
-            .filter_map(|i| self.commits.get(i.checked_sub(self.log_start)?))
-            .any(|row| !self.signatures.values.contains_key(&row.oid));
+            .filter_map(|i| i.checked_sub(self.log_start))
+            .any(|i| i < self.commits.len() && !self.signatures.values.contains_key(&self.signature_key(i)));
         if !needs_load {
             return;
         }
         self.signatures.task = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(std::time::Duration::from_millis(120)).await;
-            let Ok(ids) = this.update(cx, |table, _| {
-                table
+            let Ok((roots, ids)) = this.update(cx, |table, _| {
+                let mut groups = BTreeMap::<usize, Vec<(String, String)>>::new();
+                for index in table
                     .signatures
                     .viewport
                     .clone()
-                    .filter_map(|i| table.commits.get(i.checked_sub(table.log_start)?))
-                    .filter(|row| !table.signatures.values.contains_key(&row.oid))
+                    .filter_map(|i| i.checked_sub(table.log_start))
+                    .filter(|&i| i < table.commits.len() && !table.signatures.values.contains_key(&table.signature_key(i)))
                     .take(64)
-                    .map(|row| row.oid.clone())
-                    .collect::<Vec<_>>()
+                {
+                    let slot = table.roots.as_ref().map_or(0, |r| r.indices[index]);
+                    groups
+                        .entry(slot)
+                        .or_default()
+                        .push((table.signature_key(index), table.commits[index].oid.clone()));
+                }
+                (table.roots.as_ref().map(|r| r.roots.clone()), groups)
             }) else {
                 return;
             };
             let entries = cx
                 .background_executor()
                 .spawn(async move {
-                    let statuses = session.commit_signatures(&ids).ok();
-                    ids.into_iter()
-                        .enumerate()
-                        .map(move |(i, id)| (id, statuses.as_ref().and_then(|v| v.get(i)).cloned()))
+                    let mut entries = Vec::new();
+                    for (slot, batch) in ids {
+                        let source = roots.as_ref().map_or(&session, |r| &r[slot].session);
+                        let (keys, ids): (Vec<_>, Vec<_>) = batch.into_iter().unzip();
+                        let statuses = source.commit_signatures(&ids).ok();
+                        entries.extend(
+                            keys.into_iter()
+                                .enumerate()
+                                .map(|(i, id)| (id, statuses.as_ref().and_then(|v| v.get(i)).cloned())),
+                        );
+                    }
+                    entries
                 })
                 .await;
             let _ = this.update(cx, |table, cx| {
                 let cache = &mut table.signatures;
                 if cache.values.len() >= 1024 {
-                    cache.values.retain(|id, _| table.commits.iter().any(|row| &row.oid == id));
+                    cache.values.clear();
                 }
                 let count = cache.values.len();
                 cache.values.extend(entries);

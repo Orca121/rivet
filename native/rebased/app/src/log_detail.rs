@@ -402,11 +402,24 @@ impl RootView {
         }
         body = body.child(authors.child(format!("{} {}", tr("on"), row.local_time)));
         let mut labels = div().flex().flex_wrap().items_center().gap(px(6.0));
-        let head = self.git.branches.iter().any(|b| b.current && b.oid == hash);
+        let root = self.git.selected_root();
+        let head = root.map_or_else(
+            || self.git.branches.iter().any(|b| b.current && b.oid == hash),
+            |r| r.head.as_ref() == Some(&hash),
+        );
+        if let Some(root) = root {
+            body = body.child(
+                div()
+                    .truncate()
+                    .text_color(rgb(ui::secondary()))
+                    .child(root.repo.display().to_string()),
+            );
+        }
         if head {
             labels = labels.child(div().flex().gap_1().child(ref_mark(ReferenceKind::Tag)).child("HEAD"));
         }
-        for reference in self.git.log_refs.iter().filter(|r| r.oid == hash) {
+        let refs = root.map_or(self.git.log_refs.as_slice(), |r| r.refs.as_slice());
+        for reference in refs.iter().filter(|r| r.oid == hash) {
             let branch = reference.refname.clone();
             labels = labels.child(
                 div()
@@ -426,7 +439,7 @@ impl RootView {
         body = body.child(labels);
         let mut names = ui.containing.clone();
         if head {
-            if let Some(branch) = self.git.branches.iter().find(|b| b.current) {
+            if let Some(branch) = self.git.branches.iter().find(|b| b.current && root.is_none()) {
                 if let Some(index) = names.iter().position(|n| n == &branch.name) {
                     names.swap(0, index);
                 }

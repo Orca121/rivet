@@ -109,7 +109,6 @@ enum Surface {
     Project,
     ProjectFile,
     LocalHistory,
-    Multi,
     Bookmarks,
     Tags,
     GitHub,
@@ -689,7 +688,6 @@ struct RootView {
     last_frame: Option<Instant>,
     log_scroll: UniformListScrollHandle,
     log_offset: usize,
-    multi: multi::History,
     focus_handle: FocusHandle,
     status_wheel: wheel::Wheel,
     status_scroll: UniformListScrollHandle,
@@ -740,6 +738,7 @@ struct GitPanel {
     log_total: usize,
     log_start: usize,
     log_revision: u64,
+    multi: Option<multi::History>,
     log_refs: std::sync::Arc<Vec<rebased_core::LogReference>>,
     preserve_log_view: bool,
     log_anchor: Option<usize>,
@@ -845,6 +844,7 @@ impl GitPanel {
             log_total: 0,
             log_start: 0,
             log_revision: 0,
+            multi: None,
             log_refs: Default::default(),
             preserve_log_view: false,
             log_anchor: None,
@@ -1229,6 +1229,9 @@ impl GitPanel {
     }
 
     fn selected_commit_oid(&self) -> Option<String> {
+        if self.multi.is_some() {
+            return None;
+        }
         let index = self.selected?;
         let offset = index.checked_sub(self.log_start)?;
         self.commits.get(offset).map(|commit| commit.oid.clone())
@@ -1743,6 +1746,10 @@ impl GitPanel {
     }
 
     fn refresh_log(&mut self, mode: LogLoad) {
+        if self.multi.is_some() {
+            self.reset_combined_log();
+            return;
+        }
         let Some(session) = &self.session else {
             return;
         };
@@ -1781,6 +1788,9 @@ impl GitPanel {
     /// The method returns false when the Git read fails. The caller keeps the
     /// current page in that case.
     fn load_log_page(&mut self, start: usize, total: usize) -> bool {
+        if self.multi.is_some() {
+            return false;
+        }
         let Some(session) = self.session.clone() else {
             return false;
         };
@@ -1847,7 +1857,7 @@ impl GitPanel {
             }
             return;
         }
-        let Some(session) = self.session.clone() else {
+        let Some(session) = indices.first().and_then(|i| self.log_session(i)) else {
             return;
         };
         let mut batch = Vec::with_capacity(50);
@@ -1885,7 +1895,7 @@ impl GitPanel {
     }
 
     fn load_commit(&mut self, index: usize) {
-        let Some(session) = self.session.clone() else {
+        let Some(session) = self.log_session(index) else {
             return;
         };
         if !self.ensure_loaded(index) {
@@ -1920,7 +1930,7 @@ impl GitPanel {
         if self.selected_commits.len() != 1 || self.diff_parent == index {
             return false;
         }
-        let (Some(session), Some(detail)) = (&self.session, &mut self.detail) else {
+        let (Some(session), Some(detail)) = (self.selected.and_then(|i| self.log_session(i)), &mut self.detail) else {
             return false;
         };
         match session.paths_against_parent(&detail.summary, index) {
@@ -1940,7 +1950,7 @@ impl GitPanel {
     fn read_commit_diff(&mut self, path: Option<&str>) {
         self.diff = Default::default();
         self.diff_page = None;
-        let (Some(session), Some(detail)) = (&self.session, &self.detail) else {
+        let (Some(session), Some(detail)) = (self.selected.and_then(|i| self.log_session(i)), &self.detail) else {
             return;
         };
         let Some(old) = detail
@@ -1978,7 +1988,7 @@ impl GitPanel {
         let Some(state) = self.diff_page.take() else {
             return false;
         };
-        let Some(session) = self.session.clone() else {
+        let Some(session) = self.selected.and_then(|i| self.log_session(i)) else {
             self.diff_page = Some(state);
             return false;
         };
@@ -2471,7 +2481,7 @@ impl RootView {
         let surface = match std::env::var("REBASED_START").ok().as_deref() {
             Some("project") => Surface::Project,
             Some("log") => Surface::CommitLog,
-            Some("repositories") => Surface::Multi,
+            Some("repositories") => Surface::CommitLog,
             Some("status") => Surface::Status,
             Some("settings") => Surface::Settings,
             _ if std::env::var_os("REBASED_FRAME_LOG").is_some() => Surface::Log,
@@ -2572,7 +2582,6 @@ impl RootView {
             last_frame: None,
             log_scroll: UniformListScrollHandle::new(),
             log_offset: 0,
-            multi: multi::History::default(),
             focus_handle: cx.focus_handle(),
             status_wheel: wheel::Wheel::default(),
             status_scroll: UniformListScrollHandle::new(),
@@ -2770,12 +2779,6 @@ impl RootView {
         } else {
             None
         };
-        if self.surface == Surface::Multi && surface != Surface::Multi {
-            self.multi.cancel();
-        }
-        if surface == Surface::Multi {
-            self.multi.sync(&self.settings.recent);
-        }
         self.surface = surface;
         if surface == Surface::CommitDiff {
             if self.git.selected.is_none() && self.git.log_total > 0 {
@@ -2936,8 +2939,7 @@ impl RootView {
                     Surface::History => Surface::Shelf,
                     Surface::Shelf | Surface::Search | Surface::Rebase => Surface::Project,
                     Surface::Project | Surface::ProjectFile => Surface::LocalHistory,
-                    Surface::LocalHistory => Surface::Multi,
-                    Surface::Multi => Surface::Bookmarks,
+                    Surface::LocalHistory => Surface::Bookmarks,
                     Surface::Bookmarks => Surface::Tags,
                     Surface::Tags => Surface::GitHub,
                     Surface::GitHub => Surface::GitLab,
@@ -3069,7 +3071,7 @@ impl RootView {
             }
             "b" => self.set_surface(Surface::Project, cx),
             "l" => self.set_surface(Surface::LocalHistory, cx),
-            "w" => self.set_surface(Surface::Multi, cx),
+            "w" => self.set_surface(Surface::CommitLog, cx),
             "t" => {
                 if self.surface == Surface::WriteDiff {
                     self.git.toggle_write_diff_mode();
@@ -3139,9 +3141,6 @@ impl RootView {
                 Surface::LocalHistory => {
                     self.git.revert_local();
                     cx.notify();
-                }
-                Surface::Multi => {
-                    self.load_multi(false, cx);
                 }
                 Surface::Bookmarks => {
                     self.git.load_bookmark_preview();
@@ -3252,10 +3251,6 @@ impl RootView {
                 self.git.load_github();
                 cx.notify();
             }
-            "space" if self.surface == Surface::Multi => {
-                self.multi.toggle(&self.settings.recent);
-                cx.notify();
-            }
             "a" if self.surface == Surface::Bookmarks => {
                 self.git.add_bookmark();
                 cx.notify();
@@ -3323,7 +3318,6 @@ impl RootView {
                 | Surface::Project
                 | Surface::ProjectFile
                 | Surface::LocalHistory
-                | Surface::Multi
                 | Surface::Bookmarks
                 | Surface::Tags
                 | Surface::GitHub
@@ -3626,14 +3620,6 @@ impl RootView {
                 self.git.local_selected = Some((current + delta).clamp(0, self.git.local_revisions.len() as isize - 1) as usize);
                 cx.notify();
             }
-            Surface::Multi => {
-                if self.settings.recent.is_empty() {
-                    return;
-                }
-                self.multi
-                    .select(self.multi.cursor.saturating_add_signed(delta).min(self.settings.recent.len() - 1));
-                cx.notify();
-            }
             Surface::Bookmarks => {
                 let Some(bookmarks) = self.git.bookmarks.as_ref() else {
                     return;
@@ -3736,13 +3722,6 @@ impl RootView {
                 self.git.local_selected = Some(if to_end { self.git.local_revisions.len() - 1 } else { 0 });
                 cx.notify();
             }
-            Surface::Multi => {
-                if self.settings.recent.is_empty() {
-                    return;
-                }
-                self.multi.select(if to_end { self.settings.recent.len() - 1 } else { 0 });
-                cx.notify();
-            }
             Surface::Bookmarks => {
                 let Some(bookmarks) = self.git.bookmarks.as_ref() else {
                     return;
@@ -3820,8 +3799,9 @@ impl RootView {
             self.git
                 .commits
                 .iter()
-                .find(|commit| commit.parents.iter().any(|oid| oid == &current))
-                .map(|commit| commit.oid.clone())
+                .enumerate()
+                .find(|(i, commit)| self.git.same_log_root(*i) && commit.parents.iter().any(|oid| oid == &current))
+                .map(|(_, commit)| commit.oid.clone())
         };
         let Some(target) = target else {
             if !parent && self.git.log_start > 0 {
@@ -3829,10 +3809,16 @@ impl RootView {
             }
             return;
         };
-        if let Some(index) = self.git.commits.iter().position(|commit| commit.oid == target) {
+        if let Some((index, _)) = self
+            .git
+            .commits
+            .iter()
+            .enumerate()
+            .find(|(i, commit)| self.git.same_log_root(*i) && commit.oid == target)
+        {
             let global = self.git.log_start + index;
             self.select_commit(global, cx);
-        } else if parent {
+        } else if parent && self.git.multi.is_none() {
             self.seek_log(LogTarget::Commit(target), cx);
         }
     }
@@ -3840,6 +3826,10 @@ impl RootView {
     fn change_log_selection(&mut self, target: usize, range: bool, toggle: bool, cx: &mut Context<Self>) {
         let anchor = self.git.log_anchor.or(self.git.selected).unwrap_or(target);
         let indices = self.git.selected_commits.select(anchor, target, range, toggle);
+        if !self.git.one_log_root(&indices) {
+            self.select_commit(target, cx);
+            return;
+        }
         self.git.load_commit_set(&indices);
         if indices.contains(target) {
             self.git.selected = Some(target);
@@ -3867,6 +3857,9 @@ impl RootView {
         }
         let cursor = self.git.selected.unwrap_or(0);
         let indices = Rows::all(self.git.log_total);
+        if !self.git.one_log_root(&indices) {
+            return;
+        }
         self.git.load_commit_set(&indices);
         self.git.selected = Some(cursor);
         self.git.log_anchor = Some(cursor);
@@ -4147,9 +4140,6 @@ impl RootView {
             Surface::Search | Surface::Rebase => {}
             Surface::LocalHistory => {
                 container = container.child(self.local_history_panel(cx));
-            }
-            Surface::Multi => {
-                container = container.child(self.multi_panel(cx));
             }
             Surface::Bookmarks => {
                 container = container.child(self.bookmarks_panel(cx));
@@ -5370,6 +5360,7 @@ impl Render for RootView {
             style.install(cx);
             self.style = Some(style);
         }
+        self.read_combined_page(false, cx);
         self.sync_log_controls(window, cx);
         self.sync_log_table(cx);
         self.sync_workspace_dock(window, cx);

@@ -39,7 +39,6 @@ const ACTIONS: &[(&str, Surface)] = &[
     ("rebase", Surface::Rebase),
     ("local.history", Surface::LocalHistory),
     ("bookmarks", Surface::Bookmarks),
-    ("repositories", Surface::Multi),
     ("blame", Surface::Blame),
     ("file.history", Surface::History),
     ("github", Surface::GitHub),
@@ -132,7 +131,7 @@ impl Query {
                 let label = tr(key);
                 let aliases = match target {
                     Surface::Blame => "blame",
-                    Surface::CommitLog => "commit log",
+                    Surface::CommitLog => "commit log repositories multi-repository",
                     Surface::Status => "status",
                     _ => "",
                 };
@@ -694,6 +693,9 @@ mod tests {
         let actions = query(root, Tab::All, "/commit log", false, Some(root.join("missing")));
         assert_eq!(actions.len(), 1);
         assert!(matches!(actions[0].target, Target::Action(Surface::CommitLog)));
+        let repositories = query(root, Tab::All, "/repositories", false, None);
+        assert_eq!(repositories.len(), 1);
+        assert!(matches!(repositories[0].target, Target::Action(Surface::CommitLog)));
         let matches = query(root, Tab::Actions, "settings", false, None);
         assert!(matches!(matches[0].target, Target::Action(Surface::Settings)));
         assert_eq!(match_start("项目/src/Main.rs", "main", false), Some("项目/src/".len()));
