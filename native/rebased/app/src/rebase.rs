@@ -230,9 +230,12 @@ impl RootView {
                 }
                 match result {
                     Ok(outcome) => this.git.last_write_note = Some(format!("{}  {}", tr("rebase.done"), &outcome.head[..8])),
+                    Err(_) if this.git.first_conflict().is_some() && this.git.recovery.active() => {
+                        this.git.last_write_note = Some(tr("operation.conflicts").into());
+                    }
                     Err(error) => {
                         if let Some(p) = &mut this.rebase_prompt {
-                            p.step = Step::Failed(error);
+                            p.step = Step::Failed(error.replace("\r\n", "\n").replace('\r', "\n"));
                         } else {
                             this.git.last_write_note = Some(error);
                         }

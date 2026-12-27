@@ -203,9 +203,9 @@ def exercise(exe, out, root, mode):
         (repo / "docs/notes.md").write_bytes(b"# Staged notes\n")
         reset_git("add", "--", "docs/notes.md")
         saved_files = {p: (repo / p).read_bytes() for p in ("README.md", "docs/notes.md", "src/main.rs", "binary.dat", "src/local.txt")}
-    if mode == "--rebase":
+    if mode in ("--rebase", "--rebase-conflict"):
         from probe_rebase import RebaseFixture
-        rebase = RebaseFixture(repo, env, head)
+        rebase = RebaseFixture(repo, env, head, mode == "--rebase-conflict")
     if mode == "--rollback":
         source = repo / "src/main.rs"
         staged = subprocess.check_output(["git", "show", "HEAD:src/main.rs"], cwd=repo, env=env) + b"// staged\n"
@@ -224,7 +224,7 @@ def exercise(exe, out, root, mode):
     runs = 1 if mode in ("--layout", "--font-scroll", "--git-update", "--patch", "--rollback", "--git-files", "--rebase") else 2
     for iteration in range(6 if mode == "--panes" else runs):
         app_env = env
-        if mode == "--rebase":
+        if mode in ("--rebase", "--rebase-conflict"):
             app_env = dict(env, REBASED_START="log")
         if mode in ("--patch", "--reset", "--rollback", "--git-files", "--commit-dialog"):
             app_env = dict(env, REBASED_START="log" if mode == "--reset" else "status")
@@ -1742,8 +1742,8 @@ def exercise(exe, out, root, mode):
                     if saved.get(k) != "false":
                         raise RuntimeError(f"Did not save {k}")
                 continue
-            if mode == "--rebase":
-                rebase.exercise(out, hwnd, scale, frame, state, report)
+            if mode in ("--rebase", "--rebase-conflict"):
+                rebase.exercise(out, hwnd, scale, frame, state, report, iteration)
                 continue
 
             if mode == "--commit-dialog":
@@ -2300,7 +2300,7 @@ def exercise(exe, out, root, mode):
         if process.returncode:
             raise RuntimeError("Terminal window exited with an error")
     after = state()
-    if mode == "--rebase":
+    if mode in ("--rebase", "--rebase-conflict"):
         rebase.verify(report)
     elif mode == "--commit-dialog":
         if before[0] == after[0] or before[1] == after[1]:

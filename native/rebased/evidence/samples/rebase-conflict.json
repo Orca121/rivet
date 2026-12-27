@@ -1,0 +1,18 @@
+{
+  "head": "d7c0638a563e6d723aad1cdb356ddfe6956700fc",
+  "dpi": 192,
+  "client": [
+    2880,
+    1704
+  ],
+  "abort_cancelled": true,
+  "abort_restored_state": true,
+  "original_head": "36425496aa9bab64743e61acd5d37e28f117ebf3",
+  "dropped_commit": "64e612b781f393246a456d1905ebe0983379a74e",
+  "preview_read_only": true,
+  "resolution_staged": true,
+  "new_head": "890c15f9b021285b4475a6767b73886efc6eb2d5",
+  "resumed": true,
+  "index_clean": true,
+  "untracked_unchanged": true
+}

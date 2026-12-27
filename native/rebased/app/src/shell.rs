@@ -448,9 +448,7 @@ impl RootView {
                             return menu.item(Item::new(tr("notifications.empty")).disabled(true));
                         }
                         for notice in &notices {
-                            menu = menu.item(
-                                Item::new(notice.lines().next().unwrap_or_default().chars().take(90).collect::<String>()).disabled(true),
-                            );
+                            menu = menu.item(Item::new(notice_summary(notice).chars().take(90).collect::<String>()).disabled(true));
                         }
                         let clear = root.clone();
                         menu.separator().item(Item::new(tr("dismiss")).on_click(move |_, _, cx| {
@@ -477,7 +475,7 @@ impl RootView {
                 .as_ref()
                 .filter(|_| self.settings.preferences.notify_vcs_status))
             .or(self.startup_note.as_ref())
-            .map(|note| note.lines().next().unwrap_or_default().to_string());
+            .map(|note| notice_summary(note).to_owned());
         let path = if matches!(self.surface, Surface::Project | Surface::ProjectFile) {
             self.project_path()
                 .map(|path| path.to_string_lossy().into_owned())
@@ -598,9 +596,30 @@ impl RootView {
     }
 }
 
+fn notice_summary(text: &str) -> &str {
+    text.lines()
+        .next()
+        .unwrap_or_default()
+        .rsplit('\r')
+        .map(str::trim)
+        .find(|s| !s.is_empty())
+        .unwrap_or_default()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn m5_git_progress_does_not_overprint_the_status_bar_or_notifications() {
+        assert_eq!(
+            notice_summary("Rebasing (1/2)\rRebasing (2/2)\rerror: conflict\nmore"),
+            "error: conflict"
+        );
+        assert_eq!(notice_summary("Progress\r"), "Progress");
+        assert_eq!(notice_summary("First\r\nSecond"), "First");
+        assert_eq!(notice_summary(""), "");
+    }
 
     #[test]
     fn m0_toolbar_labels_follow_the_ui_font_inside_compact_buttons() {

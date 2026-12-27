@@ -34,16 +34,34 @@ The [result](../samples/interactive-rebase.json) records the base, selected comm
 The index stayed clean. ORIG_HEAD matched the previous tip. Both untracked files kept their contents.
 The release build and formatting check passed. The write suite passed 64 tests and skipped one network test.
 The application suite passed 142 tests and skipped four. The test build retained the Windows .drectve linker warning.
-The desktop shortcut targeted the tested release with SHA-256 `8EBE86E64F509378DB4F3C504E63B5EF74AEA6B2325C1D5EA760944F0FD4C115`.
+The long-range check used release SHA-256 `8EBE86E64F509378DB4F3C504E63B5EF74AEA6B2325C1D5EA760944F0FD4C115`.
 
 The [adapter tests](../../core/src/write_ops/tests/rebase.rs) also cover root rebases, invalid plans, tip changes, branch switches and local changes.
 They check merge boundaries and untracked file collisions. A conflict test checks that Git can abort and restore the original tip.
+
+## Conflict recovery from Git Log
+
+The [conflict sample](../samples/rebase-conflict.json) uses two successive edits to src/main.rs in the same Project fixture.
+The probe drops the earlier edit. The second edit conflicts with the root version.
+Git reports the root as HEAD and the second commit as REBASE_HEAD.
+
+1. Open [Abort](../screenshots/rebase-conflict/abort-review.png) and cancel. Check that Git is still paused and the index and working files match the conflict.
+2. Confirm Abort. Check the original branch, tip, index and file bytes.
+3. Restart Rivet and repeat the same plan. Open [Resolve Conflicts](../screenshots/rebase-conflict/conflict-editor.png) and preview the replayed commit.
+4. Check that preview leaves Git state unchanged. [Stage the resolution](../screenshots/rebase-conflict/staged.png) and verify that HEAD stays at the root.
+5. [Continue](../screenshots/rebase-conflict/resumed.png) and check the new parent, message, tree, index, tracked files and untracked bytes.
+
+The first capture showed Git progress text over the error in the status bar.
+The updated build shows the conflict action. The status bar and notifications handle carriage returns in Git output.
+The recovery check passed. The repeated long-range check produced the same JSON sample.
+The application suite passed 143 tests and skipped four after the change. The release build and formatting check passed.
+The desktop shortcut targeted this release with SHA-256 `D73242F8C333D37BE1710CAB763A2BADB7582B41D83CF718E76478527EE4AE4C`.
 
 ## Limits
 
 The editor supports linear history. It does not edit merge topology or offer Reword.
 Squash keeps the message Git prepares. Git requires a clean index and tracked worktree for this workflow.
-Other platforms, the Rebased comparison, large-range performance and the conflict recovery window still need checks.
+Other platforms, the Rebased comparison, large-range performance and multiple successive conflicts still need checks.
 
 ## Reproduction
 
@@ -57,4 +75,5 @@ cargo test --offline --locked -p rebased-app -j 2 -- --test-threads=3
 cargo build --offline --locked --release --target-dir target/verify -p rebased-app -j 4
 $env:REBASED_FRAME=(Resolve-Path target/frame/debug/rebased-frame.exe).Path
 python -B evidence/tools/probe_settings.py target/verify/release/rivet.exe target/rebase --rebase
+python -B evidence/tools/probe_settings.py target/verify/release/rivet.exe target/rebase-conflict --rebase-conflict
 ```
