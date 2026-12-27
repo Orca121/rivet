@@ -49,6 +49,7 @@ mod log_selection;
 use log_selection::Rows;
 mod log_view;
 mod log_viewport;
+mod multi;
 use log_rows::LogTable;
 mod directory;
 mod preferences;
@@ -84,12 +85,12 @@ use gpui::{
     WindowOptions,
 };
 use rebased_core::{
-    blame_file, build_text_index, cherry_pick, clone_repository, combined_log, create_tag, default_path, delete_tag, diff_lines, init_repo,
+    blame_file, build_text_index, cherry_pick, clone_repository, create_tag, default_path, delete_tag, diff_lines, init_repo,
     layout_graph_lanes, list_remotes, list_tags, merge, paged_hunks, paged_rows, resolve_inside, resolve_repository, revert_commit,
     shelf_apply, shelf_delete, shelf_list, shelf_save, stash_drop, stash_list, stash_pop, stash_push, BlameLine, Bookmarks, BranchInfo,
-    CombinedCommit, CommitDetail, CommitSummary, CredentialSshFacts, DiffLine, FileRevision, GraphRow, IntelliJHistory, LargeFile,
-    LocalHistory, LogQuery, MergeHunk, MergeResult, MergeStatus, RepositorySession, Resolution, SampleFile, Settings, ShelfEntry,
-    StashEntry, StatusEntry, TagInfo, ThemeMode, VirtualLog, WriteMergeResult, DEFAULT_LOG_LINES,
+    CommitDetail, CommitSummary, CredentialSshFacts, DiffLine, FileRevision, GraphRow, IntelliJHistory, LargeFile, LocalHistory, LogQuery,
+    MergeHunk, MergeResult, MergeStatus, RepositorySession, Resolution, SampleFile, Settings, ShelfEntry, StashEntry, StatusEntry, TagInfo,
+    ThemeMode, VirtualLog, WriteMergeResult, DEFAULT_LOG_LINES,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -688,10 +689,7 @@ struct RootView {
     last_frame: Option<Instant>,
     log_scroll: UniformListScrollHandle,
     log_offset: usize,
-    multi_cursor: usize,
-    multi_selected: Vec<PathBuf>,
-    multi_commits: Vec<CombinedCommit>,
-    multi_note: Option<String>,
+    multi: multi::History,
     focus_handle: FocusHandle,
     status_wheel: wheel::Wheel,
     status_scroll: UniformListScrollHandle,
@@ -2473,6 +2471,7 @@ impl RootView {
         let surface = match std::env::var("REBASED_START").ok().as_deref() {
             Some("project") => Surface::Project,
             Some("log") => Surface::CommitLog,
+            Some("repositories") => Surface::Multi,
             Some("status") => Surface::Status,
             Some("settings") => Surface::Settings,
             _ if std::env::var_os("REBASED_FRAME_LOG").is_some() => Surface::Log,
@@ -2573,10 +2572,7 @@ impl RootView {
             last_frame: None,
             log_scroll: UniformListScrollHandle::new(),
             log_offset: 0,
-            multi_cursor: 0,
-            multi_selected: Vec::new(),
-            multi_commits: Vec::new(),
-            multi_note: None,
+            multi: multi::History::default(),
             focus_handle: cx.focus_handle(),
             status_wheel: wheel::Wheel::default(),
             status_scroll: UniformListScrollHandle::new(),
@@ -2774,6 +2770,12 @@ impl RootView {
         } else {
             None
         };
+        if self.surface == Surface::Multi && surface != Surface::Multi {
+            self.multi.cancel();
+        }
+        if surface == Surface::Multi {
+            self.multi.sync(&self.settings.recent);
+        }
         self.surface = surface;
         if surface == Surface::CommitDiff {
             if self.git.selected.is_none() && self.git.log_total > 0 {
@@ -3139,8 +3141,7 @@ impl RootView {
                     cx.notify();
                 }
                 Surface::Multi => {
-                    self.load_multi();
-                    cx.notify();
+                    self.load_multi(false, cx);
                 }
                 Surface::Bookmarks => {
                     self.git.load_bookmark_preview();
@@ -3252,7 +3253,7 @@ impl RootView {
                 cx.notify();
             }
             "space" if self.surface == Surface::Multi => {
-                self.toggle_multi_repo();
+                self.multi.toggle(&self.settings.recent);
                 cx.notify();
             }
             "a" if self.surface == Surface::Bookmarks => {
@@ -3529,131 +3530,6 @@ impl RootView {
         cx.notify();
     }
 
-    fn toggle_multi_repo(&mut self) {
-        let Some(path) = self.settings.recent.get(self.multi_cursor).cloned() else {
-            return;
-        };
-        if let Some(position) = self.multi_selected.iter().position(|repo| repo == &path) {
-            self.multi_selected.remove(position);
-            self.multi_note = None;
-        } else if self.multi_selected.len() >= 3 {
-            self.multi_note = Some("select at most three repositories".to_string());
-        } else {
-            self.multi_selected.push(path);
-            self.multi_note = None;
-        }
-    }
-
-    fn load_multi(&mut self) {
-        if self.multi_selected.is_empty() {
-            self.multi_note = Some("select a repository with Space".to_string());
-            return;
-        }
-        match combined_log(&self.multi_selected, 50, 200, None) {
-            Ok(commits) => {
-                self.multi_note = Some(format!(
-                    "{} commit(s) from {} repository(ies)",
-                    commits.len(),
-                    self.multi_selected.len()
-                ));
-                self.multi_commits = commits;
-            }
-            Err(error) => self.multi_note = Some(format!("combined log: {error}")),
-        }
-    }
-
-    fn multi_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut repos = div().flex().flex_col().gap_1();
-        if self.settings.recent.is_empty() {
-            repos = repos.child(div().text_sm().text_color(rgb(ui::muted())).child("No recent repository."));
-        }
-        for (index, path) in self.settings.recent.iter().enumerate() {
-            let cursor = self.multi_cursor == index;
-            let selected = self.multi_selected.iter().any(|repo| repo == path);
-            repos = repos.child(
-                div()
-                    .id(index)
-                    .px_2()
-                    .py_1()
-                    .text_xs()
-                    .bg(if cursor { rgb(ui::selection()) } else { rgb(ui::bg()) })
-                    .child(format!("{} {}", if selected { "[x]" } else { "[ ]" }, path.display()))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.multi_cursor = index;
-                        cx.notify();
-                    })),
-            );
-        }
-        let mut commits = div().flex().flex_col().gap_1();
-        if self.multi_commits.is_empty() {
-            commits = commits.child(
-                div()
-                    .text_sm()
-                    .text_color(rgb(ui::muted()))
-                    .child("Select repositories, then press Enter."),
-            );
-        }
-        for (index, commit) in self.multi_commits.iter().enumerate() {
-            let name = commit
-                .repo
-                .file_name()
-                .map(|name| name.to_string_lossy().to_string())
-                .unwrap_or_else(|| commit.repo.display().to_string());
-            commits = commits.child(
-                div()
-                    .id(index)
-                    .px_2()
-                    .text_xs()
-                    .child(format!("{} {}  {} — {}", name, commit.short_oid, commit.subject, commit.author)),
-            );
-        }
-        let note = self.multi_note.clone().unwrap_or_default();
-        div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_h_0()
-            .gap_2()
-            .child(
-                div()
-                    .text_sm()
-                    .child(format!("Multi-repository log — {} commit(s)", self.multi_commits.len())),
-            )
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(rgb(ui::muted()))
-                    .child("Up/Down selects a repository · Space toggles it · Enter reads the combined log · Esc back"),
-            )
-            .child(div().text_xs().text_color(rgb(ui::muted())).child(note))
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .flex_1()
-                    .min_h_0()
-                    .gap_2()
-                    .child(
-                        div()
-                            .id("multi-repos")
-                            .w(px(420.0))
-                            .flex_none()
-                            .border_1()
-                            .border_color(rgb(ui::border()))
-                            .child(repos),
-                    )
-                    .child(
-                        div()
-                            .id("multi-log")
-                            .flex_1()
-                            .overflow_y_scroll()
-                            .border_1()
-                            .border_color(rgb(ui::border()))
-                            .child(commits),
-                    ),
-            )
-    }
-
     fn schedule_frame(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         cx.on_next_frame(window, |this, window, cx| this.record_frame(window, cx));
     }
@@ -3754,8 +3630,8 @@ impl RootView {
                 if self.settings.recent.is_empty() {
                     return;
                 }
-                let current = self.multi_cursor as isize;
-                self.multi_cursor = (current + delta).clamp(0, self.settings.recent.len() as isize - 1) as usize;
+                self.multi
+                    .select(self.multi.cursor.saturating_add_signed(delta).min(self.settings.recent.len() - 1));
                 cx.notify();
             }
             Surface::Bookmarks => {
@@ -3864,7 +3740,7 @@ impl RootView {
                 if self.settings.recent.is_empty() {
                     return;
                 }
-                self.multi_cursor = if to_end { self.settings.recent.len() - 1 } else { 0 };
+                self.multi.select(if to_end { self.settings.recent.len() - 1 } else { 0 });
                 cx.notify();
             }
             Surface::Bookmarks => {

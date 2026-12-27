@@ -25,11 +25,14 @@ pub struct CombinedCommit {
     pub subject: String,
     /// Author time in seconds since the epoch.
     pub seconds: i64,
+    /// Author time in the same format as the single repository log.
+    pub local_time: String,
 }
 
 struct RepoLog {
     repo: PathBuf,
     session: RepositorySession,
+    revision: String,
     buffer: VecDeque<CombinedCommit>,
     offset: usize,
     exhausted: bool,
@@ -40,14 +43,13 @@ impl RepoLog {
         if self.exhausted {
             return Ok(());
         }
-        let page: Vec<CommitSummary> = self
+        let mut page: Vec<CommitSummary> = self
             .session
-            .log(self.offset, page_size)
+            .log_at(&self.revision, self.offset, page_size.saturating_add(1))
             .map_err(|error| format!("{}: {error}", self.repo.display()))?;
+        self.exhausted = page.len() <= page_size;
+        page.truncate(page_size);
         self.offset += page.len();
-        if page.len() < page_size {
-            self.exhausted = true;
-        }
         for commit in page {
             self.buffer.push_back(CombinedCommit {
                 repo: self.repo.clone(),
@@ -56,6 +58,7 @@ impl RepoLog {
                 author: commit.author_name,
                 subject: commit.subject,
                 seconds: parse_iso_seconds(&commit.author_time).unwrap_or(0),
+                local_time: commit.local_time,
             });
         }
         Ok(())
@@ -75,52 +78,86 @@ pub fn combined_log(
     if limit == 0 || repos.is_empty() {
         return Ok(Vec::new());
     }
-    let page_size = page_size.max(1);
-    let mut logs = Vec::with_capacity(repos.len());
-    for repo in repos {
-        let session = RepositorySession::open(repo).map_err(|error| format!("{}: {error}", repo.display()))?;
-        logs.push(RepoLog {
-            repo: repo.clone(),
-            session,
-            buffer: VecDeque::new(),
-            offset: 0,
-            exhausted: false,
-        });
+    CombinedLog::open(repos, page_size, cancel)?.read_page(limit, cancel)
+}
+
+/// Each page follows the revisions that were current when the reader opened.
+pub struct CombinedLog {
+    logs: Vec<RepoLog>,
+    page_size: usize,
+}
+
+fn check_cancel(cancel: Option<&CancelToken>) -> Result<(), String> {
+    if cancel.is_some_and(CancelToken::is_cancelled) {
+        return Err("the combined log read was cancelled".into());
     }
-    for log in &mut logs {
-        log.refill(page_size)?;
-    }
-    let mut result = Vec::with_capacity(limit.min(4096));
-    while result.len() < limit {
-        if cancel.is_some_and(CancelToken::is_cancelled) {
-            return Err("the combined log read was cancelled".to_string());
-        }
-        for log in &mut logs {
-            if log.buffer.is_empty() && !log.exhausted {
-                log.refill(page_size)?;
-            }
-        }
-        let mut best: Option<usize> = None;
-        for (index, log) in logs.iter().enumerate() {
-            let Some(front) = log.buffer.front() else {
+    Ok(())
+}
+
+impl CombinedLog {
+    pub fn open(repos: &[PathBuf], page_size: usize, cancel: Option<&CancelToken>) -> Result<Self, String> {
+        let mut logs = Vec::with_capacity(repos.len());
+        for repo in repos {
+            check_cancel(cancel)?;
+            let describe = |error| format!("{}: {error}", repo.display());
+            let session = RepositorySession::open(repo).map_err(describe)?;
+            check_cancel(cancel)?;
+            let Some(revision) = session.head_revision().map_err(describe)? else {
                 continue;
             };
-            let newer = match best {
-                None => true,
-                Some(current) => logs[current].buffer.front().is_none_or(|other| front.seconds > other.seconds),
+            logs.push(RepoLog {
+                repo: repo.clone(),
+                session,
+                revision,
+                buffer: VecDeque::new(),
+                offset: 0,
+                exhausted: false,
+            });
+        }
+        Ok(Self {
+            logs,
+            page_size: page_size.max(1),
+        })
+    }
+
+    pub fn has_more(&self) -> bool {
+        self.logs.iter().any(|log| !log.exhausted || !log.buffer.is_empty())
+    }
+
+    /// Discard the reader on error. A cancelled read can have consumed part of the page.
+    pub fn read_page(&mut self, limit: usize, cancel: Option<&CancelToken>) -> Result<Vec<CombinedCommit>, String> {
+        let logs = &mut self.logs;
+        let mut result = Vec::with_capacity(limit.min(4096));
+        while result.len() < limit {
+            check_cancel(cancel)?;
+            for log in logs.iter_mut() {
+                if log.buffer.is_empty() && !log.exhausted {
+                    check_cancel(cancel)?;
+                    log.refill(self.page_size)?;
+                }
+            }
+            let mut best: Option<usize> = None;
+            for (index, log) in logs.iter().enumerate() {
+                let Some(front) = log.buffer.front() else {
+                    continue;
+                };
+                let newer = match best {
+                    None => true,
+                    Some(current) => logs[current].buffer.front().is_none_or(|other| front.seconds > other.seconds),
+                };
+                if newer {
+                    best = Some(index);
+                }
+            }
+            let Some(index) = best else {
+                break;
             };
-            if newer {
-                best = Some(index);
+            if let Some(commit) = logs[index].buffer.pop_front() {
+                result.push(commit);
             }
         }
-        let Some(index) = best else {
-            break;
-        };
-        if let Some(commit) = logs[index].buffer.pop_front() {
-            result.push(commit);
-        }
+        Ok(result)
     }
-    Ok(result)
 }
 
 /// Parse the strict ISO 8601 author time that `git log` emits.
@@ -252,6 +289,27 @@ mod tests {
     }
 
     #[test]
+    fn m5_four_roots_keep_their_original_tips_across_pages() {
+        let fixture = Fixture::new("pages");
+        let repos = ["one", "two", "three", "four"].map(|name| fixture.repo(name));
+        for (i, repo) in repos.iter().enumerate() {
+            commit(repo, &format!("old{i}"), &format!("2026-01-01T10:0{i}:00Z"));
+            commit(repo, &format!("new{i}"), &format!("2026-01-01T11:0{i}:00Z"));
+        }
+        let mut log = CombinedLog::open(&repos, 1, None).unwrap();
+        let mut rows = log.read_page(2, None).unwrap();
+        assert!(log.has_more());
+        commit(&repos[0], "late", "2026-01-02T00:00:00Z");
+        rows.extend(log.read_page(6, None).unwrap());
+        assert!(!log.has_more());
+        assert_eq!(
+            rows.iter().map(|c| c.subject.as_str()).collect::<Vec<_>>(),
+            ["new3", "new2", "new1", "new0", "old3", "old2", "old1", "old0"]
+        );
+        assert_eq!(combined_log(&repos, 1, 1, None).unwrap()[0].subject, "late");
+    }
+
+    #[test]
     fn empty_and_invalid_inputs() {
         let fixture = Fixture::new("empty");
         let repo = fixture.repo("only");
@@ -259,9 +317,10 @@ mod tests {
         assert!(combined_log(&[], 10, 10, None).unwrap().is_empty());
         assert!(combined_log(&[repo.clone()], 10, 0, None).unwrap().is_empty());
         let missing = fixture.root.join("missing");
-        assert!(combined_log(&[missing], 10, 10, None).is_err());
+        assert!(combined_log(&[missing.clone()], 10, 10, None).is_err());
         let token = CancelToken::new();
         token.cancel();
+        assert!(combined_log(&[missing], 10, 10, Some(&token)).unwrap_err().contains("cancelled"));
         assert!(combined_log(&[repo], 10, 10, Some(&token)).is_err());
     }
 

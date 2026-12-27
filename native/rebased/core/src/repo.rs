@@ -614,7 +614,11 @@ impl RepositorySession {
             return Ok(Vec::new());
         };
 
-        let args = log_args(&start, skip, limit);
+        self.log_at(&start, skip, limit)
+    }
+
+    pub(crate) fn log_at(&self, revision: &str, skip: usize, limit: usize) -> Result<Vec<CommitSummary>, RepoError> {
+        let args = log_args(revision, skip, limit);
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         let output = run_git(&self.path, &args)?;
         parse_log(&String::from_utf8_lossy(&output))
@@ -1155,7 +1159,7 @@ impl RepositorySession {
     /// branch leaves `HEAD` unborn. In that case the first local branch in
     /// name order is the start, so the log is still readable. `None` means
     /// the repository has no commit.
-    fn head_revision(&self) -> Result<Option<String>, RepoError> {
+    pub(crate) fn head_revision(&self) -> Result<Option<String>, RepoError> {
         let output = crate::process::git_command()
             .arg("-C")
             .arg(&self.path)

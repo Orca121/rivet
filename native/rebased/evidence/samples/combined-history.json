@@ -1,0 +1,20 @@
+{
+  "head": "d7c0638a563e6d723aad1cdb356ddfe6956700fc",
+  "dpi": 192,
+  "client": [
+    2880,
+    1704
+  ],
+  "cancelled_before_results": true,
+  "paged": true,
+  "scrolled": true,
+  "refresh_restored_first_rows": true,
+  "deselection_cleared": true,
+  "roots": 4,
+  "extra_heads": [
+    "133eb280e8cc5c39914bdca791d20fb1ce9a48e2",
+    "948d49719dcaa05c499f27f3b54f6b44d55abbaa",
+    "dc69e1b7e76dd69065470b9f30ca6bb5c38a78c1"
+  ],
+  "unchanged": true
+}
