@@ -1,0 +1,24 @@
+{
+  "head": "d7c0638a563e6d723aad1cdb356ddfe6956700fc",
+  "dpi": 192,
+  "client": [
+    2880,
+    1704
+  ],
+  "roots": 4,
+  "commits": 2113,
+  "extra_heads": [
+    "e2f8471ba7978327ac1b122ebe61b11caa2c2fe4",
+    "53a4aaa6812b33ee43d8ac8058fc4570cb04ac31",
+    "eca4149456328010221fc86cfd4eb35cdefb68e3"
+  ],
+  "prefix": "98A73B556260",
+  "hash_row": 2111,
+  "tag_row": 2112,
+  "child_row": 2109,
+  "parent_row": 2112,
+  "refresh_row": 2112,
+  "main_in_selected_root": 3,
+  "home_end_home": true,
+  "unchanged": true
+}

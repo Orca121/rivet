@@ -8,7 +8,7 @@ use std::collections::VecDeque;
 use std::path::PathBuf;
 
 use crate::cancel::CancelToken;
-use crate::repo::{CommitSummary, LogQuery, LogReference, RepositorySession};
+use crate::repo::{CommitSummary, LogQuery, LogReference, LogTarget, RepositorySession};
 
 /// One commit with its repository.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,11 +35,60 @@ pub struct LogRoot {
     pub session: RepositorySession,
     pub head: Option<String>,
     pub refs: Vec<LogReference>,
+    query: LogQuery,
 }
 
+impl LogRoot {
+    /// Reconstruct a range in the merged order from each repository's frozen query.
+    pub fn window(roots: &[Self], order: &[usize], start: usize, count: usize) -> Result<Vec<CommitSummary>, String> {
+        if start >= order.len() || count == 0 {
+            return Ok(Vec::new());
+        }
+        let rows = &order[start..order.len().min(start.saturating_add(count))];
+        let mut skip = vec![0; roots.len()];
+        let mut take = vec![0; roots.len()];
+        for (slots, counts) in [(&order[..start], &mut skip), (rows, &mut take)] {
+            for &slot in slots {
+                *counts.get_mut(slot).ok_or("Invalid repository in combined log")? += 1;
+            }
+        }
+        let mut pages = Vec::with_capacity(roots.len());
+        for (i, root) in roots.iter().enumerate() {
+            let page = root.session.log_query(skip[i], take[i], &root.query).map_err(|e| e.to_string())?;
+            if page.len() != take[i] {
+                return Err(format!("{}: incomplete log page", root.repo.display()));
+            }
+            pages.push(page.into_iter());
+        }
+        rows.iter()
+            .map(|&slot| pages[slot].next().ok_or_else(|| "Missing combined log row".into()))
+            .collect()
+    }
+
+    fn resolve(&self, target: &LogTarget) -> Result<Option<String>, String> {
+        let name = match target {
+            LogTarget::ChildOf(id) => return Ok(Some(id.clone())),
+            LogTarget::Commit(name) => name.trim(),
+        };
+        if name == "HEAD" {
+            return Ok(self.head.clone());
+        }
+        let mut matches = self.refs.iter().filter(|r| r.refname == name || r.name == name);
+        if let Some(first) = matches.next() {
+            return Ok(matches.all(|r| r.oid == first.oid).then(|| first.oid.clone()));
+        }
+        self.session
+            .log_hash(&LogQuery {
+                text: Some(name.into()),
+                ..Default::default()
+            })
+            .map_err(|e| e.to_string())
+    }
+}
+
+#[derive(Clone)]
 struct RepoLog {
     root: LogRoot,
-    query: LogQuery,
     buffer: VecDeque<(i64, CommitSummary)>,
     offset: usize,
     exhausted: bool,
@@ -53,7 +102,7 @@ impl RepoLog {
         let mut page: Vec<CommitSummary> = self
             .root
             .session
-            .log_query(self.offset, page_size.saturating_add(1), &self.query)
+            .log_query(self.offset, page_size.saturating_add(1), &self.root.query)
             .map_err(|error| format!("{}: {error}", self.root.repo.display()))?;
         self.exhausted = page.len() <= page_size;
         page.truncate(page_size);
@@ -82,6 +131,7 @@ pub fn combined_log(
 }
 
 /// Each page follows the revisions that were current when the reader opened.
+#[derive(Clone)]
 pub struct CombinedLog {
     logs: Vec<RepoLog>,
     page_size: usize,
@@ -125,15 +175,16 @@ impl CombinedLog {
             }
             query.branches.sort_unstable();
             query.branches.dedup();
+            let exhausted = query.branches.is_empty();
             logs.push(RepoLog {
                 root: LogRoot {
                     repo: repo.clone(),
                     session,
                     head,
                     refs,
+                    query,
                 },
-                exhausted: query.branches.is_empty(),
-                query,
+                exhausted,
                 buffer: VecDeque::new(),
                 offset: 0,
             });
@@ -167,6 +218,66 @@ impl CombinedLog {
 
     pub fn roots(&self) -> impl Iterator<Item = &LogRoot> {
         self.logs.iter().map(|log| &log.root)
+    }
+
+    /// Search a copy of the reader. Keep the existing cursor on a miss or cancellation.
+    pub fn seek(
+        &mut self,
+        order: &mut Vec<usize>,
+        target: &LogTarget,
+        preferred: Option<usize>,
+        related: bool,
+        cancel: &CancelToken,
+    ) -> Result<Option<(usize, String)>, String> {
+        check_cancel(Some(cancel))?;
+        let candidates = preferred
+            .into_iter()
+            .chain((0..self.logs.len()).filter(|&i| !related && Some(i) != preferred));
+        for slot in candidates {
+            check_cancel(Some(cancel))?;
+            let Some(log) = self.logs.get(slot) else { continue };
+            if log.root.query.branches.is_empty() {
+                continue;
+            }
+            let Some(oid) = log.root.resolve(target)? else { continue };
+            let position = log
+                .root
+                .session
+                .log_position_by_id(&log.root.query, &oid, matches!(target, LogTarget::ChildOf(_)), Some(cancel))
+                .map_err(|e| e.to_string())?;
+            let Some((local, hash)) = position else { continue };
+            let mut seen = 0;
+            for (index, &id) in order.iter().enumerate() {
+                if id == slot {
+                    if seen == local {
+                        return Ok(Some((index, hash)));
+                    }
+                    seen += 1;
+                }
+            }
+            let page_size = self.page_size;
+            self.page_size = page_size.max(1024);
+            while self.has_more() {
+                let rows = self.read_rows(100, Some(cancel))?;
+                let mut hit = None;
+                for (id, commit) in rows {
+                    if id == slot {
+                        if seen == local && commit.oid == hash {
+                            hit = Some(order.len());
+                        }
+                        seen += 1;
+                    }
+                    order.push(id);
+                }
+                if let Some(index) = hit {
+                    self.page_size = page_size;
+                    return Ok(Some((index, hash)));
+                }
+            }
+            self.page_size = page_size;
+            return Ok(None);
+        }
+        Ok(None)
     }
 
     pub fn read_rows(&mut self, limit: usize, cancel: Option<&CancelToken>) -> Result<Vec<(usize, CommitSummary)>, String> {
@@ -351,6 +462,56 @@ mod tests {
             ["new3", "new2", "new1", "new0", "old3", "old2", "old1", "old0"]
         );
         assert_eq!(combined_log(&repos, 1, 1, None).unwrap()[0].subject, "late");
+    }
+
+    #[test]
+    fn m5_jump_uses_frozen_refs_and_reopens_the_merged_window() {
+        let fixture = Fixture::new("jump");
+        let repos = [fixture.repo("first"), fixture.repo("second")];
+        for repo in &repos {
+            commit(repo, "shared", "2026-01-01T10:00:00Z");
+        }
+        let first = RepositorySession::open(&repos[0]).unwrap();
+        let shared = first.head_revision().unwrap().unwrap();
+        first.create_branch("old", Some("HEAD")).unwrap();
+        commit(&repos[1], "second", "2026-01-02T11:00:00Z");
+        commit(&repos[0], "first", "2026-01-02T12:00:00Z");
+        let query = LogQuery {
+            all_branches: true,
+            ..Default::default()
+        };
+        let mut log = CombinedLog::open_filtered(&repos, 1, &query, None).unwrap();
+        let mut order: Vec<_> = log.read_rows(1, None).unwrap().into_iter().map(|(i, _)| i).collect();
+        let token = CancelToken::new();
+        let name = |s: &str| LogTarget::Commit(s.into());
+        assert!(log.seek(&mut order, &name("old"), Some(1), true, &token).unwrap().is_none());
+        assert_eq!(order, [0]);
+        commit(&repos[0], "late", "2026-01-02T13:00:00Z");
+        assert_eq!(
+            log.seek(&mut order, &name("old"), Some(1), false, &token).unwrap(),
+            Some((2, shared.clone()))
+        );
+        assert_eq!(order, [0, 1, 0, 1]);
+        let prefix = shared[..8].to_uppercase();
+        assert_eq!(
+            log.seek(&mut order, &name(&prefix), Some(1), false, &token).unwrap(),
+            Some((3, shared.clone()))
+        );
+        assert_eq!(
+            log.seek(&mut order, &LogTarget::ChildOf(shared), Some(1), true, &token)
+                .unwrap()
+                .unwrap()
+                .0,
+            1
+        );
+        assert_eq!(log.seek(&mut order, &name("HEAD"), Some(0), false, &token).unwrap().unwrap().0, 0);
+        let roots: Vec<_> = log.roots().cloned().collect();
+        let page = LogRoot::window(&roots, &order, 1, 2).unwrap();
+        assert_eq!([page[0].subject.as_str(), page[1].subject.as_str()], ["second", "shared"]);
+        assert_eq!(LogRoot::window(&roots, &order, 0, 1).unwrap()[0].subject, "first");
+        assert!(LogRoot::window(&roots, &[9], 0, 1).is_err());
+        token.cancel();
+        assert!(log.seek(&mut order, &name("HEAD"), None, false, &token).is_err());
     }
 
     #[test]

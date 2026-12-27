@@ -56,7 +56,7 @@ impl Selection {
                     panel
                         .multi
                         .as_ref()
-                        .is_none_or(|h| h.view.at(*i).map(|r| &r.repo) == self.root.as_ref())
+                        .is_none_or(|h| h.view.at(panel.log_start + *i).map(|r| &r.repo) == self.root.as_ref())
                 })
                 .map(|(i, c)| (c.oid.as_str(), panel.log_start + i))
                 .collect();
@@ -65,7 +65,7 @@ impl Selection {
             active = self.active.as_deref().and_then(|oid| rows.get(oid).copied());
             anchor = self.anchor.as_deref().and_then(|oid| rows.get(oid).copied());
         }
-        if let Some((old, total, previous, previous_anchor)) = self.spanning {
+        if let Some((old, total, previous, previous_anchor)) = self.spanning.filter(|_| panel.multi.is_none()) {
             let delta = active
                 .zip(previous)
                 .map(|(now, before)| now as isize - before as isize)
@@ -127,11 +127,13 @@ pub(super) fn restore_scroll(table: &LogTable, panel: &GitPanel) {
                 .roots
                 .as_ref()
                 .zip(panel.multi.as_ref())
-                .map(|(a, b)| (a.indices.as_slice(), b.view.indices.as_slice())),
+                .map(|(a, b)| (&a.indices[start..], &b.view.indices[start..])),
             rows,
             -offset.y / height - start as f32,
             size.item.height / height,
         )
+    } else if panel.multi.is_some() {
+        0.0
     } else {
         panel.log_total as f32 - table.total as f32
     };

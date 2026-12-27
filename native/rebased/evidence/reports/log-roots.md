@@ -69,12 +69,41 @@ All checks passed and Git state stayed unchanged. The app suite passed 145 tests
 Formatting and the release build passed. The desktop shortcut targets the tested executable.
 SHA-256 `DD10CE42897D1DE59ED4B937C717A73E38F103990DFE5F7D656E6B1E6ED2DADD`.
 
-Refresh reads the previously loaded row count, with a minimum of 100.
-It restores selected commits by repository and object ID if they remain in those rows.
+Refresh reads the previously indexed row count, with a minimum of 100.
+It restores selected commits by repository and object ID within the refreshed page.
+
+## Jump across pages on Windows
+
+Open the search icon in the Log toolbar. Enter a hash, branch or tag. Escape cancels the search.
+The search tries the selected repository first, then the remaining repositories in filter order.
+Parent and child actions stay in the selected repository.
+The reader uses the existing filters and starting revisions. It checks the target ID again before changing the selection.
+
+The [navigation check](../samples/log-root-jump.json) uses the same Project fixture and three repositories with 704 commits each.
+Run both Windows checks after the build above. Use a different output directory for each run.
+
+```powershell
+python -B evidence/tools/probe_settings.py target/verify/release/rivet.exe target/log-navigation --repository-jump
+python -B evidence/tools/probe_settings.py target/verify/release/rivet.exe target/log-regression --repositories
+```
+
+1. Start with 100 rows. Enter `98A73B556260` to select [beacon at row 2,111](../screenshots/log-root-jump/deep.png).
+2. Enter `first-atlas` to select [the tag at row 2,112](../screenshots/log-root-jump/tag.png).
+3. Press Left to select [the child](../screenshots/log-root-jump/child.png) at row 2,109. Press Right to [return to its parent](../screenshots/log-root-jump/parent.png).
+4. [Refresh](../screenshots/log-root-jump/deep-refresh.png) and enter `main`. The [selected tip](../screenshots/log-root-jump/tip.png) belongs to atlas.
+5. Press Home, [End](../screenshots/log-root-jump/end.png) and [Home](../screenshots/log-root-jump/back-home.png). Check the selected rows, files and repository markers.
+
+Both checks passed at 192 DPI. All four repositories retained their HEAD and status.
+The repository suite passed 51 tests. The app suite passed 145 and skipped four external checks.
+Formatting and the release build passed. The desktop shortcut targets the tested executable.
+SHA-256 `004E8E9C8E5342C5A704D8B2C8683D884F93B4E4FD82CDADCB227013E59B71CE`.
+
+The table and selection each keep up to 2,000 summaries. The merged order stores one repository index per traversed row.
+The reader also buffers records per repository. Deep jumps can still traverse earlier pages. This check does not measure S7 memory or latency.
 
 ## Scope
 
 Roots come from the recent list, which holds up to ten entries.
 The combined view limits selection to one repository at a time. It disables history rewrites from combined rows.
-Jump searches loaded rows. Linked hosting actions remain local to the single-repository view.
+Linked hosting actions remain local to the single-repository view.
 Multi-root writes, S7 measurements and the paired Rebased comparison remain open.

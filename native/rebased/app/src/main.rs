@@ -1831,6 +1831,9 @@ impl GitPanel {
     /// Load the page that holds the global commit index when it is absent.
     fn ensure_loaded(&mut self, index: usize) -> bool {
         if index < self.log_start || index >= self.log_start.saturating_add(self.commits.len()) {
+            if self.multi.is_some() {
+                return self.load_combined_window(index);
+            }
             let start = page_start_for(index, COMMIT_LOG_PAGE);
             return self.load_log_page(start, self.log_total);
         }
@@ -1872,7 +1875,11 @@ impl GitPanel {
                 selected.next();
                 count += 1;
             }
-            match session.log_query(index, count, &self.log_query()) {
+            let result = match &self.multi {
+                Some(h) => rebased_core::multi_repo::LogRoot::window(&h.view.roots, &h.view.indices, index, count),
+                None => session.log_query(index, count, &self.log_query()).map_err(|e| e.to_string()),
+            };
+            match result {
                 Ok(commits) => batch.extend(commits),
                 Err(error) => {
                     self.error = Some(error.to_string());
@@ -3800,11 +3807,13 @@ impl RootView {
                 .commits
                 .iter()
                 .enumerate()
-                .find(|(i, commit)| self.git.same_log_root(*i) && commit.parents.iter().any(|oid| oid == &current))
+                .find(|(i, commit)| self.git.same_log_root(self.git.log_start + *i) && commit.parents.iter().any(|oid| oid == &current))
                 .map(|(_, commit)| commit.oid.clone())
         };
         let Some(target) = target else {
-            if !parent && self.git.log_start > 0 {
+            if !parent && self.git.multi.is_some() {
+                self.seek_combined(LogTarget::ChildOf(current), true, cx);
+            } else if !parent && self.git.log_start > 0 {
                 self.seek_log(LogTarget::ChildOf(current), cx);
             }
             return;
@@ -3814,11 +3823,13 @@ impl RootView {
             .commits
             .iter()
             .enumerate()
-            .find(|(i, commit)| self.git.same_log_root(*i) && commit.oid == target)
+            .find(|(i, commit)| self.git.same_log_root(self.git.log_start + *i) && commit.oid == target)
         {
             let global = self.git.log_start + index;
             self.select_commit(global, cx);
-        } else if parent && self.git.multi.is_none() {
+        } else if parent && self.git.multi.is_some() {
+            self.seek_combined(LogTarget::Commit(target), true, cx);
+        } else if parent {
             self.seek_log(LogTarget::Commit(target), cx);
         }
     }
@@ -3867,6 +3878,9 @@ impl RootView {
     }
 
     fn select_commit(&mut self, index: usize, cx: &mut Context<Self>) {
+        if self.git.multi.as_ref().is_some_and(multi::History::seeking) {
+            self.cancel_log_jump(cx);
+        }
         self.git.load_commit(index);
         self.git.log_anchor = self.git.selected;
         self.reveal_log_selection(cx);

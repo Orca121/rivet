@@ -9,8 +9,9 @@ from probe_workspace import click, key
 
 
 class Repositories:
-    def __init__(self, root, env, config):
+    def __init__(self, root, env, config, jump=False):
         self.env = env
+        self.jump = jump
         self.paths = []
         for i, name in enumerate(("atlas", "beacon", "canvas")):
             path = root / name
@@ -18,7 +19,7 @@ class Repositories:
             self.git(path, "init", "-b", "main")
             self.git(path, "config", "core.hooksPath", str(root / "no-hooks"))
             stream = []
-            for n in range(34):
+            for n in range(704 if jump else 34):
                 when = 1700050000 + (n * 3 + i) * 60
                 message = f"Update {name} sample {n + 1}"
                 content = f"{name} revision {n + 1}\n"
@@ -28,6 +29,9 @@ class Repositories:
             self.git(path, "fast-import", "--quiet", data="".join(stream).encode())
             self.git(path, "restore", "--source", "HEAD", "--staged", "--worktree", "--", f"{name}.txt")
             self.paths.append(path)
+        if jump:
+            self.old = self.git(self.paths[1], "rev-parse", "HEAD~703")
+            self.git(self.paths[0], "tag", "first-atlas", "HEAD~703")
         with config.open("a", encoding="utf-8") as file:
             for path in self.paths:
                 file.write(f"recent={path}\n")
@@ -51,7 +55,7 @@ class Repositories:
                 return im.crop(tuple(round(v * scale) for v in rect)).convert("RGB")
 
         def wait(name, condition):
-            for _ in range(22):
+            for _ in range(45 if self.jump else 22):
                 time.sleep(0.6)
                 frame(name)
                 if condition(name):
@@ -80,7 +84,7 @@ class Repositories:
 
         def idle(name):
             area = (905, 90, 925, 108)
-            return pixels(name, area).tobytes() == pixels("other-root", area).tobytes()
+            return pixels(name, area).tobytes() == pixels("detail", area).tobytes()
 
         def last_page(name):
             return blue in pixels(name, (84, 772, 88, 822)).getdata()
@@ -105,6 +109,46 @@ class Repositories:
         wait("combined", opened)
         click(hwnd, 355, 130)
         wait("detail", has_file)
+        if self.jump:
+            def jump(text):
+                click(hwnd, 979, 99)
+                for char in text:
+                    user.PostMessageW(hwnd, 0x102, ord(char), 1)
+                time.sleep(0.35)
+                key(hwnd, 0x0D)
+
+            def row_color(name, y):
+                return pixels(name, (580, y, 581, y + 1)).getpixel((0, 0))
+
+            selected = row_color("detail", 130)
+
+            def at(name, y, color):
+                return row_color(name, y) == selected and marker(name, color) and has_file(name)
+
+            jump(self.old[:12].upper())
+            wait("deep", lambda name: last_page(name) and at(name, 756, green))
+            jump("first-atlas")
+            wait("tag", lambda name: last_page(name) and at(name, 782, brown))
+            key(hwnd, 0x25)
+            wait("child", lambda name: at(name, 704, brown))
+            key(hwnd, 0x27)
+            wait("parent", lambda name: at(name, 782, brown))
+            refresh()
+            wait("deep-refresh", lambda name: idle(name) and last_page(name) and at(name, 782, brown))
+            jump("main")
+            wait("tip", lambda name: stripes(name) == [brown, purple, green] and at(name, 130, brown))
+            key(hwnd, 0x24)
+            wait("home", lambda name: opened(name) and at(name, 130, purple))
+            key(hwnd, 0x23)
+            wait("end", lambda name: last_page(name) and row_color(name, 808) == selected and marker(name, blue))
+            key(hwnd, 0x24)
+            wait("back-home", lambda name: opened(name) and at(name, 130, purple))
+            if self.state() != self.before or self.git(self.paths[0], "rev-parse", "first-atlas") != self.git(self.paths[0], "rev-parse", "HEAD~703"):
+                raise RuntimeError("Navigation changed a repository")
+            report.update(roots=4, commits=2113, extra_heads=[head for head, _ in self.before],
+                          prefix=self.old[:12].upper(), hash_row=2111, tag_row=2112, child_row=2109,
+                          parent_row=2112, refresh_row=2112, main_in_selected_root=3, home_end_home=True)
+            return
         click(hwnd, 85, 130)
         wait("names", lambda name: pixels(name, (178, 125, 181, 134)).getpixel((0, 0)) == purple)
         click(hwnd, 355, 156)

@@ -13,7 +13,7 @@ impl LogTable {
     pub(super) fn signature_key(&self, index: usize) -> String {
         let id = &self.commits[index].oid;
         match &self.roots {
-            Some(roots) => format!("{}/{id}", roots.indices[index]),
+            Some(roots) => format!("{}/{id}", roots.indices[self.log_start + index]),
             None => id.clone(),
         }
     }
@@ -42,7 +42,7 @@ impl LogTable {
                     .filter(|&i| i < table.commits.len() && !table.signatures.values.contains_key(&table.signature_key(i)))
                     .take(64)
                 {
-                    let slot = table.roots.as_ref().map_or(0, |r| r.indices[index]);
+                    let slot = table.roots.as_ref().map_or(0, |r| r.indices[table.log_start + index]);
                     groups
                         .entry(slot)
                         .or_default()

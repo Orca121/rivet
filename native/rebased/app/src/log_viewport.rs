@@ -39,6 +39,7 @@ impl LogTable {
         let Some(session) = self.session.clone() else { return };
         let revision = self.revision;
         let query = self.query.clone();
+        let roots = self.roots.clone();
         self.loading = true;
         cx.spawn(async move |this, cx| loop {
             cx.background_executor().timer(std::time::Duration::from_millis(40)).await;
@@ -54,9 +55,15 @@ impl LogTable {
             };
             let session = session.clone();
             let query = query.clone();
+            let roots = roots.clone();
             let result = cx
                 .background_executor()
-                .spawn(async move { load_page(&session, &query, start) })
+                .spawn(async move {
+                    match roots {
+                        Some(view) => view.page(start),
+                        None => load_page(&session, &query, start).map_err(|e| e.to_string()),
+                    }
+                })
                 .await;
             let again = this.update(cx, |state, cx| {
                 let table = state;

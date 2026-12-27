@@ -27,7 +27,7 @@ pub(super) struct LogUi {
     branches: Entity<InputState>,
     jump: Entity<InputState>,
     jump_open: bool,
-    jump_status: Option<&'static str>,
+    pub(super) jump_status: Option<&'static str>,
     jump_task: Option<gpui::Task<()>>,
     _subscriptions: Vec<Subscription>,
     branch_search: String,
@@ -191,6 +191,12 @@ impl RootView {
             });
         }
         let ui = self.log_ui.as_mut().unwrap();
+        if ui.jump_status == Some(tr("log.finding"))
+            && ui.jump_task.is_none()
+            && !self.git.multi.as_ref().is_some_and(multi::History::seeking)
+        {
+            ui.jump_status = None;
+        }
         let root = self.git.selected_root().map_or(&self.git.repo_path, |r| &r.repo);
         let oid = self.git.detail.as_ref().map(|d| (root.clone(), d.summary.oid.clone()));
         if ui.selected != oid {
@@ -223,6 +229,9 @@ impl RootView {
     }
 
     pub(super) fn cancel_log_jump(&mut self, cx: &mut Context<Self>) -> bool {
+        if let Some(history) = &mut self.git.multi {
+            history.cancel_jump();
+        }
         let Some(ui) = self.log_ui.as_mut() else { return false };
         let visible = ui.jump_open || ui.jump_status.is_some();
         ui.jump_open = false;
@@ -254,28 +263,8 @@ impl RootView {
     }
 
     pub(super) fn seek_log(&mut self, target: LogTarget, cx: &mut Context<Self>) {
-        if let Some(history) = &self.git.multi {
-            let index = self.git.commits.iter().enumerate().find_map(|(i, row)| {
-                let matches = match &target {
-                    LogTarget::ChildOf(id) => self.git.same_log_root(i) && row.parents.contains(id),
-                    LogTarget::Commit(id) => {
-                        row.oid.starts_with(id)
-                            || history
-                                .view
-                                .at(i)
-                                .is_some_and(|r| r.refs.iter().any(|v| v.oid == row.oid && (&v.name == id || &v.refname == id)))
-                    }
-                };
-                matches.then_some(i)
-            });
-            if let Some(ui) = &mut self.log_ui {
-                ui.jump_open = false;
-                ui.jump_status = index.is_none().then(|| tr("log.missing"));
-            }
-            if let Some(index) = index {
-                self.select_commit(index, cx);
-            }
-            cx.notify();
+        if self.git.multi.is_some() {
+            self.seek_combined(target, false, cx);
             return;
         }
         let Some(session) = self.git.session.clone() else { return };

@@ -637,7 +637,7 @@ impl RepositorySession {
         parse_log(&String::from_utf8_lossy(&output))
     }
 
-    fn log_hash(&self, query: &LogQuery) -> Result<Option<String>, RepoError> {
+    pub(crate) fn log_hash(&self, query: &LogQuery) -> Result<Option<String>, RepoError> {
         let Some(text) = query.text.as_deref() else {
             return Ok(None);
         };
@@ -745,11 +745,6 @@ impl RepositorySession {
 
     /// Return a global row and its object ID without retaining the entire log.
     pub fn log_position(&self, query: &LogQuery, target: LogTarget) -> Result<Option<(usize, String)>, RepoError> {
-        use std::io::{BufRead, BufReader, Read};
-        let starts = self.filtered_log_args(query)?;
-        if starts.is_empty() {
-            return Ok(None);
-        }
         let (oid, child) = match target {
             LogTarget::ChildOf(oid) => (oid, true),
             LogTarget::Commit(name) => {
@@ -775,6 +770,21 @@ impl RepositorySession {
                 (oid, false)
             }
         };
+        self.log_position_by_id(query, &oid, child, None)
+    }
+
+    pub(crate) fn log_position_by_id(
+        &self,
+        query: &LogQuery,
+        oid: &str,
+        child: bool,
+        cancel: Option<&crate::cancel::CancelToken>,
+    ) -> Result<Option<(usize, String)>, RepoError> {
+        use std::io::{BufRead, BufReader, Read};
+        let starts = self.filtered_log_args(query)?;
+        if starts.is_empty() {
+            return Ok(None);
+        }
         let mut process = crate::process::git_command()
             .arg("-C")
             .arg(&self.path)
@@ -794,6 +804,10 @@ impl RepositorySession {
         let mut line = String::new();
         let mut row = 0;
         let found = loop {
+            if cancel.is_some_and(|token| token.is_cancelled()) {
+                let _ = process.kill();
+                break Err(RepoError::Spawn("log search cancelled".into()));
+            }
             line.clear();
             match reader.read_line(&mut line) {
                 Ok(0) => break Ok(None),

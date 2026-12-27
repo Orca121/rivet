@@ -204,9 +204,10 @@ def exercise(exe, out, root, mode):
         reset_git("add", "--", "docs/notes.md")
         saved_files = {p: (repo / p).read_bytes() for p in ("README.md", "docs/notes.md", "src/main.rs", "binary.dat", "src/local.txt")}
     rebase_modes = ("--rebase", "--rebase-conflict", "--rebase-successive", "--reword")
-    if mode == "--repositories":
+    repositories = mode in ("--repositories", "--repository-jump")
+    if repositories:
         from probe_multi import Repositories
-        roots = Repositories(root, env, config)
+        roots = Repositories(root, env, config, mode == "--repository-jump")
     if mode in rebase_modes:
         from probe_rebase import RebaseFixture
         rebase = RebaseFixture(repo, env, head, mode)
@@ -225,10 +226,10 @@ def exercise(exe, out, root, mode):
     def settings():
         return dict(line.split("=", 1) for line in config.read_text(encoding="utf-8").splitlines() if "=" in line)
 
-    runs = 1 if mode in ("--layout", "--font-scroll", "--git-update", "--patch", "--rollback", "--git-files", "--rebase", "--reword", "--repositories") else 2
+    runs = 1 if repositories or mode in ("--layout", "--font-scroll", "--git-update", "--patch", "--rollback", "--git-files", "--rebase", "--reword") else 2
     for iteration in range(6 if mode == "--panes" else runs):
         app_env = env
-        if mode == "--repositories":
+        if repositories:
             app_env = dict(env, REBASED_START="repositories")
         if mode in rebase_modes:
             app_env = dict(env, REBASED_START="log")
@@ -1751,7 +1752,7 @@ def exercise(exe, out, root, mode):
             if mode in rebase_modes:
                 rebase.exercise(out, hwnd, scale, frame, state, report, iteration)
                 continue
-            if mode == "--repositories":
+            if repositories:
                 roots.exercise(out, hwnd, scale, frame, report)
                 continue
 

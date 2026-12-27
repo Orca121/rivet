@@ -428,9 +428,8 @@ impl Render for LogTable {
                         })
                         .detach();
                     }
-                } else {
-                    this.request_viewport(range.clone(), cx);
                 }
+                this.request_viewport(range.clone(), cx);
                 this.request_signatures(range.clone(), cx);
                 let first = range.start;
                 range.map(|index| this.row(index, first, cx)).collect()
@@ -494,6 +493,7 @@ impl RootView {
             let page = table.read(cx);
             if page.revision == self.git.log_revision
                 && page.head_oid == head
+                && page.more == self.git.multi.as_ref().is_some_and(multi::History::more)
                 && (self.git.multi.is_some() || std::sync::Arc::ptr_eq(&self.git.log_refs, &page.refs))
             {
                 if page.selected != self.git.selected_commits || page.focused != focused || page.display != display {
