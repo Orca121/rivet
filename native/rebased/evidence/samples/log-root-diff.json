@@ -1,0 +1,25 @@
+{
+  "head": "d7c0638a563e6d723aad1cdb356ddfe6956700fc",
+  "dpi": 192,
+  "client": [
+    2880,
+    1704
+  ],
+  "roots": 4,
+  "extra_heads": [
+    "f17452da88bf58b6c63a6e6c0712a30c22d85e5f",
+    "cf29619f89a5fd6a3b30482f8eb6bb2c513cf877",
+    "df9c02ff799ddc2b15afe7a87b6ae0ce3da4fa4e"
+  ],
+  "distinct_files": true,
+  "names_toggled": true,
+  "root_detail_marker": true,
+  "refreshed_selection": true,
+  "opened_diff": true,
+  "returned_to_log": true,
+  "loaded_oldest": true,
+  "late_selection_preserved": true,
+  "filtered": true,
+  "restored_single": true,
+  "unchanged": true
+}

@@ -71,6 +71,20 @@ class Repositories:
         def has_file(name):
             return sum(n for n, (r, g, b) in file(name).getcolors(100000) if b > 150 and b > r + 35) > 16 * scale**2
 
+        def marker(name, color):
+            return color in pixels(name, (1002, 620, 1050, 801)).getdata()
+
+        def refresh():
+            click(hwnd, 915, 99)
+            user.PostMessageW(hwnd, 0x200, 0, round(668 * scale) | (round(99 * scale) << 16))
+
+        def idle(name):
+            area = (905, 90, 925, 108)
+            return pixels(name, area).tobytes() == pixels("other-root", area).tobytes()
+
+        def last_page(name):
+            return blue in pixels(name, (84, 772, 88, 822)).getdata()
+
         def paths(name):
             click(hwnd, 497, 99)
             frame(name)
@@ -95,12 +109,31 @@ class Repositories:
         wait("names", lambda name: pixels(name, (178, 125, 181, 134)).getpixel((0, 0)) == purple)
         click(hwnd, 355, 156)
         wait("other-root", lambda name: has_file(name) and file(name).tobytes() != file("detail").tobytes())
+        if not marker("other-root", green) or not marker("detail", purple):
+            raise RuntimeError("Details do not identify the selected repository")
+        refresh()
+        wait("refreshed", lambda name: idle(name) and opened(name) and has_file(name) and marker(name, green))
+        if file("refreshed").tobytes() != file("other-root").tobytes():
+            raise RuntimeError("Refresh changed the selected file")
+        click(hwnd, 1094, 154, twice=True)
+        time.sleep(1)
+        frame("diff")
+        if opened("diff"):
+            raise RuntimeError("File double click did not open Diff")
+        key(hwnd, 0x1B)
+        wait("returned", lambda name: opened(name) and has_file(name) and marker(name, green))
         click(hwnd, 85, 130)
         scroll(-38)
         frame("scrolled")
         time.sleep(1.6)
         scroll(-18)
-        wait("last", lambda name: blue in pixels(name, (84, 772, 88, 822)).getdata())
+        wait("last", last_page)
+        click(hwnd, 355, 782)
+        wait("late", lambda name: has_file(name) and marker(name, brown))
+        refresh()
+        wait("late-refresh", lambda name: idle(name) and last_page(name) and marker(name, brown))
+        if file("late-refresh").tobytes() != file("late").tobytes():
+            raise RuntimeError("Refresh lost the selection past the first page")
         paths("selected-roots")
         click(hwnd, 553, 197)
         wait("filtered", lambda name: stripes(name) == [purple, brown, purple])
@@ -110,4 +143,6 @@ class Repositories:
         if self.state() != self.before:
             raise RuntimeError("Reading history changed a repository")
         report.update(roots=len(self.paths) + 1, extra_heads=[head for head, _ in self.before],
-                      distinct_files=True, names_toggled=True, loaded_oldest=True, filtered=True, restored_single=True)
+                      distinct_files=True, names_toggled=True, root_detail_marker=True,
+                      refreshed_selection=True, opened_diff=True, returned_to_log=True, loaded_oldest=True,
+                      late_selection_preserved=True, filtered=True, restored_single=True)

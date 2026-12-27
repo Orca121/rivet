@@ -115,6 +115,11 @@ impl GitPanel {
         self.multi.as_ref()?.view.at(self.selected?)
     }
 
+    pub(super) fn selected_root_name(&self) -> Option<&str> {
+        let view = &self.multi.as_ref()?.view;
+        view.labels.get(*view.indices.get(self.selected?)?).map(String::as_str)
+    }
+
     pub(super) fn log_choices(&self) -> Vec<&LogReference> {
         if let Some(h) = &self.multi {
             let mut seen = HashSet::new();
@@ -129,13 +134,26 @@ impl GitPanel {
         }
     }
 
-    pub(super) fn reset_combined_log(&mut self) {
+    pub(super) fn leave_combined_log(&mut self) {
+        if self.multi.take().is_some() {
+            self.clear_log_rows();
+        }
+    }
+
+    pub(super) fn reset_combined_log(&mut self, mode: LogLoad) {
         let Some(h) = &mut self.multi else { return };
         h.cancel();
         h.reader = None;
         h.problem = None;
-        h.view.indices.clear();
         h.pending = true;
+        if mode == LogLoad::Preserve && !self.commits.is_empty() {
+            return;
+        }
+        h.view.indices.clear();
+        self.clear_log_rows();
+    }
+
+    fn clear_log_rows(&mut self) {
         self.clear_commit_selection();
         self.log_start = 0;
         self.log_total = 0;
@@ -145,10 +163,13 @@ impl GitPanel {
         self.log_revision += 1;
     }
 
-    fn install_page(&mut self, reader: CombinedLog, rows: Vec<(usize, CommitSummary)>) {
+    fn install_page(&mut self, reader: CombinedLog, rows: Vec<(usize, CommitSummary)>, append: bool) {
+        let restore = (!append && !self.commits.is_empty()).then(|| log_refresh::Selection::capture(self));
         let Some(h) = &mut self.multi else { return };
         self.preserve_log_view = !self.commits.is_empty();
-        if !self.preserve_log_view {
+        if !append {
+            self.commits.clear();
+            h.view.indices.clear();
             h.view.roots = Arc::new(reader.roots().cloned().collect());
             h.view.labels = h
                 .paths
@@ -164,6 +185,9 @@ impl GitPanel {
         self.log_total = self.commits.len();
         self.graph_rows = h.view.graph(&self.commits);
         self.log_revision += 1;
+        if let Some(selection) = restore {
+            selection.restore(self);
+        }
     }
 }
 
@@ -258,6 +282,7 @@ impl RootView {
         window.focus(&self.focus_handle, cx);
         self.log_focused = true;
         let names = self.git.multi.as_ref().is_some_and(|h| h.view.names);
+        self.git.leave_combined_log();
         self.git.multi = if paths.as_slice() == std::slice::from_ref(&self.git.repo_path) {
             None
         } else {
@@ -292,6 +317,7 @@ impl RootView {
         h.loading = Some(token.clone());
         let reader = h.reader.take();
         let paths = h.paths.clone();
+        let limit = if more { PAGE } else { self.git.commits.len().max(PAGE) };
         let query = self.git.log_query();
         cx.spawn(async move |owner, cx| {
             let cancel = token.clone();
@@ -302,7 +328,7 @@ impl RootView {
                         Some(log) => log,
                         None => CombinedLog::open_filtered(&paths, 50, &query, Some(&cancel))?,
                     };
-                    let page = log.read_rows(PAGE, Some(&cancel))?;
+                    let page = log.read_rows(limit, Some(&cancel))?;
                     Ok::<_, String>((log, page))
                 })
                 .await;
@@ -313,7 +339,7 @@ impl RootView {
                 let Some(h) = &mut this.git.multi else { return };
                 h.loading = None;
                 match result {
-                    Ok((log, page)) => this.git.install_page(log, page),
+                    Ok((log, page)) => this.git.install_page(log, page, more),
                     Err(error) => {
                         h.problem = Some(error);
                         this.git.log_revision += 1;
@@ -340,7 +366,7 @@ mod tests {
         let mut h = History::default();
         h.loading = Some(token.clone());
         panel.multi = Some(h);
-        panel.reset_combined_log();
+        panel.reset_combined_log(LogLoad::Unselected);
         assert!(token.is_cancelled());
         assert!(panel.multi.as_ref().unwrap().pending);
     }
@@ -359,7 +385,7 @@ mod tests {
         let mut reader = CombinedLog::open_filtered(&h.paths, 2, &panel.log_query(), None).unwrap();
         panel.multi = Some(h);
         let rows = reader.read_rows(20, None).unwrap();
-        panel.install_page(reader, rows);
+        panel.install_page(reader, rows, false);
         assert_eq!(panel.commits.len(), 7);
         assert_eq!(panel.graph_rows.len(), 7);
         let i = panel.commits.iter().position(|c| c.subject == "Unique change").unwrap();
@@ -371,6 +397,18 @@ mod tests {
         assert!(panel.selected_commit_oid().is_none());
         assert!(!panel.one_log_root(&Rows::all(7)));
         assert_eq!(panel.repo_path, home);
+        assert_eq!(panel.selected_root_name(), other.file_name().unwrap().to_str());
+        panel.refresh_log(LogLoad::Preserve);
+        assert_eq!(panel.selected, Some(i));
+        let mut reader = CombinedLog::open_filtered(&[home.clone(), other.clone()], 2, &panel.log_query(), None).unwrap();
+        let rows = reader.read_rows(20, None).unwrap();
+        panel.install_page(reader, rows, false);
+        assert_eq!(panel.commits.len(), 7);
+        assert_eq!(panel.selected_root().unwrap().repo, other);
+        assert_eq!(panel.detail.as_ref().unwrap().summary.subject, "Unique change");
+        panel.leave_combined_log();
+        assert!(panel.commits.is_empty() && panel.detail.is_none() && panel.diff.is_empty());
+        assert!(panel.selected_commit_oid().is_none());
         std::fs::remove_dir_all(home).unwrap();
         std::fs::remove_dir_all(other).unwrap();
     }

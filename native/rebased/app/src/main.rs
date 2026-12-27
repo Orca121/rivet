@@ -1747,7 +1747,7 @@ impl GitPanel {
 
     fn refresh_log(&mut self, mode: LogLoad) {
         if self.multi.is_some() {
-            self.reset_combined_log();
+            self.reset_combined_log(mode);
             return;
         }
         let Some(session) = &self.session else {

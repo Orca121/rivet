@@ -42,7 +42,7 @@ pub(super) struct LogTable {
     pub(super) selected: Rows,
     pub(super) revision: u64,
     pub(super) commits: Vec<CommitSummary>,
-    roots: Option<multi::Roots>,
+    pub(super) roots: Option<multi::Roots>,
     colors: Vec<u32>,
     more: bool,
     pending_read: bool,
@@ -184,7 +184,7 @@ impl LogTable {
         )
     }
 
-    fn row(&self, global: usize, cx: &Context<Self>) -> AnyElement {
+    fn row(&self, global: usize, first: usize, cx: &Context<Self>) -> AnyElement {
         let Some(index) = global.checked_sub(self.log_start) else {
             return placeholder();
         };
@@ -232,7 +232,7 @@ impl LogTable {
                         .bg(rgb(self.colors[slot]))
                         .when(start, |s| s.rounded_t(px(2.)))
                         .when(end, |s| s.rounded_b(px(2.)))
-                        .when(roots.names && start, |s| {
+                        .when(roots.names && (start || global == first), |s| {
                             s.flex()
                                 .items_center()
                                 .justify_center()
@@ -432,7 +432,8 @@ impl Render for LogTable {
                     this.request_viewport(range.clone(), cx);
                 }
                 this.request_signatures(range.clone(), cx);
-                range.map(|index| this.row(index, cx)).collect()
+                let first = range.start;
+                range.map(|index| this.row(index, first, cx)).collect()
             }),
         )
         .track_scroll(&self.vertical_scroll_handle)
@@ -567,7 +568,7 @@ impl RootView {
         if let Some(table) = &self.log_table {
             table.update(cx, |old, cx| {
                 let preserve = self.git.preserve_log_view || old.revision == page.revision;
-                if preserve && self.git.multi.is_none() {
+                if preserve {
                     log_refresh::restore_scroll(old, &self.git);
                 }
                 page.vertical_scroll_handle = old.vertical_scroll_handle.clone();

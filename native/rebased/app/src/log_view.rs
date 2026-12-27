@@ -458,7 +458,7 @@ impl RootView {
     }
 
     fn clear_filters(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.git.multi = None;
+        self.git.leave_combined_log();
         self.git.clear_log_filter();
         if let Some(ui) = &self.log_ui {
             ui.text.update(cx, |s, cx| s.set_value("", window, cx));

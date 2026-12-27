@@ -258,7 +258,10 @@ impl RootView {
                 .get(self.git.diff_parent)
                 .map(|id| id[..id.len().min(8)].to_string())
                 .unwrap_or_else(|| tr("diff.root").to_owned());
-            let tip = format!("{}  {}", detail.summary.short_oid, detail.summary.subject);
+            let mut tip = format!("{}  {}", detail.summary.short_oid, detail.summary.subject);
+            if let Some(name) = self.git.selected_root_name() {
+                tip = format!("{name}  ·  {tip}");
+            }
             let label = |s: String| div().flex_1().min_w_0().truncate().px_3().child(s);
             let mut header = div()
                 .flex()

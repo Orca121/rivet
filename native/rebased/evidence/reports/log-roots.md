@@ -54,6 +54,24 @@ The repository suite passed 50 tests. The app suite passed 145 tests and skipped
 Formatting and the release build passed. The desktop shortcut targeted the tested executable.
 SHA-256 `7780C1ED32733E5BAD15D8507CE7BA19497B584821A4B274E08A6440E4E621A7`.
 
+## Refresh and Diff on Windows
+
+The [second run](../samples/log-root-diff.json) used the same four fixtures and commands with a new output directory.
+The detail pane now shows a color marker and repository name before the parent path.
+Hover over that row to see the full path.
+
+1. Select [beacon in row 2](../screenshots/log-root-diff/other-root.png). [Refresh](../screenshots/log-root-diff/refreshed.png) keeps the selected row, file and scroll position.
+2. Double-click `beacon.txt`. The [Diff header](../screenshots/log-root-diff/diff.png) identifies beacon. The two sides show revisions 33 and 34.
+3. Press Escape. The [Log](../screenshots/log-root-diff/returned.png) still shows the beacon commit and file.
+4. Scroll to the end. Select [atlas in row 102](../screenshots/log-root-diff/late.png) and [refresh again](../screenshots/log-root-diff/late-refresh.png). Row 103 stays visible.
+
+All checks passed and Git state stayed unchanged. The app suite passed 145 tests and skipped four external checks.
+Formatting and the release build passed. The desktop shortcut targets the tested executable.
+SHA-256 `DD10CE42897D1DE59ED4B937C717A73E38F103990DFE5F7D656E6B1E6ED2DADD`.
+
+Refresh reads the previously loaded row count, with a minimum of 100.
+It restores selected commits by repository and object ID if they remain in those rows.
+
 ## Scope
 
 Roots come from the recent list, which holds up to ten entries.

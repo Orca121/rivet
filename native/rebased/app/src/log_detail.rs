@@ -407,12 +407,29 @@ impl RootView {
             || self.git.branches.iter().any(|b| b.current && b.oid == hash),
             |r| r.head.as_ref() == Some(&hash),
         );
-        if let Some(root) = root {
+        if let (Some(root), Some(name)) = (root, self.git.selected_root_name()) {
+            let path = root.repo.display().to_string();
+            let color = multi::root_color(&self.settings.recent, &root.repo);
             body = body.child(
                 div()
-                    .truncate()
-                    .text_color(rgb(ui::secondary()))
-                    .child(root.repo.display().to_string()),
+                    .id("log-detail-root")
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .min_w_0()
+                    .child(div().w(px(5.)).h(px(16.)).rounded(px(2.)).flex_none().bg(rgb(color)))
+                    .child(div().max_w(gpui::relative(0.65)).flex_none().truncate().child(name.to_owned()))
+                    .when_some(root.repo.parent(), |el, parent| {
+                        el.child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_color(rgb(ui::secondary()))
+                                .child(parent.display().to_string()),
+                        )
+                    })
+                    .tooltip(move |window, cx| ui::row_tooltip(path.clone(), window, cx)),
             );
         }
         if head {

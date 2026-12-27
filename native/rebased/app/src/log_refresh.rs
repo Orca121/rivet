@@ -15,6 +15,7 @@ fn select(previous: &[usize], anchor: usize, target: usize, range: bool, toggle:
 
 #[derive(Default)]
 pub(super) struct Selection {
+    root: Option<std::path::PathBuf>,
     commits: Vec<String>,
     spanning: Option<(Rows, usize, Option<usize>, Option<usize>)>,
     active: Option<String>,
@@ -25,6 +26,7 @@ impl Selection {
     pub(super) fn capture(panel: &GitPanel) -> Self {
         let oid = |index: usize| panel.commits.get(index.checked_sub(panel.log_start)?).map(|c| c.oid.clone());
         Self {
+            root: panel.selected_root().map(|root| root.repo.clone()),
             commits: panel
                 .selected_commits
                 .in_page(panel.log_start, panel.commits.len())
@@ -50,6 +52,12 @@ impl Selection {
                 .commits
                 .iter()
                 .enumerate()
+                .filter(|(i, _)| {
+                    panel
+                        .multi
+                        .as_ref()
+                        .is_none_or(|h| h.view.at(*i).map(|r| &r.repo) == self.root.as_ref())
+                })
                 .map(|(i, c)| (c.oid.as_str(), panel.log_start + i))
                 .collect();
             indices.extend(self.commits.iter().filter_map(|oid| rows.get(oid.as_str()).copied()));
@@ -77,7 +85,7 @@ impl Selection {
                 return;
             }
         }
-        if indices.is_empty() && !panel.commits.is_empty() {
+        if indices.is_empty() && panel.multi.is_none() && !panel.commits.is_empty() {
             indices.push(panel.log_start);
         }
         panel.load_commit_set(&indices.iter().copied().collect());
@@ -115,6 +123,11 @@ pub(super) fn restore_scroll(table: &LogTable, panel: &GitPanel) {
         scroll_shift(
             old,
             &panel.commits,
+            table
+                .roots
+                .as_ref()
+                .zip(panel.multi.as_ref())
+                .map(|(a, b)| (a.indices.as_slice(), b.view.indices.as_slice())),
             rows,
             -offset.y / height - start as f32,
             size.item.height / height,
@@ -126,16 +139,25 @@ pub(super) fn restore_scroll(table: &LogTable, panel: &GitPanel) {
     scroll.base_handle.set_offset(offset);
 }
 
-fn scroll_shift(old: &[CommitSummary], new: &[CommitSummary], selected: impl Iterator<Item = usize>, top: f32, height: f32) -> f32 {
+fn scroll_shift(
+    old: &[CommitSummary],
+    new: &[CommitSummary],
+    roots: Option<(&[usize], &[usize])>,
+    selected: impl Iterator<Item = usize>,
+    top: f32,
+    height: f32,
+) -> f32 {
     if top < 1.0 || new.is_empty() {
         return 0.0;
     }
     let first = top.floor() as usize;
-    let selected: HashSet<_> = selected.filter_map(|row| new.get(row).map(|c| c.oid.as_str())).collect();
-    let visible_selection = (first..old.len().min((top + height).ceil() as usize)).find(|&row| selected.contains(old[row].oid.as_str()));
+    let before = |row: usize| (roots.map(|(a, _)| a[row]), old[row].oid.as_str());
+    let after = |row: usize| (roots.map(|(_, b)| b[row]), new[row].oid.as_str());
+    let selected: HashSet<_> = selected.filter(|&row| row < new.len()).map(after).collect();
+    let visible_selection = (first..old.len().min((top + height).ceil() as usize)).find(|&row| selected.contains(&before(row)));
     for row in visible_selection.into_iter().chain(std::iter::once(first)) {
-        if let Some(commit) = old.get(row) {
-            if let Some(next) = new.iter().position(|other| other.oid == commit.oid) {
+        if row < old.len() {
+            if let Some(next) = (0..new.len()).find(|&index| after(index) == before(row)) {
                 return next as f32 - row as f32;
             }
         }
@@ -324,8 +346,11 @@ mod tests {
         let old = &panel.commits;
         let mut new = old.clone();
         new.swap(1, 2);
-        assert_eq!(scroll_shift(old, &new, [1].into_iter(), 1.25, 2.0), -1.0);
-        assert_eq!(scroll_shift(old, &new, [0].into_iter(), 1.25, 2.0), 1.0);
-        assert_eq!(scroll_shift(old, &new, [1].into_iter(), 0.0, 3.0), 0.0);
+        assert_eq!(scroll_shift(old, &new, None, [1].into_iter(), 1.25, 2.0), -1.0);
+        assert_eq!(scroll_shift(old, &new, None, [0].into_iter(), 1.25, 2.0), 1.0);
+        assert_eq!(scroll_shift(old, &new, None, [1].into_iter(), 0.0, 3.0), 0.0);
+        let same = vec![old[0].clone(); 3];
+        let roots = Some(([0, 1, 2].as_slice(), [2, 0, 1].as_slice()));
+        assert_eq!(scroll_shift(&same, &same, roots, [2].into_iter(), 1.25, 2.0), 1.0);
     }
 }
