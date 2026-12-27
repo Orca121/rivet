@@ -32,7 +32,7 @@ impl Prompt {
 }
 
 impl RootView {
-    pub(super) fn can_reset(&self, oid: &str) -> bool {
+    pub(super) fn can_rewrite_from(&self, oid: &str) -> bool {
         self.git.session.is_some()
             && self.git.selected_commits.len() == 1
             && self.git.selected_commit_oid().as_deref() == Some(oid)
@@ -42,7 +42,7 @@ impl RootView {
     }
 
     fn reset_blocker(&self, oid: &str) -> Option<&'static str> {
-        if !self.can_reset(oid) {
+        if !self.can_rewrite_from(oid) {
             Some(tr("reset.changed"))
         } else if self.project.tabs().filter_map(|t| t.editor.as_ref()).any(|e| e.has_pending_edits()) {
             Some(tr("reset.dirty"))
@@ -52,7 +52,7 @@ impl RootView {
     }
 
     pub(super) fn begin_reset(&mut self, oid: &str, window: &mut Window, cx: &mut Context<Self>) {
-        if self.reset_prompt.is_some() || !self.can_reset(oid) {
+        if self.reset_prompt.is_some() || !self.can_rewrite_from(oid) {
             return;
         }
         let Some(target) = self.git.commits.iter().find(|c| c.oid == oid).cloned() else {

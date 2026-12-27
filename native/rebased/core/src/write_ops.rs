@@ -14,12 +14,14 @@ use crate::diff::{DiffHunk, DiffLine};
 mod conflict;
 mod files;
 mod patch;
+mod rebase;
 mod recovery;
 mod reset;
 mod rollback;
 pub use conflict::ConflictFile;
 pub use files::{FileAction, FileReview};
 pub use patch::PatchReview;
+pub use rebase::RebaseReview;
 pub use recovery::{AbortReview, OperationKind, PendingOperation};
 pub use reset::{ResetMode, ResetReview};
 pub use rollback::RollbackReview;
@@ -663,6 +665,11 @@ impl RebaseAction {
 /// the Git todo file. Reword and squash use `GIT_EDITOR=true`, so Git keeps its
 /// default message. A failure leaves the rebase state in place for recovery.
 pub fn interactive_rebase(repo: &Path, base: &str, steps: &[RebaseStep]) -> Result<RebaseOutcome, String> {
+    let oid = git_stdout(repo, &["rev-parse", "--verify", "--end-of-options", &format!("{base}^{{commit}}")])?;
+    apply_rebase(repo, Some(&oid), steps)
+}
+
+fn apply_rebase(repo: &Path, base: Option<&str>, steps: &[RebaseStep]) -> Result<RebaseOutcome, String> {
     if steps.is_empty() {
         return Err("rebase: the plan is empty".to_string());
     }
@@ -678,13 +685,31 @@ pub fn interactive_rebase(repo: &Path, base: &str, steps: &[RebaseStep]) -> Resu
         .map(|duration| duration.as_nanos())
         .unwrap_or(0);
     let path = std::env::temp_dir().join(format!("rebased_rebase_{}_{nanos}.todo", std::process::id()));
-    fs::write(&path, &todo).map_err(|error| format!("write {}: {error}", path.display()))?;
-    let editor = format!("cp \"{}\"", path.to_string_lossy().replace('\\', "/"));
+    {
+        use std::io::Write;
+        let mut file = fs::File::create_new(&path).map_err(|error| format!("write {}: {error}", path.display()))?;
+        if let Err(error) = file.write_all(todo.as_bytes()) {
+            drop(file);
+            let _ = fs::remove_file(&path);
+            return Err(error.to_string());
+        }
+    }
+    let plan = path.to_string_lossy().replace('\\', "/");
+    let base = base.unwrap_or("--root");
     let output = run_git_with_env(
         repo,
-        &["rebase", "-i", base],
         &[
-            ("GIT_SEQUENCE_EDITOR", editor.as_str()),
+            "rebase",
+            "-i",
+            "--no-autostash",
+            "--no-autosquash",
+            "--no-update-refs",
+            "--no-rebase-merges",
+            base,
+        ],
+        &[
+            ("GIT_SEQUENCE_EDITOR", "cp \"$RIVET_TODO\""),
+            ("RIVET_TODO", &plan),
             ("GIT_EDITOR", "true"),
             ("GIT_TERMINAL_PROMPT", "0"),
         ],
@@ -1507,6 +1532,7 @@ fn run_git_with_env(repo: &Path, args: &[&str], envs: &[(&str, &str)]) -> Result
 mod tests {
     mod files;
     mod patch;
+    mod rebase;
     mod recovery;
     mod reset;
     mod rollback;

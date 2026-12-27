@@ -1,0 +1,22 @@
+{
+  "head": "d7c0638a563e6d723aad1cdb356ddfe6956700fc",
+  "dpi": 192,
+  "client": [
+    2880,
+    1704
+  ],
+  "cancel_preserved_state": true,
+  "reviewed_before_write": true,
+  "range_size": 23,
+  "scrolled_to_end": true,
+  "loaded_earlier": true,
+  "late_edit_blocked": true,
+  "selected": "270a3673969dfc0108b789fa6df4629d9f6af3df",
+  "original_head": "a808f4d0bd08d901b15ded091da49067d8dfea8a",
+  "new_head": "dad78de25c90835628075e439901bf48913b0b79",
+  "dropped": 1,
+  "retained": 22,
+  "orig_head_verified": true,
+  "index_clean": true,
+  "untracked_unchanged": true
+}

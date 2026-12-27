@@ -1300,6 +1300,24 @@ pub struct LogReference {
 const LOG_DATE: &str = "--date=format-local:%Y/%m/%d %H:%M";
 const LOG_FORMAT: &str = "--format=%H%x00%h%x00%s%x00%an%x00%ae%x00%aI%x00%ad%x00%cd%x00%P";
 
+pub(crate) fn rebase_log(repo: &Path, head: &str, range: Option<&str>) -> Result<Vec<CommitSummary>, RepoError> {
+    let mut args = vec![
+        "log",
+        "-z",
+        LOG_DATE,
+        LOG_FORMAT,
+        "--no-show-signature",
+        "--first-parent",
+        "--reverse",
+    ];
+    if range.is_none() {
+        args.push("--max-count=20");
+    }
+    args.extend([range.unwrap_or(head), "--"]);
+    let output = run_git(repo, &args)?;
+    parse_log(&String::from_utf8_lossy(&output))
+}
+
 fn log_args(start: &str, skip: usize, limit: usize) -> Vec<String> {
     vec![
         "log".to_string(),

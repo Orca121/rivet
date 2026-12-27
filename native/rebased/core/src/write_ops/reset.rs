@@ -143,6 +143,10 @@ fn key(path: &[u8]) -> Result<std::borrow::Cow<'_, [u8]>, String> {
 }
 
 fn protect_untracked(repo: &Path, target: &str) -> Result<(), String> {
+    protect_paths(repo, "Reset", &["ls-tree", "-r", "--name-only", "-z", target])
+}
+
+pub(super) fn protect_paths(repo: &Path, operation: &str, args: &[&str]) -> Result<(), String> {
     let raw = paths(repo, &["ls-files", "--others", "-z"])?;
     let mut files = BTreeSet::new();
     let mut dirs = BTreeSet::new();
@@ -156,12 +160,12 @@ fn protect_untracked(repo: &Path, target: &str) -> Result<(), String> {
     if files.is_empty() {
         return Ok(());
     }
-    let tree = paths(repo, &["ls-tree", "-r", "--name-only", "-z", target])?;
+    let tree = paths(repo, args)?;
     for name in tree.split(|&c| c == 0).filter(|p| !p.is_empty()) {
         let path = key(name)?;
         if files.contains(&path) || dirs.contains(&path) || slashes(&path).any(|i| files.contains(&path[..i])) {
             return Err(format!(
-                "Reset could overwrite an untracked or ignored file at {}. Move it first.",
+                "{operation} could overwrite an untracked or ignored file at {}. Move it first.",
                 String::from_utf8_lossy(name)
             ));
         }

@@ -57,6 +57,7 @@ mod preview;
 mod project;
 mod project_editor;
 mod project_new;
+mod rebase;
 mod recovery;
 mod reset;
 mod search;
@@ -84,11 +85,11 @@ use gpui::{
 };
 use rebased_core::{
     blame_file, build_text_index, cherry_pick, clone_repository, combined_log, create_tag, default_path, delete_tag, diff_lines, init_repo,
-    interactive_rebase, layout_graph_lanes, list_remotes, list_tags, merge, paged_hunks, paged_rows, resolve_inside, resolve_repository,
-    revert_commit, shelf_apply, shelf_delete, shelf_list, shelf_save, stash_drop, stash_list, stash_pop, stash_push, BlameLine, Bookmarks,
-    BranchInfo, CombinedCommit, CommitDetail, CommitSummary, CredentialSshFacts, DiffLine, FileRevision, GraphRow, IntelliJHistory,
-    LargeFile, LocalHistory, LogQuery, MergeHunk, MergeResult, MergeStatus, RebaseAction, RebaseStep, RepositorySession, Resolution,
-    SampleFile, Settings, ShelfEntry, StashEntry, StatusEntry, TagInfo, ThemeMode, VirtualLog, WriteMergeResult, DEFAULT_LOG_LINES,
+    layout_graph_lanes, list_remotes, list_tags, merge, paged_hunks, paged_rows, resolve_inside, resolve_repository, revert_commit,
+    shelf_apply, shelf_delete, shelf_list, shelf_save, stash_drop, stash_list, stash_pop, stash_push, BlameLine, Bookmarks, BranchInfo,
+    CombinedCommit, CommitDetail, CommitSummary, CredentialSshFacts, DiffLine, FileRevision, GraphRow, IntelliJHistory, LargeFile,
+    LocalHistory, LogQuery, MergeHunk, MergeResult, MergeStatus, RepositorySession, Resolution, SampleFile, Settings, ShelfEntry,
+    StashEntry, StatusEntry, TagInfo, ThemeMode, VirtualLog, WriteMergeResult, DEFAULT_LOG_LINES,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -633,6 +634,7 @@ struct RootView {
     list_prompt: Option<changes::ListPrompt>,
     patch_prompt: Option<changes::PatchPrompt>,
     reset_prompt: Option<reset::Prompt>,
+    rebase_prompt: Option<rebase::Prompt>,
     rollback_prompt: Option<changes::RollbackPrompt>,
     file_prompt: Option<git_files::Prompt>,
     finder: search::Finder,
@@ -788,11 +790,6 @@ struct GitPanel {
     shelf_dir: PathBuf,
     shelf: Vec<ShelfEntry>,
     shelf_selected: Option<usize>,
-    rebase_commits: Vec<CommitSummary>,
-    rebase_actions: Vec<RebaseAction>,
-    rebase_base: Option<String>,
-    rebase_selected: Option<usize>,
-    rebase_note: Option<String>,
     project_files: Vec<String>,
     local_history: Option<LocalHistory>,
     intellij_history: Option<IntelliJHistory>,
@@ -896,11 +893,6 @@ impl GitPanel {
             shelf_dir: default_path().parent().unwrap_or(Path::new(".")).join("shelf"),
             shelf: Vec::new(),
             shelf_selected: None,
-            rebase_commits: Vec::new(),
-            rebase_actions: Vec::new(),
-            rebase_base: None,
-            rebase_selected: None,
-            rebase_note: None,
             project_files: Vec::new(),
             local_history: None,
             intellij_history: None,
@@ -1563,102 +1555,6 @@ impl GitPanel {
             }
             Err(error) => self.github_note = Some(format!("GitHub: {error}")),
         }
-    }
-
-    fn load_rebase(&mut self) {
-        let Some(session) = self.session.clone() else {
-            return;
-        };
-        match session.log(0, 20) {
-            Ok(mut commits) => {
-                commits.reverse();
-                self.rebase_base = commits
-                    .first()
-                    .and_then(|commit| session.commit_detail(&commit.oid).ok())
-                    .and_then(|detail| detail.parents.first().cloned());
-                self.rebase_actions = vec![RebaseAction::Pick; commits.len()];
-                self.rebase_selected = if commits.is_empty() { None } else { Some(commits.len() - 1) };
-                self.rebase_commits = commits;
-                self.rebase_note = None;
-            }
-            Err(error) => self.rebase_note = Some(format!("rebase: {error}")),
-        }
-    }
-
-    fn toggle_rebase_drop(&mut self) {
-        let Some(index) = self.rebase_selected else {
-            return;
-        };
-        if let Some(action) = self.rebase_actions.get_mut(index) {
-            *action = if *action == RebaseAction::Drop {
-                RebaseAction::Pick
-            } else {
-                RebaseAction::Drop
-            };
-        }
-    }
-
-    fn set_rebase_action(&mut self, action: RebaseAction) {
-        let Some(index) = self.rebase_selected else {
-            return;
-        };
-        if action != RebaseAction::Pick && index == 0 {
-            self.rebase_note = Some("rebase: the first commit cannot squash or fixup".to_string());
-            return;
-        }
-        if let Some(slot) = self.rebase_actions.get_mut(index) {
-            *slot = action;
-        }
-    }
-
-    fn move_rebase(&mut self, delta: isize) {
-        let Some(index) = self.rebase_selected else {
-            return;
-        };
-        let target = index as isize + delta;
-        if target < 0 || target >= self.rebase_commits.len() as isize {
-            return;
-        }
-        let target = target as usize;
-        self.rebase_commits.swap(index, target);
-        self.rebase_actions.swap(index, target);
-        self.rebase_selected = Some(target);
-    }
-
-    fn run_rebase(&mut self) {
-        if self.recovery.active() || self.remote_running {
-            return;
-        }
-        let Some(base) = self.rebase_base.clone() else {
-            self.rebase_note = Some("rebase: no parent commit".to_string());
-            return;
-        };
-        if self.rebase_commits.is_empty() {
-            return;
-        }
-        let steps: Vec<RebaseStep> = self
-            .rebase_commits
-            .iter()
-            .zip(self.rebase_actions.iter())
-            .map(|(commit, action)| RebaseStep {
-                action: *action,
-                oid: commit.oid.clone(),
-            })
-            .collect();
-        let note = match interactive_rebase(&self.repo_path, &base, &steps) {
-            Ok(outcome) => {
-                format!(
-                    "rebase: {} commit(s) applied, HEAD {}",
-                    outcome.applied,
-                    &outcome.head[..outcome.head.len().min(12)]
-                )
-            }
-            Err(error) => format!("rebase: {error}"),
-        };
-        self.refresh();
-        self.load_branches();
-        self.load_rebase();
-        self.rebase_note = Some(note);
     }
 
     fn snapshot_local(&mut self, label: &str) {
@@ -2619,6 +2515,7 @@ impl RootView {
             list_prompt: None,
             patch_prompt: None,
             reset_prompt: None,
+            rebase_prompt: None,
             rollback_prompt: None,
             file_prompt: None,
             finder: search::Finder::default(),
@@ -2845,6 +2742,10 @@ impl RootView {
             self.show_recovery(cx);
             return;
         }
+        if surface == Surface::Rebase {
+            self.begin_rebase(None, cx);
+            return;
+        }
         if surface == Surface::Search {
             self.open_search(search::Tab::All, cx);
             return;
@@ -2908,7 +2809,6 @@ impl RootView {
             Surface::Blame => self.git.load_blame(source_path),
             Surface::History => self.git.load_file_history(source_path),
             Surface::Shelf => self.git.load_shelf(),
-            Surface::Rebase => self.git.load_rebase(),
             Surface::Project => self.ensure_project(cx),
             Surface::LocalHistory => {
                 self.git.local_path = None;
@@ -2937,6 +2837,7 @@ impl RootView {
             || self.list_prompt.is_some()
             || self.patch_prompt.is_some()
             || self.reset_prompt.is_some()
+            || self.rebase_prompt.is_some()
             || self.rollback_prompt.is_some()
         {
             return;
@@ -3031,9 +2932,7 @@ impl RootView {
                     Surface::Stash => Surface::Blame,
                     Surface::Blame => Surface::History,
                     Surface::History => Surface::Shelf,
-                    Surface::Shelf => Surface::Rebase,
-                    Surface::Search => Surface::Rebase,
-                    Surface::Rebase => Surface::Project,
+                    Surface::Shelf | Surface::Search | Surface::Rebase => Surface::Project,
                     Surface::Project | Surface::ProjectFile => Surface::LocalHistory,
                     Surface::LocalHistory => Surface::Multi,
                     Surface::Multi => Surface::Bookmarks,
@@ -3296,35 +3195,6 @@ impl RootView {
                         self.git.delete_selected_shelf();
                     }
                 }
-                cx.notify();
-            }
-            "d" if self.surface == Surface::Rebase => {
-                self.git.toggle_rebase_drop();
-                cx.notify();
-            }
-            "f" if self.surface == Surface::Rebase => {
-                self.git.set_rebase_action(RebaseAction::Fixup);
-                cx.notify();
-            }
-            "s" if self.surface == Surface::Rebase => {
-                self.git.set_rebase_action(RebaseAction::Squash);
-                cx.notify();
-            }
-            "p" if self.surface == Surface::Rebase => {
-                self.git.set_rebase_action(RebaseAction::Pick);
-                cx.notify();
-            }
-            "[" if self.surface == Surface::Rebase => {
-                self.git.move_rebase(-1);
-                cx.notify();
-            }
-            "]" if self.surface == Surface::Rebase => {
-                self.git.move_rebase(1);
-                cx.notify();
-            }
-            "a" if self.surface == Surface::Rebase => {
-                self.git.run_rebase();
-                self.show_recovery(cx);
                 cx.notify();
             }
             "i" if self.surface == Surface::LocalHistory => self.toggle_history_import(cx),
@@ -3871,15 +3741,7 @@ impl RootView {
                 self.git.shelf_selected = Some((current + delta).clamp(0, self.git.shelf.len() as isize - 1) as usize);
                 cx.notify();
             }
-            Surface::Search => {}
-            Surface::Rebase => {
-                if self.git.rebase_commits.is_empty() {
-                    return;
-                }
-                let current = self.git.rebase_selected.unwrap_or(0) as isize;
-                self.git.rebase_selected = Some((current + delta).clamp(0, self.git.rebase_commits.len() as isize - 1) as usize);
-                cx.notify();
-            }
+            Surface::Search | Surface::Rebase => {}
             Surface::LocalHistory => {
                 if self.git.local_revisions.is_empty() {
                     return;
@@ -3990,14 +3852,7 @@ impl RootView {
                 self.git.shelf_selected = Some(if to_end { self.git.shelf.len() - 1 } else { 0 });
                 cx.notify();
             }
-            Surface::Search => {}
-            Surface::Rebase => {
-                if self.git.rebase_commits.is_empty() {
-                    return;
-                }
-                self.git.rebase_selected = Some(if to_end { self.git.rebase_commits.len() - 1 } else { 0 });
-                cx.notify();
-            }
+            Surface::Search | Surface::Rebase => {}
             Surface::LocalHistory => {
                 if self.git.local_revisions.is_empty() {
                     return;
@@ -4413,10 +4268,7 @@ impl RootView {
             Surface::Shelf => {
                 container = container.child(self.shelf_panel(cx));
             }
-            Surface::Search => {}
-            Surface::Rebase => {
-                container = container.child(self.rebase_panel(cx));
-            }
+            Surface::Search | Surface::Rebase => {}
             Surface::LocalHistory => {
                 container = container.child(self.local_history_panel(cx));
             }
@@ -4717,55 +4569,6 @@ impl RootView {
             })
             .child(list)
             .child(div().text_xs().child(self.git.last_write_note.clone().unwrap_or_default()))
-    }
-
-    fn rebase_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut list = div().flex().flex_col().gap_1();
-        if self.git.rebase_commits.is_empty() {
-            list = list.child(div().text_sm().text_color(rgb(ui::muted())).child("No commit to rebase."));
-        }
-        for (index, commit) in self.git.rebase_commits.iter().enumerate() {
-            let action = self.git.rebase_actions.get(index).copied().unwrap_or(RebaseAction::Pick);
-            let label = match action {
-                RebaseAction::Pick => "pick",
-                RebaseAction::Reword => "reword",
-                RebaseAction::Squash => "squash",
-                RebaseAction::Fixup => "fixup",
-                RebaseAction::Drop => "drop",
-            };
-            let selected = self.git.rebase_selected == Some(index);
-            list = list.child(
-                div()
-                    .id(index)
-                    .px_2()
-                    .py_1()
-                    .rounded_sm()
-                    .bg(if selected { rgb(ui::selection()) } else { rgb(ui::panel()) })
-                    .text_sm()
-                    .child(format!("{label:<7} {}  {}", commit.short_oid, commit.subject))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.git.rebase_selected = Some(index);
-                        cx.notify();
-                    })),
-            );
-        }
-        let base = self.git.rebase_base.clone().unwrap_or_else(|| "(root)".to_string());
-        div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(div().text_sm().child(format!(
-                "Interactive rebase — base {base} — {} commit(s), oldest first",
-                self.git.rebase_commits.len()
-            )))
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(rgb(ui::muted()))
-                    .child("Up/Down selects · d drop/pick · f fixup · s squash · p pick · [ ] move · a runs (rewrites history) · Esc back"),
-            )
-            .child(list)
-            .child(div().text_xs().child(self.git.rebase_note.clone().unwrap_or_default()))
     }
 
     fn local_history_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -5705,6 +5508,7 @@ impl Render for RootView {
         self.sync_patch_prompt(window, cx);
         self.sync_project_editor(window, cx);
         self.sync_search(window, cx);
+        self.sync_rebase_focus(window, cx);
         self.sync_welcome(window, cx);
         if self.frame_log.is_some() && !self.frame_started {
             self.frame_started = true;
@@ -5737,6 +5541,10 @@ impl Render for RootView {
                 }
                 if this.rollback_prompt.is_some() {
                     this.rollback_key(event, window, cx);
+                    return;
+                }
+                if this.rebase_prompt.is_some() {
+                    this.rebase_key(event, window, cx);
                     return;
                 }
                 if this.reset_prompt.is_some() {
@@ -5794,6 +5602,7 @@ impl Render for RootView {
             .when_some(self.list_prompt.as_ref(), |root, p| root.child(self.changelist_dialog(p, cx)))
             .when_some(self.patch_prompt.as_ref(), |root, p| root.child(self.patch_dialog(p, cx)))
             .when_some(self.reset_prompt.as_ref(), |root, p| root.child(self.reset_dialog(p, cx)))
+            .when_some(self.rebase_prompt.as_ref(), |root, p| root.child(self.rebase_dialog(p, cx)))
             .when_some(self.rollback_prompt.as_ref(), |root, p| root.child(self.rollback_dialog(p, cx)))
             .when_some(self.file_prompt.as_ref(), |root, p| root.child(self.file_action_dialog(p, cx)))
             .when(self.project.leave.is_some(), |root| root.child(self.unsaved_dialog(cx)))

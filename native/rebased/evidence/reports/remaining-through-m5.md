@@ -27,7 +27,7 @@ These rows still require behavioral checks and may need more implementation. Thi
 | POST-004 | [Search Everywhere](search-everywhere.md) and [index](../../core/src/text_index.rs) | Compare indexing on and off, refresh and cancellation. |
 | POST-005 | [History import](../../app/src/idea_import.rs) | Verify renamed paths, deleted children, retention and rollback across real stores. |
 | POST-006, 008 | [Stash and Shelf](../../core/src/write_ops.rs) | Compare conflicts, stale selections and recovery. |
-| POST-007 | [Interactive rebase](../../app/src/main.rs) | Verify ranges beyond the current 20-commit plan and conflict recovery. |
+| POST-007 | [Interactive rebase](interactive-rebase.md) | Check conflict recovery in the window. Complete message editing and compare merge behavior with Rebased. |
 | POST-009, 010 | [Blame and file history](../../app/src/main.rs) | Compare renames, selections and navigation. |
 | POST-011, 012, 013 | [Tags, cherry-pick and revert](m5-git-enhancements-2026-12-10.md) | Compare refs, worktree, index and UI after success or interruption. |
 | POST-014 | [Git Reset](git-reset.md) | Compare all four modes with Rebased. Check large trees and multi-root behavior. |

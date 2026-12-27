@@ -203,6 +203,9 @@ def exercise(exe, out, root, mode):
         (repo / "docs/notes.md").write_bytes(b"# Staged notes\n")
         reset_git("add", "--", "docs/notes.md")
         saved_files = {p: (repo / p).read_bytes() for p in ("README.md", "docs/notes.md", "src/main.rs", "binary.dat", "src/local.txt")}
+    if mode == "--rebase":
+        from probe_rebase import RebaseFixture
+        rebase = RebaseFixture(repo, env, head)
     if mode == "--rollback":
         source = repo / "src/main.rs"
         staged = subprocess.check_output(["git", "show", "HEAD:src/main.rs"], cwd=repo, env=env) + b"// staged\n"
@@ -218,9 +221,11 @@ def exercise(exe, out, root, mode):
     def settings():
         return dict(line.split("=", 1) for line in config.read_text(encoding="utf-8").splitlines() if "=" in line)
 
-    runs = 1 if mode in ("--layout", "--font-scroll", "--git-update", "--patch", "--rollback", "--git-files") else 2
+    runs = 1 if mode in ("--layout", "--font-scroll", "--git-update", "--patch", "--rollback", "--git-files", "--rebase") else 2
     for iteration in range(6 if mode == "--panes" else runs):
         app_env = env
+        if mode == "--rebase":
+            app_env = dict(env, REBASED_START="log")
         if mode in ("--patch", "--reset", "--rollback", "--git-files", "--commit-dialog"):
             app_env = dict(env, REBASED_START="log" if mode == "--reset" else "status")
         if mode == "--panes":
@@ -1737,6 +1742,10 @@ def exercise(exe, out, root, mode):
                     if saved.get(k) != "false":
                         raise RuntimeError(f"Did not save {k}")
                 continue
+            if mode == "--rebase":
+                rebase.exercise(out, hwnd, scale, frame, state, report)
+                continue
+
             if mode == "--commit-dialog":
                 from probe_commit_dialog import exercise_commit
                 exercise_commit(repo, env, out, hwnd, scale, iteration, frame, type_text, settings, state, report)
@@ -2291,7 +2300,9 @@ def exercise(exe, out, root, mode):
         if process.returncode:
             raise RuntimeError("Terminal window exited with an error")
     after = state()
-    if mode == "--commit-dialog":
+    if mode == "--rebase":
+        rebase.verify(report)
+    elif mode == "--commit-dialog":
         if before[0] == after[0] or before[1] == after[1]:
             raise RuntimeError("The commit did not advance HEAD and update the index")
         report.update(committed=True)
