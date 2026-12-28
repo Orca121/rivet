@@ -528,15 +528,16 @@ mod tests {
         let repo = TempDir::new();
         let path = Path::new("history.log");
         let full = repo.0.join(path);
-        let size = crate::SampleFile::write_10mb(&full).unwrap();
+        let mut data = "0123456789 abcdefgh\n".repeat(524_288);
+        data.push_str("最后一行\n");
+        fs::write(&full, &data).unwrap();
         let text = preview_for_tab(&repo.0, path).unwrap();
         let Preview::Text { file, truncated: false } = &text else {
             panic!()
         };
-        assert_eq!(file.byte_len(), size);
-        assert!(file
-            .line(file.line_count() - 1)
-            .starts_with(&format!("{:08} ", file.line_count() - 1)));
+        assert_eq!(file.byte_len(), data.len());
+        assert_eq!(file.line_count(), 524_289);
+        assert_eq!(file.line(file.line_count() - 1), "最后一行");
         assert!(Document::from_preview(&repo.0, path, &text).is_none());
         assert!(matches!(preview(&repo.0, path), Ok(Preview::Text { truncated: true, .. })));
         fs::File::options()

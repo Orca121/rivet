@@ -1421,7 +1421,6 @@ fn strip_trailing_newlines(text: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::diff::diff_lines;
     use crate::git_compat::{
         host_git_version, init_bare_repo, init_repo, list_remotes, list_submodules, specialty_available, submodule_status,
     };
@@ -2126,25 +2125,26 @@ mod tests {
         let new = raw_git(repo.path(), &["rev-parse", "HEAD"]);
         let parsed = RepoDiff::parse(&session.text_diff(&old, &new, None).unwrap()).unwrap();
 
-        let old_blob = raw_git(repo.path(), &["show", &format!("{old}:file.txt")]);
-        let new_blob = raw_git(repo.path(), &["show", &format!("{new}:file.txt")]);
-        let mut expected = diff_lines(&format!("{old_blob}\n"), &format!("{new_blob}\n"));
-        expected.retain(|line| !matches!(line, DiffLine::Context(text) if text.is_empty()));
-        let actual: Vec<DiffLine> = parsed
-            .diff_lines()
-            .into_iter()
-            .filter(|line| !matches!(line, DiffLine::Context(text) if text.is_empty()))
-            .collect();
-        assert_eq!(actual, expected);
-        assert_eq!(session.text_diff_lines(&old, &new, None).unwrap().len(), actual.len());
-        assert_eq!(parsed.lines.len(), 5, "three context lines, one removal and one addition");
-
-        let added = parsed.lines.iter().find(|line| line.new_line.is_none()).unwrap();
-        assert_eq!(added.text, "b");
-        assert_eq!(added.old_line, Some(2));
-        let removed = parsed.lines.iter().find(|line| line.old_line.is_none()).unwrap();
-        assert_eq!(removed.text, "B");
-        assert_eq!(removed.new_line, Some(2));
+        let expected = vec![
+            DiffLine::Context("a".into()),
+            DiffLine::Removed("b".into()),
+            DiffLine::Added("B".into()),
+            DiffLine::Context("c".into()),
+            DiffLine::Added("d".into()),
+        ];
+        assert_eq!(parsed.diff_lines(), expected);
+        assert_eq!(session.text_diff_lines(&old, &new, None).unwrap(), expected);
+        let numbers: Vec<_> = parsed.lines.iter().map(|row| (row.old_line, row.new_line)).collect();
+        assert_eq!(
+            numbers,
+            [
+                (Some(1), Some(1)),
+                (Some(2), None),
+                (None, Some(2)),
+                (Some(3), Some(3)),
+                (None, Some(4))
+            ]
+        );
     }
 
     #[test]

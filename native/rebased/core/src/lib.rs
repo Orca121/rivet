@@ -1,9 +1,4 @@
-//! Data models for the M0 GPUI kill-gate slice and the M1 read session.
-//!
-//! This crate has no UI dependency. It holds the four data models that the
-//! GPUI surfaces render: a virtual log, a large file view, a line diff and a
-//! three-way merge. It also holds a read-only Git repository session over the
-//! `git-cli` adapter.
+//! UI-independent repository, file and workspace models backed by the native Git CLI.
 
 pub mod bookmarks;
 pub mod cache;
@@ -22,7 +17,6 @@ pub mod language;
 pub mod local_history;
 pub mod locations;
 pub mod log;
-pub mod merge;
 pub mod multi_repo;
 pub mod paths;
 pub mod process;
@@ -39,8 +33,8 @@ pub use bookmarks::Bookmarks;
 pub use cache::{ByteCache, CacheStats};
 pub use cancel::{CancelToken, Cancelled};
 pub use commit_graph::CommitGraph;
-pub use diff::{diff_lines, paged_hunks, paged_rows, DiffHunk, DiffLine, DiffPage, RowPage};
-pub use file::{LargeFile, SampleFile};
+pub use diff::{paged_hunks, paged_rows, DiffHunk, DiffLine, DiffPage, RowPage};
+pub use file::LargeFile;
 pub use git_compat::{
     alternates_file, case_collisions, detect_alternates, detect_fsmonitor, detect_index, detect_lfs, detect_object_format,
     detect_partial_clone, detect_racy_index, detect_ref_format, detect_repo, detect_sparse_index, detect_untracked_cache, grafts_file,
@@ -55,7 +49,6 @@ pub use index::{IndexEntry, IndexExtension, IndexFile};
 pub use intellij_history::{IntelliJEntry, IntelliJHistory};
 pub use local_history::{FileRevision, HistorySnapshot, LocalHistory};
 pub use log::{VirtualLog, DEFAULT_LOG_LINES};
-pub use merge::{merge, MergeError, MergeHunk, MergeResult, Resolution};
 pub use multi_repo::{combined_log, CombinedCommit};
 pub use paths::resolve_inside;
 pub use query_index::{IndexRecord, IndexStats, QueryFilter, QueryIndex, QueryPage};
