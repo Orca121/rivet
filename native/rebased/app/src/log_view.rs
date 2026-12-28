@@ -34,7 +34,9 @@ pub(super) struct LogUi {
     closed_groups: HashSet<String>,
     pub(super) tree: bool,
     pub(super) files_open: bool,
-    pub(super) containing: Vec<String>,
+    pub(super) containing: Option<Result<Vec<String>, String>>,
+    pub(super) all_branches: bool,
+    refs_revision: u64,
     selected: Option<(PathBuf, String)>,
     containing_task: Option<gpui::Task<()>>,
 }
@@ -185,7 +187,9 @@ impl RootView {
                 tree: true,
                 files_open: true,
                 extents: Default::default(),
-                containing: Vec::new(),
+                containing: None,
+                all_branches: false,
+                refs_revision: 0,
                 selected: None,
                 containing_task: None,
             });
@@ -199,14 +203,20 @@ impl RootView {
         }
         let root = self.git.selected_root().map_or(&self.git.repo_path, |r| &r.repo);
         let oid = self.git.detail.as_ref().map(|d| (root.clone(), d.summary.oid.clone()));
-        if ui.selected != oid {
+        let changed = ui.selected != oid;
+        let revision = self.git.refs_revision;
+        if changed {
             ui.selected = oid.clone();
             self.detail_selected = None;
             self.diff_scroll.scroll_to_item_strict(0, ScrollStrategy::Top);
             self.detail_expanded.clear();
-            ui.containing.clear();
-            ui.containing_task = None;
             ui.files_open = true;
+            ui.all_branches = false;
+        }
+        if changed || ui.refs_revision != revision {
+            ui.refs_revision = revision;
+            ui.containing = None;
+            ui.containing_task = None;
             if let (Some(session), Some(oid)) = (self.git.selected.and_then(|i| self.git.log_session(i)), oid) {
                 ui.containing_task = Some(cx.spawn(async move |owner, cx| {
                     cx.background_executor().timer(std::time::Duration::from_millis(180)).await;
@@ -217,8 +227,8 @@ impl RootView {
                         .await;
                     let _ = owner.update(cx, |this, cx| {
                         if let Some(ui) = &mut this.log_ui {
-                            if ui.selected.as_ref() == Some(&oid) {
-                                ui.containing = result.unwrap_or_default();
+                            if ui.selected.as_ref() == Some(&oid) && ui.refs_revision == revision {
+                                ui.containing = Some(result.map_err(|e| e.to_string()));
                                 cx.notify();
                             }
                         }

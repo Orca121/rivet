@@ -1,0 +1,26 @@
+{
+  "head": "d7c0638a563e6d723aad1cdb356ddfe6956700fc",
+  "dpi": 192,
+  "client": [
+    2880,
+    1704
+  ],
+  "roots": 4,
+  "target_root": "beacon",
+  "before_refs": {
+    "refs/heads/main": "cf29619f89a5fd6a3b30482f8eb6bb2c513cf877"
+  },
+  "after_refs": {
+    "refs/heads/feature/review": "b2e922abf520c46e3763c001dfc33dd34b907586",
+    "refs/heads/main": "cf29619f89a5fd6a3b30482f8eb6bb2c513cf877",
+    "refs/heads/topic/checkout-from-history": "36b65a23e2e44eeb3036846f62eb1ff881cdf60b",
+    "refs/tags/v1-review": "b2e922abf520c46e3763c001dfc33dd34b907586"
+  },
+  "cancelled": true,
+  "duplicate_rejected": true,
+  "checkout_optional": true,
+  "other_roots_unchanged": true,
+  "checkout_file": "beacon revision 32",
+  "expanded_and_collapsed": true,
+  "workspace_unchanged": true
+}

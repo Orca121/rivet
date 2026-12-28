@@ -106,4 +106,5 @@ The reader also buffers records per repository. Deep jumps can still traverse ea
 Roots come from the recent list, which holds up to ten entries.
 The combined view limits selection to one repository at a time. It disables history rewrites from combined rows.
 Linked hosting actions remain local to the single-repository view.
-Multi-root writes, S7 measurements and the paired Rebased comparison remain open.
+[New Branch and New Tag](log-references.md) use the repository of the selected commit.
+Batch writes across roots, S7 measurements and the paired Rebased comparison remain open.

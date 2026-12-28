@@ -210,6 +210,7 @@ impl GitPanel {
         let Some(h) = &mut self.multi else { return };
         self.preserve_log_view = !self.commits.is_empty();
         if !append {
+            self.refs_revision += 1;
             self.commits = batch.commits;
             self.log_start = batch.start;
             h.view.indices = batch.indices;

@@ -43,7 +43,7 @@ class Repositories:
     def state(self):
         return [(self.git(p, "rev-parse", "HEAD"), self.git(p, "status", "--porcelain")) for p in self.paths]
 
-    def exercise(self, out, hwnd, scale, frame, report):
+    def exercise(self, out, hwnd, scale, frame, report, reference_repo=None):
         purple = (138, 98, 169)
         green = (69, 126, 82)
         brown = (150, 112, 68)
@@ -109,6 +109,9 @@ class Repositories:
         wait("combined", opened)
         click(hwnd, 355, 130)
         wait("detail", has_file)
+        if reference_repo:
+            self.references(reference_repo, hwnd, scale, frame, wait, pixels, idle, opened, marker, report)
+            return
         if self.jump:
             def jump(text):
                 click(hwnd, 979, 99)
@@ -190,3 +193,96 @@ class Repositories:
                       distinct_files=True, names_toggled=True, root_detail_marker=True,
                       refreshed_selection=True, opened_diff=True, returned_to_log=True, loaded_oldest=True,
                       late_selection_preserved=True, filtered=True, restored_single=True)
+
+    def references(self, repo, hwnd, scale, frame, wait, pixels, idle, opened, marker, report):
+        user = ctypes.windll.user32
+        beacon = self.paths[1]
+        green = (69, 126, 82)
+
+        def refs(path):
+            raw = self.git(path, "for-each-ref", "--format=%(refname) %(objectname)")
+            return dict(line.split(" ", 1) for line in raw.splitlines())
+
+        def open_dialog(name, text, tag=False, y=234):
+            point = round(552 * scale) | (round(y * scale) << 16)
+            for message, pressed in ((0x200, 0), (0x204, 2), (0x205, 0)):
+                user.PostMessageW(hwnd, message, pressed, point)
+            time.sleep(0.95)
+            frame(name + "-menu")
+            click(hwnd, 635, y + (236 if tag else 210))
+            time.sleep(1)
+            for char in text:
+                user.PostMessageW(hwnd, 0x102, ord(char), 1)
+            time.sleep(0.55)
+            frame(name)
+            if green not in pixels(name, (490, 345, 610, 450)).getdata():
+                raise RuntimeError("Wrong target in " + name)
+
+        def settled(name):
+            return opened(name) and idle(name) and marker(name, green)
+
+        def submit(name, reference, oid):
+            key(hwnd, 0x0D)
+            wait(name, lambda shot: settled(shot) and refs(beacon).get(reference) == oid)
+            time.sleep(1)
+            frame(name)
+
+        def link(name):
+            image = pixels(name, (1090, 757, 1395, 811))
+            points = [(i % image.width, i // image.width) for i, color in enumerate(image.getdata())
+                      if color == (56, 113, 225)]
+            if len(points) < 6:
+                return None
+            xs, ys = zip(*points)
+            return 1090 + (min(xs) + max(xs)) / (2 * scale), 757 + (min(ys) + max(ys)) / (2 * scale)
+
+        other = [repo, self.paths[0], self.paths[2]]
+        untouched = [refs(path) for path in other]
+        initial = refs(beacon)
+        target = self.git(beacon, "rev-parse", "HEAD~1")
+        earlier = self.git(beacon, "rev-parse", "HEAD~2")
+        open_dialog("cancel", "dont-create", tag=True)
+        key(hwnd, 0x1B)
+        wait("cancelled", settled)
+        if refs(beacon) != initial:
+            raise RuntimeError("Cancelled tag modified references")
+        open_dialog("branch", "feature/review")
+        click(hwnd, 505, 455)
+        frame("unchecked")
+        submit("branch-created", "refs/heads/feature/review", target)
+        if self.state() != self.before:
+            raise RuntimeError("Unchecked branch creation switched the worktree")
+        open_dialog("tag", "v1-review", tag=True)
+        submit("tag-created", "refs/tags/v1-review", target)
+        open_dialog("duplicate", "v1-review", tag=True, y=312)
+        key(hwnd, 0x0D)
+        frame("rejected")
+        if green not in pixels("rejected", (490, 345, 610, 450)).getdata():
+            raise RuntimeError("Duplicate tag was accepted")
+        key(hwnd, 0x1B)
+        wait("dismissed", settled)
+        checkout = "topic/checkout-from-history"
+        open_dialog("checkout", checkout, y=312)
+        submit("switched", "refs/heads/" + checkout, earlier)
+        wait("containing", link)
+        show = link("containing")
+        click(hwnd, *show)
+        wait("expanded", lambda shot: link(shot) and link(shot)[0] < show[0] - 30)
+        click(hwnd, *link("expanded"))
+        wait("collapsed", lambda shot: link(shot) and abs(link(shot)[0] - show[0]) < 3)
+        user.PostMessageW(hwnd, 0x200, 0, round(668 * scale) | (round(99 * scale) << 16))
+        wait("restored", lambda shot: pixels(shot, (1015, 758, 1395, 791)).tobytes()
+             == pixels("containing", (1015, 758, 1395, 791)).tobytes())
+        expected = {**initial, "refs/heads/feature/review": target, "refs/tags/v1-review": target,
+                    "refs/heads/" + checkout: earlier}
+        if refs(beacon) != expected or [refs(path) for path in other] != untouched:
+            raise RuntimeError("Unexpected ref updates")
+        after = self.before.copy()
+        after[1] = (earlier, "")
+        if self.state() != after or self.git(beacon, "branch", "--show-current") != checkout:
+            raise RuntimeError("Incorrect checkout state")
+        if (beacon / "beacon.txt").read_text().strip() != "beacon revision 32":
+            raise RuntimeError("The worktree does not match the selected commit")
+        report.update(roots=4, target_root="beacon", before_refs=initial, after_refs=refs(beacon),
+                      cancelled=True, duplicate_rejected=True, checkout_optional=True,
+                      other_roots_unchanged=True, checkout_file="beacon revision 32", expanded_and_collapsed=True)

@@ -302,6 +302,12 @@ impl LogTable {
         let owner = self.root.clone();
         let hash = commit.oid.clone();
         let subject = commit.subject.clone();
+        let repo = self
+            .roots
+            .as_ref()
+            .and_then(|r| r.at(global))
+            .map(|r| r.repo.clone())
+            .or_else(|| self.session.as_ref().map(|s| s.path().to_path_buf()));
         let author = commit.author_name.clone();
         row.when(self.display.columns[0], |row| {
             row.child(
@@ -361,6 +367,19 @@ impl LogTable {
             let first = hash.clone();
             let target = hash.clone();
             let allow_rewrite = owner.upgrade().is_some_and(|root| root.read(cx).can_rewrite_from(&target));
+            let reference = |kind: log_reference::Kind| {
+                let owner = owner.clone();
+                let repo = repo.clone();
+                let oid = hash.clone();
+                let enabled = owner
+                    .upgrade()
+                    .is_some_and(|root| repo.as_ref().is_some_and(|p| root.read(cx).can_create_ref(p, &oid)));
+                Item::new(kind.menu()).disabled(!enabled).on_click(move |_, window, cx| {
+                    if let Some(path) = &repo {
+                        let _ = owner.update(cx, |this, cx| this.begin_reference(kind, path, &oid, window, cx));
+                    }
+                })
+            };
             let hash = hash.clone();
             let message = subject.clone();
             let parent = owner.clone();
@@ -393,6 +412,9 @@ impl LogTable {
                         }
                     });
                 }))
+                .separator()
+                .item(reference(log_reference::Kind::Branch))
+                .item(reference(log_reference::Kind::Tag))
         })
         .into_any_element()
     }

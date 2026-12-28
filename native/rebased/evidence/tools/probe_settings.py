@@ -204,7 +204,7 @@ def exercise(exe, out, root, mode):
         reset_git("add", "--", "docs/notes.md")
         saved_files = {p: (repo / p).read_bytes() for p in ("README.md", "docs/notes.md", "src/main.rs", "binary.dat", "src/local.txt")}
     rebase_modes = ("--rebase", "--rebase-conflict", "--rebase-successive", "--reword")
-    repositories = mode in ("--repositories", "--repository-jump")
+    repositories = mode in ("--repositories", "--repository-jump", "--repository-refs")
     if repositories:
         from probe_multi import Repositories
         roots = Repositories(root, env, config, mode == "--repository-jump")
@@ -1753,7 +1753,7 @@ def exercise(exe, out, root, mode):
                 rebase.exercise(out, hwnd, scale, frame, state, report, iteration)
                 continue
             if repositories:
-                roots.exercise(out, hwnd, scale, frame, report)
+                roots.exercise(out, hwnd, scale, frame, report, repo if mode == "--repository-refs" else None)
                 continue
 
             if mode == "--commit-dialog":
@@ -2344,6 +2344,8 @@ def exercise(exe, out, root, mode):
         report["tracked_and_index_unchanged"] = True
     elif after != before:
         raise RuntimeError("Settings test changed the repository")
+    elif mode == "--repository-refs":
+        report["workspace_unchanged"] = True
     else:
         report["unchanged"] = True
     return report

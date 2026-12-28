@@ -36,7 +36,7 @@ These rows still require behavioral checks and may need more implementation. Thi
 | POST-017 | [Working tree rollback](worktree-rollback.md) | Compare selection, file scope, line endings and recovery with Rebased. |
 | POST-018 | [Git file actions](git-file-actions.md) | Check nested ignore rule precedence, multi-selection, links and menu behavior against Rebased. |
 | POST-019 | [Commit dialog and tool window](commit-dialog.md) | Compare keyboard focus, Diff navigation, amend, and push review with Rebased. |
-| POST-020 | [Multi-repository Git Log](log-roots.md) | Check multi-root actions, S7 memory use and worktree behavior. |
+| POST-020 | [Multi-repository Git Log](log-roots.md) and [branch and tag creation](log-references.md) | Check other write actions, S7 memory use and linked worktree behavior. |
 
 Other visible surfaces also need checks, including [accessibility](settings-vision.md), Project, Welcome, Bookmarks and viewers.
 The [baseline debt](../../../../docs/rust-migration/BASELINE_DEBT.md) distinguishes historical samples from pending comparisons.

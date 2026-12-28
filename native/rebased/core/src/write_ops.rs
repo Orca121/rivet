@@ -16,6 +16,7 @@ mod files;
 mod patch;
 mod rebase;
 mod recovery;
+mod reference;
 mod reset;
 mod rollback;
 pub use conflict::ConflictFile;
@@ -23,6 +24,7 @@ pub use files::{FileAction, FileReview};
 pub use patch::PatchReview;
 pub use rebase::RebaseReview;
 pub use recovery::{AbortReview, OperationKind, PendingOperation};
+pub use reference::{CreateRef, RefReview};
 pub use reset::{ResetMode, ResetReview};
 pub use rollback::RollbackReview;
 
@@ -1503,6 +1505,7 @@ mod tests {
     mod patch;
     mod rebase;
     mod recovery;
+    mod reference;
     mod reset;
     mod rollback;
     use super::*;

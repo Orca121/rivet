@@ -52,6 +52,7 @@ mod log_viewport;
 mod multi;
 use log_rows::LogTable;
 mod directory;
+mod log_reference;
 mod preferences;
 mod presentation;
 mod preview;
@@ -634,6 +635,7 @@ struct RootView {
     list_prompt: Option<changes::ListPrompt>,
     patch_prompt: Option<changes::PatchPrompt>,
     reset_prompt: Option<reset::Prompt>,
+    reference_prompt: Option<log_reference::Prompt>,
     rebase_prompt: Option<rebase::Prompt>,
     rollback_prompt: Option<changes::RollbackPrompt>,
     file_prompt: Option<git_files::Prompt>,
@@ -740,6 +742,7 @@ struct GitPanel {
     log_revision: u64,
     multi: Option<multi::History>,
     log_refs: std::sync::Arc<Vec<rebased_core::LogReference>>,
+    refs_revision: u64,
     preserve_log_view: bool,
     log_anchor: Option<usize>,
     selected: Option<usize>,
@@ -846,6 +849,7 @@ impl GitPanel {
             log_revision: 0,
             multi: None,
             log_refs: Default::default(),
+            refs_revision: 0,
             preserve_log_view: false,
             log_anchor: None,
             selected: None,
@@ -2294,6 +2298,9 @@ impl GitPanel {
         };
         if let Ok(refs) = session.log_references() {
             self.log_refs = std::sync::Arc::new(refs);
+            if self.multi.is_none() {
+                self.refs_revision += 1;
+            }
         }
         match session.branches() {
             Ok(branches) => {
@@ -2531,6 +2538,7 @@ impl RootView {
             list_prompt: None,
             patch_prompt: None,
             reset_prompt: None,
+            reference_prompt: None,
             rebase_prompt: None,
             rollback_prompt: None,
             file_prompt: None,
@@ -2849,6 +2857,7 @@ impl RootView {
             || self.list_prompt.is_some()
             || self.patch_prompt.is_some()
             || self.reset_prompt.is_some()
+            || self.reference_prompt.is_some()
             || self.rebase_prompt.is_some()
             || self.rollback_prompt.is_some()
         {
@@ -3459,7 +3468,7 @@ impl RootView {
 
     /// Open a repository path and remember it in the recent list.
     fn open_repository(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        if self.reset_prompt.is_some() || self.rollback_prompt.is_some() || self.file_prompt.is_some() {
+        if self.reset_prompt.is_some() || self.reference_prompt.is_some() || self.rollback_prompt.is_some() || self.file_prompt.is_some() {
             return;
         }
         self.list_prompt = None;
@@ -5385,6 +5394,7 @@ impl Render for RootView {
         self.sync_conflict_editor(window, cx);
         self.sync_preferences(os_dark, window, cx);
         self.sync_new_entry(window, cx);
+        self.sync_reference_focus(window, cx);
         self.sync_list_prompt(window, cx);
         self.sync_patch_prompt(window, cx);
         self.sync_project_editor(window, cx);
@@ -5416,6 +5426,10 @@ impl Render for RootView {
                 cx.notify();
             }))
             .capture_key_down(cx.listener(|this, event, window, cx| {
+                if this.reference_prompt.is_some() {
+                    this.reference_key(event, window, cx);
+                    return;
+                }
                 if this.file_prompt.is_some() {
                     this.file_action_key(event, window, cx);
                     return;
@@ -5483,6 +5497,7 @@ impl Render for RootView {
             .when_some(self.list_prompt.as_ref(), |root, p| root.child(self.changelist_dialog(p, cx)))
             .when_some(self.patch_prompt.as_ref(), |root, p| root.child(self.patch_dialog(p, cx)))
             .when_some(self.reset_prompt.as_ref(), |root, p| root.child(self.reset_dialog(p, cx)))
+            .when_some(self.reference_prompt.as_ref(), |root, p| root.child(self.reference_dialog(p, cx)))
             .when_some(self.rebase_prompt.as_ref(), |root, p| root.child(self.rebase_dialog(p, cx)))
             .when_some(self.rollback_prompt.as_ref(), |root, p| root.child(self.rollback_dialog(p, cx)))
             .when_some(self.file_prompt.as_ref(), |root, p| root.child(self.file_action_dialog(p, cx)))

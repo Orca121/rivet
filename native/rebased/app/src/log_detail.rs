@@ -454,7 +454,15 @@ impl RootView {
             );
         }
         body = body.child(labels);
-        let mut names = ui.containing.clone();
+        let mut names = match &ui.containing {
+            None => return body.child(tr("log.containing.loading")).into_any_element(),
+            Some(Err(error)) => {
+                return body
+                    .child(div().text_color(rgb(ui::palette().error)).child(error.clone()))
+                    .into_any_element()
+            }
+            Some(Ok(names)) => names.clone(),
+        };
         if head {
             if let Some(branch) = self.git.branches.iter().find(|b| b.current && root.is_none()) {
                 if let Some(index) = names.iter().position(|n| n == &branch.name) {
@@ -463,10 +471,52 @@ impl RootView {
             }
             names.insert(0, "HEAD".into());
         }
-        if !names.is_empty() {
-            let title = format!("{} {} {}", tr("in"), names.len(), tr("branches.lower"));
-            let list = names.join(", ");
-            body = body.child(div().child(format!("{title}  {list}")));
+        if names.is_empty() {
+            return body.child(tr("log.containing.empty")).into_any_element();
+        }
+        let title = if names.len() == 1 {
+            tr("log.containing.one").to_owned()
+        } else {
+            tr("log.containing.many").replace("{count}", &names.len().to_string())
+        };
+        let available = ui.extents.details.get() - 26.;
+        let font = cx.text_system().resolve_font(&gpui::font(ui::font()));
+        let measure = |c| f32::from(cx.text_system().layout_width(font, px(ui::body()), c));
+        let suffix = format!(" … {}", tr("log.containing.show"));
+        let remaining = available - title.chars().chain(suffix.chars()).map(measure).sum::<f32>();
+        let (text, overflow) = if ui.all_branches {
+            (title, true)
+        } else {
+            let (short, overflow) = short_names(&names, remaining, measure);
+            (format!("{title} {short}"), overflow)
+        };
+        let link = if ui.all_branches { tr("hide") } else { tr("log.containing.show") };
+        body = body.child(
+            div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .child(div().min_w_0().truncate().child(text))
+                .when(overflow, |row| {
+                    row.child(
+                        div()
+                            .id("toggle-containing-branches")
+                            .flex_none()
+                            .text_color(rgb(ui::accent()))
+                            .cursor_pointer()
+                            .hover(|s| s.underline())
+                            .child(link)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                if let Some(log) = &mut this.log_ui {
+                                    log.all_branches = !log.all_branches;
+                                    cx.notify();
+                                }
+                            })),
+                    )
+                }),
+        );
+        if ui.all_branches {
+            body = body.child(div().flex_none().child(names.join("\n")));
         }
         body.into_any_element()
     }
@@ -507,5 +557,35 @@ impl RootView {
                     .child(self.summary_text(ui, cx)),
             )
             .into_any_element()
+    }
+}
+
+fn short_names(names: &[String], mut available: f32, width: impl Fn(char) -> f32) -> (String, bool) {
+    let mut text = String::new();
+    for (i, name) in names.iter().enumerate() {
+        let separator = if i == 0 { "" } else { ", " };
+        for ch in separator.chars().chain(name.chars()) {
+            available -= width(ch);
+            if available <= 0. {
+                text.push('…');
+                return (text, true);
+            }
+            text.push(ch);
+        }
+    }
+    (text, false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::short_names;
+
+    #[test]
+    fn m5_containing_names_respect_the_remaining_width() {
+        let names = ["main".into(), "分支".into()];
+        let measure = |ch: char| if ch.is_ascii() { 1. } else { 2. };
+        assert_eq!(short_names(&names, 0., measure), ("…".into(), true));
+        assert_eq!(short_names(&names, 9., measure), ("main, 分…".into(), true));
+        assert_eq!(short_names(&names, 11., measure), ("main, 分支".into(), false));
     }
 }
