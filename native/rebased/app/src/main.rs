@@ -684,6 +684,7 @@ struct RootView {
     welcome: welcome::Welcome,
     input: Option<InputKind>,
     input_text: String,
+    m0_snapshot: Option<String>,
     frame_log: Option<PathBuf>,
     frame_started: bool,
     frame_samples: Vec<f64>,
@@ -2492,7 +2493,9 @@ impl RootView {
         if !welcome && resolved.is_none() && std::env::var_os("REBASED_FIXTURE").is_some() {
             resolved = create_fixture().ok();
         }
-        let surface = match std::env::var("REBASED_START").ok().as_deref() {
+        let start = std::env::var("REBASED_START").ok();
+        let surface = match start.as_deref() {
+            Some("m0") => Surface::Log,
             Some("project") => Surface::Project,
             Some("log") => Surface::CommitLog,
             Some("repositories") => Surface::CommitLog,
@@ -2591,6 +2594,7 @@ impl RootView {
             welcome: welcome::Welcome::default(),
             input: None,
             input_text: String::new(),
+            m0_snapshot: (start.as_deref() == Some("m0")).then(String::new),
             frame_log: std::env::var_os("REBASED_FRAME_LOG").map(PathBuf::from),
             frame_started: false,
             frame_samples: Vec::new(),
@@ -3538,6 +3542,40 @@ impl RootView {
         };
         self.git.switch_to_branch(&branch.name);
         cx.notify();
+    }
+
+    fn report_m0_view(&mut self, window: &Window) {
+        use std::io::Write;
+
+        let Some(previous) = &mut self.m0_snapshot else { return };
+        let sample = match self.surface {
+            Surface::Log => {
+                let layout = if self.log_layout == LogLayout::EditorArea {
+                    "editor"
+                } else {
+                    "tool"
+                };
+                format!("log-{layout} {}", self.log.len())
+            }
+            Surface::Editor => match &self.editor {
+                Some(file) => format!("editor {} {}", file.byte_len(), file.line_count()),
+                None => return,
+            },
+            Surface::Diff => format!("diff {}", self.diff.len()),
+            Surface::Merge if self.conflict_editor.is_some() => "merge".to_owned(),
+            _ => return,
+        };
+        let size = window.viewport_size();
+        let snapshot = format!(
+            "M0 {} {} {} {sample}",
+            f32::from(size.width),
+            f32::from(size.height),
+            window.scale_factor()
+        );
+        if *previous != snapshot {
+            let _ = writeln!(std::io::stderr(), "{snapshot}");
+            *previous = snapshot;
+        }
     }
 
     fn schedule_frame(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -5401,6 +5439,7 @@ impl Render for RootView {
         self.sync_search(window, cx);
         self.sync_rebase_focus(window, cx);
         self.sync_welcome(window, cx);
+        self.report_m0_view(window);
         if self.frame_log.is_some() && !self.frame_started {
             self.frame_started = true;
             self.schedule_frame(window, cx);

@@ -9,7 +9,7 @@ Neither count measures completed workflows.
 
 | Stage | Work to close |
 | --- | --- |
-| M0 | Repeat the Windows layout, large editor, Diff and Merge captures at 100% scale. Finish the [Windows review](../../../../docs/rust-migration/M0.md) and application process measurements. |
+| M0 | [Five Windows samples](m0-windows-views.md) passed at GPUI scale 1.0 through DPI virtualization. Review registration context and native display scaling. Memory and process checks are on hold. |
 | M1 | Check both Log placements, focus, scrolling, filters and read results against Rebased. [Divider checks](pane-restore.md) cover Rivet at one scale. |
 | M2 | Measure frame time, paging, refresh, large diffs and memory. The [million-row check](native-review-2026-12-13.md) verified selected rows only. |
 | M3 | Check signed operations, hooks, credentials, SSH and binary conflicts. Compare Git state and P7/P8. See [recovery](git-recovery.md). |
