@@ -5,7 +5,7 @@ use gpui::{
     AnyElement, ClipboardItem,
 };
 use project_editor::{FileEditor, Leave};
-use rebased_core::project::{preview, DirectoryCache, EntryKind, Preview, ProjectTree};
+use rebased_core::project::{preview_for_tab, DirectoryCache, EntryKind, Preview, ProjectTree};
 use std::collections::BTreeSet;
 use ui::{message as tr, metrics as m, ContextMenuExt};
 
@@ -52,6 +52,15 @@ pub(super) struct FileTab {
     pub(crate) pending: Option<rebased_core::project::Document>,
     line: usize,
     pub(super) jump: Option<usize>,
+}
+
+impl FileTab {
+    pub(super) fn reader_size(&self) -> Option<(usize, usize)> {
+        let Some(Ok(Preview::Text { file, truncated: false })) = &self.content else {
+            return None;
+        };
+        Some((file.byte_len(), file.line_count()))
+    }
 }
 
 pub(super) fn git_path(path: &Path) -> Option<String> {
@@ -290,7 +299,7 @@ impl RootView {
             let (data, document, image) = cx
                 .background_executor()
                 .spawn(async move {
-                    let mut data = preview(&repo, &path).map_err(|e| e.to_string());
+                    let mut data = preview_for_tab(&repo, &path).map_err(|e| e.to_string());
                     let image = match &mut data {
                         Ok(Preview::Image(raster)) => image_view::Decoded::read(raster, renderer),
                         _ => None,

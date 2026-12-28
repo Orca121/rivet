@@ -17,6 +17,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
 pub const PREVIEW_LIMIT: usize = 1024 * 1024;
+const READER_LIMIT: usize = 16 * PREVIEW_LIMIT;
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub enum EntryKind {
@@ -155,6 +156,15 @@ pub fn create_with_content(root: &Path, parent: &Path, name: &str, folder: bool,
 }
 
 pub fn preview(root: &Path, path: &Path) -> io::Result<Preview> {
+    read_preview(root, path, PREVIEW_LIMIT)
+}
+
+/// Explicit file opens can use the virtual reader above the editable document limit.
+pub fn preview_for_tab(root: &Path, path: &Path) -> io::Result<Preview> {
+    read_preview(root, path, READER_LIMIT)
+}
+
+fn read_preview(root: &Path, path: &Path, limit: usize) -> io::Result<Preview> {
     let (full, meta) = checked(root, path)?;
     match kind(&meta) {
         EntryKind::Link => return Ok(Preview::Link),
@@ -164,11 +174,14 @@ pub fn preview(root: &Path, path: &Path) -> io::Result<Preview> {
     let mut bytes = Vec::new();
     let mut input = fs::File::open(full)?;
     (&mut input).take(PREVIEW_LIMIT as u64 + 1).read_to_end(&mut bytes)?;
-    if let Some(image) = raster::complete(&mut bytes, input, meta.len())? {
+    if let Some(image) = raster::complete(&mut bytes, &mut input, meta.len())? {
         return Ok(Preview::Image(image));
     }
-    let truncated = bytes.len() > PREVIEW_LIMIT;
-    bytes.truncate(PREVIEW_LIMIT);
+    if limit > PREVIEW_LIMIT && meta.len() <= limit as u64 && bytes.len() > PREVIEW_LIMIT && !bytes.contains(&0) {
+        input.take((limit + 1 - bytes.len()) as u64).read_to_end(&mut bytes)?;
+    }
+    let truncated = bytes.len() > limit || meta.len() > limit as u64;
+    bytes.truncate(if truncated { PREVIEW_LIMIT } else { limit });
     if bytes.contains(&0) {
         return Ok(Preview::Binary { bytes: meta.len() });
     }
@@ -508,6 +521,34 @@ mod tests {
         let collapsed = ProjectTree::load(root, &expanded, refreshed.cache);
         assert_eq!(collapsed.rows.len(), 1);
         assert!(collapsed.cache.children.is_empty());
+    }
+
+    #[test]
+    fn m0_large_project_tab_reaches_the_last_line_without_enabling_save() {
+        let repo = TempDir::new();
+        let path = Path::new("history.log");
+        let full = repo.0.join(path);
+        let size = crate::SampleFile::write_10mb(&full).unwrap();
+        let text = preview_for_tab(&repo.0, path).unwrap();
+        let Preview::Text { file, truncated: false } = &text else {
+            panic!()
+        };
+        assert_eq!(file.byte_len(), size);
+        assert!(file
+            .line(file.line_count() - 1)
+            .starts_with(&format!("{:08} ", file.line_count() - 1)));
+        assert!(Document::from_preview(&repo.0, path, &text).is_none());
+        assert!(matches!(preview(&repo.0, path), Ok(Preview::Text { truncated: true, .. })));
+        fs::File::options()
+            .write(true)
+            .open(&full)
+            .unwrap()
+            .set_len(READER_LIMIT as u64 + 1)
+            .unwrap();
+        let Preview::Text { file, truncated: true } = preview_for_tab(&repo.0, path).unwrap() else {
+            panic!()
+        };
+        assert_eq!(file.byte_len(), PREVIEW_LIMIT);
     }
 
     #[test]

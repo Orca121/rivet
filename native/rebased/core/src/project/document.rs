@@ -34,6 +34,9 @@ impl Document {
         let Preview::Text { file, truncated: false } = preview else {
             return None;
         };
+        if file.byte_len() > PREVIEW_LIMIT {
+            return None;
+        }
         let text = file.as_utf8()?;
         let bom = text.starts_with('\u{feff}');
         let text = text.strip_prefix('\u{feff}').unwrap_or(text);

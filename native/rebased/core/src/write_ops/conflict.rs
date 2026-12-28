@@ -97,6 +97,12 @@ impl ConflictFile {
         })
     }
 
+    /// Byte ranges for the next resolution, in the order shown by the editor.
+    pub fn next_ranges(value: &str) -> Option<[std::ops::Range<usize>; 3]> {
+        let block = Self::first_block(value)?;
+        Some([block.first..block.first_end, block.start..block.end, block.second..block.second_end])
+    }
+
     fn first_block(value: &str) -> Option<Block> {
         let mut offset = 0;
         let mut start = None;
@@ -234,6 +240,19 @@ mod tests {
         assert_eq!(ConflictFile::choose_next(&left, false).unwrap(), "begin\r\nlocal\r\n");
         let right = ConflictFile::choose_next(&preview, true).unwrap();
         assert_eq!(ConflictFile::choose_next(&right, true).unwrap(), "begin\r\nbase\r\nremote\n");
+    }
+
+    #[test]
+    fn m0_highlights_follow_the_next_resolution_in_utf8_and_diff3() {
+        let block = "<<<<<<< ours\r\n本地\r\n||||||| base\r\nbase\r\n=======\r\nremote\r\n>>>>>>> topic\r\n";
+        let text = format!("标题\r\n{block}unchanged\n{block}");
+        let [left, whole, right] = ConflictFile::next_ranges(&text).unwrap();
+        assert_eq!(&text[left], "本地\r\n");
+        assert_eq!(&text[right], "remote\r\n");
+        assert_eq!(&text[whole], block);
+        let next = ConflictFile::choose_next(&text, false).unwrap();
+        assert_eq!(&next[ConflictFile::next_ranges(&next).unwrap()[1].clone()], block);
+        assert!(ConflictFile::next_ranges(&ConflictFile::choose_next(&next, true).unwrap()).is_none());
     }
 
     #[test]

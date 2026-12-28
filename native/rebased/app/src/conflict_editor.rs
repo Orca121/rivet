@@ -1,5 +1,5 @@
 use super::*;
-use gpui::component::input::{InputEvent, Textarea, TextareaState};
+use gpui::component::input::{Editor, EditorState, GutterStyle, InputEvent, TextDecoration, TextDecorationCollection};
 use gpui::{Entity, Subscription};
 use rebased_core::write_ops::ConflictFile;
 use ui::message as tr;
@@ -7,10 +7,48 @@ use ui::message as tr;
 pub(super) struct ConflictEditor {
     file: ConflictFile,
     rebasing: bool,
-    left: Entity<TextareaState>,
-    result: Entity<TextareaState>,
-    right: Entity<TextareaState>,
+    left: Entity<EditorState>,
+    result: Entity<EditorState>,
+    right: Entity<EditorState>,
+    highlighted: Option<(u32, bool)>,
+    marks: [TextDecorationCollection; 3],
     _changes: Subscription,
+}
+
+impl ConflictEditor {
+    fn highlight_next(&mut self, window: &mut Window, cx: &mut App) {
+        let style = (ui::diff().conflict, ui::show_numbers());
+        if self.highlighted == Some(style) {
+            return;
+        }
+        self.highlighted = Some(style);
+        let result = self.result.read(cx).value();
+        let ranges = ConflictFile::next_ranges(&result);
+        for (index, state) in [&self.left, &self.result, &self.right].into_iter().enumerate() {
+            let decorations = state.update(cx, |editor, cx| {
+                editor.set_line_number(style.1, window, cx);
+                let range = ranges.as_ref().and_then(|ranges| {
+                    if index == 1 {
+                        return Some(ranges[index].clone());
+                    }
+                    let part = result[ranges[index].clone()].trim_end_matches(['\r', '\n']);
+                    if part.is_empty() {
+                        return None;
+                    }
+                    let side = editor.value();
+                    let mut matches = side.match_indices(part);
+                    let (start, _) = matches.next()?;
+                    matches.next().is_none().then_some(start..start + part.len())
+                });
+                let decoration = gpui::HighlightStyle {
+                    background_color: Some(rgb(style.0).into()),
+                    ..Default::default()
+                };
+                range.map(|range| TextDecoration::new(range, decoration)).into_iter().collect()
+            });
+            self.marks[index].set(decorations, cx);
+        }
+    }
 }
 
 impl RootView {
@@ -25,7 +63,11 @@ impl RootView {
     }
 
     pub(super) fn sync_conflict_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.surface != Surface::Merge || self.conflict_editor.is_some() {
+        if self.surface != Surface::Merge {
+            return;
+        }
+        if let Some(editor) = &mut self.conflict_editor {
+            editor.highlight_next(window, cx);
             return;
         }
         let Some(path) = self.git.merge_path.take() else { return };
@@ -37,7 +79,7 @@ impl RootView {
                 return;
             }
         };
-        let mut field = |value: &str| cx.new(|cx| TextareaState::new(window, cx).default_value(value.to_owned()));
+        let mut field = |value: &str| cx.new(|cx| EditorState::new(window, cx).soft_wrap(false).default_value(value.to_owned()));
         let rebasing = self.git.recovery.rebasing();
         let left = field(&file.sides()[usize::from(rebasing)]);
         let right = field(&file.sides()[usize::from(!rebasing)]);
@@ -46,19 +88,28 @@ impl RootView {
         } else {
             field(file.original())
         };
-        let changes = cx.subscribe(&result, |_, _, event: &InputEvent, cx| {
+        let changes = cx.subscribe(&result, |this, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
+                if let Some(editor) = &mut this.conflict_editor {
+                    editor.highlighted = None;
+                }
                 cx.notify();
             }
         });
-        self.conflict_editor = Some(ConflictEditor {
+        let marks =
+            [&left, &result, &right].map(|state| state.update(cx, |editor, cx| editor.create_decorations_collection(Vec::new(), cx)));
+        let mut editor = ConflictEditor {
+            marks,
             file,
             rebasing,
             left,
             result,
             right,
+            highlighted: None,
             _changes: changes,
-        });
+        };
+        editor.highlight_next(window, cx);
+        self.conflict_editor = Some(editor);
     }
 
     pub(super) fn cancel_conflict(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -69,13 +120,14 @@ impl RootView {
     }
 
     fn resolve_next(&mut self, right: Option<bool>, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(editor) = &self.conflict_editor else { return };
+        let Some(editor) = &mut self.conflict_editor else { return };
         let value = match right {
             Some(side) => ConflictFile::choose_next(&editor.result.read(cx).value(), side),
             None if editor.rebasing => Some(editor.file.rebase_preview()),
             None => Some(editor.file.original().to_owned()),
         };
         if let Some(value) = value {
+            editor.highlighted = None;
             editor.result.update(cx, |state, cx| state.set_value(value, window, cx));
             window.focus(&self.focus_handle, cx);
             self.git.merge_result_note = None;
@@ -115,9 +167,23 @@ impl RootView {
             .flex_col()
             .size_full()
             .min_h_0()
-            .p_2()
-            .gap_2()
-            .child(div().text_sm().font_weight(gpui::FontWeight::SEMIBOLD).child(tr("merge.title")));
+            .bg(rgb(ui::panel()))
+            .text_size(px(ui::body()))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .h(px(38.))
+                    .flex_none()
+                    .px_3()
+                    .gap_3()
+                    .border_b_1()
+                    .border_color(rgb(ui::border()))
+                    .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(tr("merge.title")))
+                    .when_some(self.conflict_editor.as_ref(), |v, editor| {
+                        v.child(div().truncate().text_color(rgb(ui::muted())).child(editor.file.path().to_owned()))
+                    }),
+            );
         let Some(editor) = &self.conflict_editor else {
             return panel
                 .child(self.git.merge_result_note.clone().unwrap_or_else(|| tr("merge.empty").into()))
@@ -125,7 +191,7 @@ impl RootView {
         };
         let unresolved = ConflictFile::has_markers(&editor.result.read(cx).value());
         let colors = ui::diff();
-        let mut columns = div().flex().flex_1().min_h_0().gap_1();
+        let mut columns = div().flex().flex_1().min_h_0().gap_px().bg(rgb(ui::border()));
         let (left, right) = if editor.rebasing {
             ("operation.replayed", "operation.onto")
         } else {
@@ -143,16 +209,33 @@ impl RootView {
                     .flex_1()
                     .min_w_0()
                     .min_h_0()
-                    .gap_1()
+                    .bg(rgb(colors.bg))
                     .child(
                         div()
-                            .px_2()
+                            .h(px(32.))
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .px_3()
+                            .bg(rgb(ui::panel()))
+                            .border_b_1()
+                            .border_color(rgb(ui::border()))
                             .text_color(rgb(if readonly { ui::muted() } else { ui::accent() }))
                             .child(tr(title)),
                     )
                     .child(
                         div().flex_1().min_h_0().child(
-                            ui::editor_text(Textarea::new(state))
+                            ui::editor_text(Editor::new(state))
+                                .appearance(false)
+                                .bordered(false)
+                                .gutter_style(
+                                    GutterStyle::default()
+                                        .with_gap(px(12.))
+                                        .with_line_number_color(rgb(colors.numbers).into())
+                                        .with_active_line_number_color(rgb(colors.active_number).into())
+                                        .with_line_number_font_family(ui::editor_font())
+                                        .with_line_number_font_size(px(ui::editor_size())),
+                                )
                                 .aria_label(tr(title))
                                 .readonly(readonly)
                                 .bg(rgb(colors.bg))
@@ -162,7 +245,15 @@ impl RootView {
                     ),
             );
         }
-        let mut actions = div().flex().items_center().gap_2();
+        let mut actions = div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .px_3()
+            .h(px(48.))
+            .flex_none()
+            .border_t_1()
+            .border_color(rgb(ui::border()));
         for (key, side) in [("merge.left", Some(false)), ("merge.right", Some(true)), ("merge.restore", None)] {
             if !unresolved && side.is_some() {
                 continue;
@@ -186,12 +277,17 @@ impl RootView {
             .clone()
             .unwrap_or_else(|| tr(if unresolved { "merge.conflict" } else { "merge.ready" }).into());
         panel
-            .child(div().truncate().child(editor.file.path().to_owned()))
             .child(columns)
             .child(
                 div()
+                    .px_3()
+                    .h(px(26.))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .border_t_1()
+                    .border_color(rgb(ui::border()))
                     .text_color(rgb(ui::muted()))
-                    .when(unresolved, |v| v.px_2().bg(rgb(ui::diff().conflict)).text_color(rgb(ui::diff().fg)))
                     .child(status),
             )
             .child(actions)
