@@ -38,12 +38,13 @@ command or the file that answers it.
 
 ## Vertical slice
 
-- Read `app/src/main.rs`. It must render the log in the editor area and in the
-  tool window. It must open a 10 MB file, show a text diff and show a merge.
-- Read `core/src/merge.rs`. The `merge` function must produce a real conflict
-  path. `resolve_conflict` must resolve it.
-- Run `cargo test -p rebased-core`. It opens a real 10 MB file and checks the
-  merge conflict path.
+- Run the [Windows workspace probe](evidence/reports/m0-windows-views.md) with a fresh profile.
+- Check the repository Log in the center and bottom docks. Both must show the graph, filters and Git history.
+- Open a changed file from Commit. Check the file tabs, line numbers and both sides of the Git diff.
+- Open a file over 10 MiB from Project. Check the byte count and last line against the fixture.
+- Open a conflicted file. Preview a side and cancel. Check HEAD, the index stages and the worktree file.
+- Run `cargo test -p rebased-core --lib -- project:: write_ops::conflict::` for reader and conflict tests.
+- The synthetic frame benchmark has no repository panels. Its screenshots cannot verify the workspace.
 
 ## Evidence method
 

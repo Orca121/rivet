@@ -89,7 +89,7 @@ pub(super) struct Workspace {
 }
 
 impl Workspace {
-    fn id(&self, kind: WorkspacePanelKind) -> PanelId {
+    pub(super) fn id(&self, kind: WorkspacePanelKind) -> PanelId {
         match kind {
             WorkspacePanelKind::Project => self.project,
             WorkspacePanelKind::File => PanelId::from(self.file.entity_id()),

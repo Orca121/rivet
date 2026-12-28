@@ -1,41 +1,44 @@
 {
-  "executable_sha256": "eba84f55676fcfc70167c03992de3544912e264585c6bde90e0cdea509631c0c",
+  "executable_sha256": "456867fa7b81daffe4831849c4e2492366c2e259c30ff3f24db83ae3605aceea",
   "system_dpi": 192,
   "dpi_virtualization": true,
   "fixture": {
-    "commits": 32,
+    "commits": 160,
     "files": 12,
     "refs": 0,
-    "head": "7fe1133f42e92413434a9f9cc56ed2fe3457582d",
+    "head": "5442a88d784b93883819a00f74c36c992e7d2f48",
     "tree": "ed7dffe23b9c2116913d456114d58f79a7cbb129",
     "count_objects": {
-      "count": "35",
-      "size": "4",
-      "in-pack": "0",
-      "packs": "0",
-      "size-pack": "0",
+      "count": "0",
+      "size": "0",
+      "in-pack": "163",
+      "packs": "1",
+      "size-pack": "28",
       "prune-packable": "0",
       "garbage": "0",
       "size-garbage": "0"
     },
-    "git_dir_bytes": 33982,
+    "git_dir_bytes": 58463,
     "commit_graph": false,
     "gc_log": false,
     "work_tree_sha256": "1355b2afb2c1ebb90471412403c1563280e686f71b6177a762b717dbef0ef1e8",
     "git_version": "git version 2.56.1.windows.1"
   },
   "conflict_before_and_after": {
-    "head": "ff39b184c8df5a5c7b8f07ac800285613352a4d1",
+    "head": "113b919fd7cfb1f843fdf35e1f60b530d0dd15a3",
     "stages": [
-      "100644 05463a527ae59923b35848949c5a55a39eaec075 1\tsettings.txt",
-      "100644 25a4b8751ca15e9b40172ea67e6273466e40ee2f 2\tsettings.txt",
-      "100644 45239d04ce15147feca2406956792fc7d07aa4b8 3\tsettings.txt"
+      "100644 3e5280cb1f1bc9eb43a4882b107d157ac22efbf3 1\tsettings.txt",
+      "100644 fc2f35e32ae6c00c1dd5fa18d8755c66f23b13f2 2\tsettings.txt",
+      "100644 7b8feeb46155955aa95a83fb5aa4d7f8d3eaedea 3\tsettings.txt"
     ],
-    "file_sha256": "4c6141444991f4b21f615d9f0010ef13e00e36b09a2fe0aa1cccf396ff24ee8e"
+    "all_commits": 163,
+    "reader_bytes": 11840000,
+    "diff_sha256": "5c6019705a15bcecbd32ff9adb3011526db4757f24baa9a3cd9afdb51b9d7616",
+    "file_sha256": "5894591dd9cae3dc6986eeb63e5a0b96e00d2985a45550de55734293c3548d29"
   },
   "views": {
     "log-editor": {
-      "gpui": "M0 1920 1080 1 log-editor 1000000",
+      "gpui": "M0 1920 1080 1 log-editor 163",
       "capture": {
         "client": [
           16,
@@ -46,44 +49,20 @@
         "dpi": 96,
         "source": "window"
       },
-      "sha256": "95c1666016a53e0fb1f7594149e3857d3d87d8a1a20d89da0bd137b9f1f6d84d",
+      "sha256": "a3793928a2b7fa62cb382a1bb51525ec5f58353d8373a4b1b5da772682eca61b",
       "interaction": {
         "action": "wheel_down",
         "region": [
-          110,
+          170,
           460,
-          770,
+          1150,
           760
         ],
-        "changed_pixels": 91710
-      }
-    },
-    "editor": {
-      "gpui": "M0 1920 1080 1 editor 10485787 143773",
-      "capture": {
-        "client": [
-          16,
-          0,
-          3856,
-          2160
-        ],
-        "dpi": 96,
-        "source": "window"
-      },
-      "sha256": "a2f298c7fd60466508141a1da26f322325603619b258196bac89bb363a486da1",
-      "interaction": {
-        "action": "wheel_down",
-        "region": [
-          110,
-          460,
-          770,
-          760
-        ],
-        "changed_pixels": 1754
+        "changed_pixels": 23110
       }
     },
     "diff": {
-      "gpui": "M0 1920 1080 1 diff 8",
+      "gpui": "M0 1920 1080 1 diff 12",
       "capture": {
         "client": [
           16,
@@ -94,7 +73,31 @@
         "dpi": 96,
         "source": "window"
       },
-      "sha256": "964768a1dbfd862e6b3251e4f7fb532d7a0ed79959286c114a8ad956a10fba11"
+      "sha256": "f8fc53f76dd98f68702017ab026c5134ec52b016b5bb2c73553b22bff16692af"
+    },
+    "editor": {
+      "gpui": "M0 1920 1080 1 editor 11840000 160000",
+      "capture": {
+        "client": [
+          16,
+          0,
+          3856,
+          2160
+        ],
+        "dpi": 96,
+        "source": "window"
+      },
+      "sha256": "7a34e21d7bddc3224100c6d67f6209d20c1bf5357353c962b9ce41108557d0b0",
+      "interaction": {
+        "action": "wheel_down",
+        "region": [
+          880,
+          460,
+          1860,
+          760
+        ],
+        "changed_pixels": 75936
+      }
     },
     "merge": {
       "gpui": "M0 1920 1080 1 merge",
@@ -108,21 +111,21 @@
         "dpi": 96,
         "source": "window"
       },
-      "sha256": "59868603e81e62b8091d6a71a147b8b86e3e58d6bc49c50215abb0dac3570995",
+      "sha256": "0656be97143727ed20c1c8942ddb52d6c2fe82049938a29c4014dd8ee6b5c4d4",
       "interaction": {
         "action": "accept_left_preview",
         "region": [
           1340,
           270,
-          2200,
+          2040,
           680
         ],
-        "changed_pixels": 12585,
-        "escape_changed_pixels": 3484
+        "changed_pixels": 20695,
+        "escape_changed_pixels": 71628
       }
     },
     "log-tool": {
-      "gpui": "M0 1920 1080 1 log-tool 1000000",
+      "gpui": "M0 1920 1080 1 log-tool 163",
       "capture": {
         "client": [
           16,
@@ -133,16 +136,16 @@
         "dpi": 96,
         "source": "window"
       },
-      "sha256": "6e345b5ffefd585413fcc9522beaebdba7e2f674ba97a554f55f4fdba733e022",
+      "sha256": "b54d79fa1026a26fcda1722ff5e6af769be9471b89156769a1a48cfd8d329ff9",
       "interaction": {
         "action": "wheel_down",
         "region": [
-          110,
-          1750,
-          770,
-          2050
+          532,
+          1740,
+          1512,
+          2040
         ],
-        "changed_pixels": 91691
+        "changed_pixels": 21131
       }
     }
   }

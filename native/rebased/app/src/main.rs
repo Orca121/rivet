@@ -2,12 +2,7 @@
 
 //! GPUI application for the Rebased MVP.
 //!
-//! M0 surfaces:
-//! 1. A one-million-line virtual log. It has two layouts: an editor area and a
-//!    tool window. A separate OS window also shows the tool-window layout.
-//! 2. A 10 MB file editor that opens a real 10 MB file.
-//! 3. A plain text diff.
-//! 4. A three-way merge with a conflict resolution entry.
+//! M0 uses the repository workspace. Only the frame benchmark uses synthetic rows.
 //!
 //! M1 surfaces read a real repository through `RepositorySession`:
 //! `Status (git)`, `Commit log`, and `Commit diff`.
@@ -86,12 +81,11 @@ use gpui::{
     WindowOptions,
 };
 use rebased_core::{
-    blame_file, build_text_index, cherry_pick, clone_repository, create_tag, default_path, delete_tag, diff_lines, init_repo,
-    layout_graph_lanes, list_remotes, list_tags, merge, paged_hunks, paged_rows, resolve_inside, resolve_repository, revert_commit,
-    shelf_apply, shelf_delete, shelf_list, shelf_save, stash_drop, stash_list, stash_pop, stash_push, BlameLine, Bookmarks, BranchInfo,
-    CommitDetail, CommitSummary, CredentialSshFacts, DiffLine, FileRevision, GraphRow, IntelliJHistory, LargeFile, LocalHistory, LogQuery,
-    MergeHunk, MergeResult, MergeStatus, RepositorySession, Resolution, SampleFile, Settings, ShelfEntry, StashEntry, StatusEntry, TagInfo,
-    ThemeMode, VirtualLog, WriteMergeResult, DEFAULT_LOG_LINES,
+    blame_file, build_text_index, cherry_pick, clone_repository, create_tag, default_path, delete_tag, init_repo, layout_graph_lanes,
+    list_remotes, list_tags, paged_hunks, paged_rows, resolve_inside, resolve_repository, revert_commit, shelf_apply, shelf_delete,
+    shelf_list, shelf_save, stash_drop, stash_list, stash_pop, stash_push, BlameLine, Bookmarks, BranchInfo, CommitDetail, CommitSummary,
+    CredentialSshFacts, DiffLine, FileRevision, GraphRow, IntelliJHistory, LocalHistory, LogQuery, MergeStatus, RepositorySession,
+    Settings, ShelfEntry, StashEntry, StatusEntry, TagInfo, ThemeMode, VirtualLog, WriteMergeResult, DEFAULT_LOG_LINES,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -118,9 +112,7 @@ enum Surface {
     Settings,
     WriteDiff,
     WriteMerge,
-    Log,
-    Editor,
-    Diff,
+    FrameBenchmark,
     Merge,
 }
 
@@ -212,12 +204,6 @@ fn window_labels(total: usize, start: usize, len: usize) -> (usize, usize) {
         (start + 1, start + len)
     }
 }
-
-const DIFF_OLD: &str = "first line\nsecond line\nthird line\n中文日志行: 缓存未命中\nfifth line";
-const DIFF_NEW: &str = "first line\nSECOND line\nthird line\n中文日志行: 缓存命中\ninserted line\nfifth line";
-const MERGE_BASE: &str = "header\nvalue = 1\nfooter";
-const MERGE_OURS: &str = "header\nvalue = 2\nfooter";
-const MERGE_THEIRS: &str = "header\nvalue = 3\nfooter";
 
 impl ChangeTree {
     fn file_count(&self) -> usize {
@@ -644,9 +630,6 @@ struct RootView {
     startup_note: Option<String>,
     log_layout: LogLayout,
     log: VirtualLog,
-    editor: Option<LargeFile>,
-    diff: Vec<DiffLine>,
-    merge: MergeResult,
     conflict_editor: Option<conflict_editor::ConflictEditor>,
     merge_return: Surface,
     git: GitPanel,
@@ -2495,13 +2478,12 @@ impl RootView {
         }
         let start = std::env::var("REBASED_START").ok();
         let surface = match start.as_deref() {
-            Some("m0") => Surface::Log,
+            Some("m0" | "log") => Surface::CommitLog,
             Some("project") => Surface::Project,
-            Some("log") => Surface::CommitLog,
             Some("repositories") => Surface::CommitLog,
             Some("status") => Surface::Status,
             Some("settings") => Surface::Settings,
-            _ if std::env::var_os("REBASED_FRAME_LOG").is_some() => Surface::Log,
+            _ if std::env::var_os("REBASED_FRAME_LOG").is_some() => Surface::FrameBenchmark,
             _ if resolved.is_some() => Surface::Status,
             _ => Surface::Welcome,
         };
@@ -2550,9 +2532,6 @@ impl RootView {
             startup_note,
             log_layout,
             log: VirtualLog::new(DEFAULT_LOG_LINES),
-            editor: None,
-            diff: diff_lines(DIFF_OLD, DIFF_NEW),
-            merge: merge(MERGE_BASE, MERGE_OURS, MERGE_THEIRS),
             conflict_editor: None,
             merge_return: Surface::Status,
             git,
@@ -2822,9 +2801,6 @@ impl RootView {
         self.input_text.clear();
         self.focus_commit = false;
         match surface {
-            Surface::Editor if self.editor.is_none() => {
-                self.editor = open_editor_sample().ok();
-            }
             Surface::WriteDiff => self.git.sync_write_diff(),
             Surface::WriteMerge => self.git.enter_write_merge(),
             Surface::Merge => self.load_merge_view(cx),
@@ -3043,15 +3019,10 @@ impl RootView {
             "7" => self.set_surface(Surface::Branches, cx),
             "8" => self.set_surface(Surface::Credentials, cx),
             "9" => self.set_surface(Surface::Settings, cx),
-            "0" => self.set_surface(Surface::Log, cx),
-            "e" => self.set_surface(Surface::Editor, cx),
-            "o" => {
-                if self.surface == Surface::GitHub {
-                    self.git.checkout_selected_pr();
-                    cx.notify();
-                } else {
-                    self.set_surface(Surface::Diff, cx);
-                }
+            "0" => self.set_surface(Surface::CommitLog, cx),
+            "o" if self.surface == Surface::GitHub => {
+                self.git.checkout_selected_pr();
+                cx.notify();
             }
             "m" => {
                 if self.surface == Surface::GitHub {
@@ -3544,24 +3515,38 @@ impl RootView {
         cx.notify();
     }
 
-    fn report_m0_view(&mut self, window: &Window) {
+    fn report_m0_view(&mut self, window: &Window, cx: &App) {
         use std::io::Write;
 
-        let Some(previous) = &mut self.m0_snapshot else { return };
+        if self.m0_snapshot.is_none() {
+            return;
+        }
         let sample = match self.surface {
-            Surface::Log => {
-                let layout = if self.log_layout == LogLayout::EditorArea {
-                    "editor"
-                } else {
-                    "tool"
+            Surface::CommitLog if self.panel_visible(WorkspacePanelKind::Log, cx) => {
+                let (Some(workspace), Some(table)) = (&self.workspace, &self.log_table) else {
+                    return;
                 };
-                format!("log-{layout} {}", self.log.len())
+                let table = table.read(cx);
+                if table.session.is_none() || table.commits.is_empty() {
+                    return;
+                }
+                let layout = match self.panel_location(workspace.id(WorkspacePanelKind::Log), cx) {
+                    Some(DockPlacement::Center) => "editor",
+                    Some(DockPlacement::Bottom) => "tool",
+                    _ => return,
+                };
+                format!("log-{layout} {}", table.commits.len())
             }
-            Surface::Editor => match &self.editor {
-                Some(file) => format!("editor {} {}", file.byte_len(), file.line_count()),
-                None => return,
-            },
-            Surface::Diff => format!("diff {}", self.diff.len()),
+            Surface::ProjectFile if self.panel_visible(self.project.file_panel(), cx) => {
+                let tab = &self.project.active;
+                if let Some(page) = &tab.diff {
+                    format!("diff {}", page.len())
+                } else if let Some((bytes, lines)) = tab.reader_size() {
+                    format!("editor {bytes} {lines}")
+                } else {
+                    return;
+                }
+            }
             Surface::Merge if self.conflict_editor.is_some() => "merge".to_owned(),
             _ => return,
         };
@@ -3572,9 +3557,9 @@ impl RootView {
             f32::from(size.height),
             window.scale_factor()
         );
-        if *previous != snapshot {
+        if self.m0_snapshot.as_ref() != Some(&snapshot) {
             let _ = writeln!(std::io::stderr(), "{snapshot}");
-            *previous = snapshot;
+            self.m0_snapshot = Some(snapshot);
         }
     }
 
@@ -3588,7 +3573,7 @@ impl RootView {
             self.frame_samples.push((now - last).as_secs_f64() * 1000.0);
         }
         self.last_frame = Some(now);
-        if self.surface == Surface::Log {
+        if self.surface == Surface::FrameBenchmark {
             self.log_offset = (self.log_offset + 40) % self.log.len();
         }
         if self.frame_samples.len() >= 600 {
@@ -4149,35 +4134,9 @@ impl RootView {
             Surface::WriteMerge => {
                 container = container.child(self.write_merge_panel(cx));
             }
-            Surface::Log => match self.log_layout {
-                LogLayout::EditorArea => {
-                    container = container
-                        .child(
-                            div()
-                                .text_sm()
-                                .child("Synthetic log (M0) — editor area layout (1,000,000 virtual lines)"),
-                        )
-                        .child(div().flex_1().border_1().border_color(rgb(ui::border())).child(self.log_list(cx)));
-                }
-                LogLayout::ToolWindow => {
-                    container = container
-                        .child(
-                            div()
-                                .text_sm()
-                                .child("Editor area shows the diff while the Log sits in a docked tool window"),
-                        )
-                        .child(div().flex_1().border_1().border_color(rgb(ui::border())).child(self.diff_panel()))
-                        .child(
-                            div()
-                                .h(px(240.0))
-                                .flex_none()
-                                .border_1()
-                                .border_color(rgb(ui::accent()))
-                                .child(div().px_2().text_sm().child("Synthetic log (M0) — tool window layout (docked)"))
-                                .child(self.log_list(cx)),
-                        );
-                }
-            },
+            Surface::FrameBenchmark => {
+                container = container.child(self.log_list(cx));
+            }
             Surface::Welcome => {}
             Surface::Branches => {
                 container = container.child(self.branches_panel(cx));
@@ -4214,17 +4173,8 @@ impl RootView {
             Surface::GitLab => {
                 container = container.child(self.gitlab_panel(cx));
             }
-            Surface::Editor => {
-                container = container.child(self.editor_panel(cx));
-            }
-            Surface::Diff => {
-                container = container.child(self.diff_panel());
-            }
-            Surface::Merge if self.git.session.is_some() => {
-                container = container.child(self.conflict_panel(cx));
-            }
             Surface::Merge => {
-                container = container.child(self.merge_panel(cx));
+                container = container.child(self.conflict_panel(cx));
             }
         }
         container
@@ -5192,218 +5142,6 @@ impl RootView {
                 ),
             )
     }
-    fn diff_panel(&self) -> impl IntoElement {
-        let rows = self.diff.iter().map(|line| write_diff_row(line, false, false)).collect::<Vec<_>>();
-        div()
-            .flex()
-            .flex_col()
-            .size_full()
-            .gap_2()
-            .child(
-                div()
-                    .text_sm()
-                    .child("Plain text diff (M0 sample with a CJK line — not from a repository)"),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .bg(rgb(ui::diff().bg))
-                    .border_1()
-                    .border_color(rgb(ui::border()))
-                    .children(rows),
-            )
-    }
-    fn merge_column(title: &'static str, lines: &[String], accent: u32) -> impl IntoElement {
-        div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_w_0()
-            .gap_1()
-            .border_1()
-            .border_color(rgb(ui::border()))
-            .child(
-                div()
-                    .px_2()
-                    .py_1()
-                    .text_xs()
-                    .text_color(rgb(accent))
-                    .bg(rgb(ui::chrome()))
-                    .child(title),
-            )
-            .child(
-                ui::editor_text(div())
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .p_2()
-                    .bg(rgb(ui::diff().bg))
-                    .text_color(rgb(ui::diff().fg))
-                    .children(lines.iter().map(|line| div().child(line.clone()))),
-            )
-    }
-
-    fn merge_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let status = if self.merge.is_clean() {
-            "clean — no unresolved conflicts".to_string()
-        } else {
-            format!("{} unresolved conflict(s)", self.merge.conflict_count())
-        };
-        let path = self
-            .git
-            .merge_path
-            .clone()
-            .unwrap_or_else(|| "no conflicted path selected".to_string());
-        let mut rows = vec![
-            div().text_sm().child(format!("Merge Revisions — {status}")),
-            div().text_xs().text_color(rgb(ui::muted())).child(path),
-        ];
-        for (i, h) in self.merge.hunks().iter().enumerate() {
-            match h {
-                MergeHunk::Resolved(lines) => {
-                    for line in lines {
-                        rows.push(
-                            ui::editor_text(div())
-                                .px_2()
-                                .bg(rgb(ui::diff().bg))
-                                .text_color(rgb(ui::diff().fg))
-                                .child(line.clone()),
-                        );
-                    }
-                }
-                MergeHunk::Conflict {
-                    base,
-                    ours,
-                    theirs,
-                    resolution,
-                } => {
-                    let chosen = resolution
-                        .as_ref()
-                        .map(|lines| lines.join(" | "))
-                        .unwrap_or_else(|| "unresolved".to_string());
-                    let result = resolution.clone().unwrap_or_else(|| {
-                        let mut lines = vec!["Choose a side below".to_string()];
-                        lines.push(format!("base: {}", base.join(" | ")));
-                        lines
-                    });
-                    rows.push(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .p_2()
-                            .gap_2()
-                            .border_1()
-                            .border_color(rgb(ui::palette().outline))
-                            .child(div().text_xs().text_color(rgb(ui::fg())).child(format!("Conflict #{i} — {chosen}")))
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_row()
-                                    .flex_1()
-                                    .min_h(px(120.0))
-                                    .gap_2()
-                                    .child(Self::merge_column("Local (ours)", ours, ui::muted()))
-                                    .child(Self::merge_column("Result", &result, ui::accent()))
-                                    .child(Self::merge_column("Remote (theirs)", theirs, ui::muted())),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .gap_2()
-                                    .child(Self::resolve_button("Accept Left", i, Resolution::Ours, cx))
-                                    .child(Self::resolve_button("Accept Right", i, Resolution::Theirs, cx))
-                                    .child(Self::resolve_button("Keep Base", i, Resolution::Base, cx)),
-                            ),
-                    );
-                }
-            }
-        }
-        if self.merge.is_clean() {
-            if let Ok(text) = self.merge.merged_text() {
-                rows.push(div().px_2().text_sm().child(format!("merged text: {}", text.replace('\n', " | "))));
-            }
-        }
-        div().flex().flex_col().size_full().gap_2().child(
-            div()
-                .id("merge-scroll")
-                .flex_1()
-                .overflow_y_scroll()
-                .border_1()
-                .border_color(rgb(ui::border()))
-                .children(rows),
-        )
-    }
-    fn editor_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        match &self.editor {
-            Some(f) => {
-                let count = f.line_count();
-                let bytes = f.byte_len();
-                div()
-                    .flex()
-                    .flex_col()
-                    .size_full()
-                    .gap_2()
-                    .child(
-                        div()
-                            .text_sm()
-                            .child(format!("10 MB file editor — {bytes} bytes, {count} lines (virtualized)")),
-                    )
-                    .child(
-                        ui::editor_text(div())
-                            .flex_1()
-                            .min_h_0()
-                            .bg(rgb(ui::editor().bg))
-                            .text_color(rgb(ui::editor().fg))
-                            .border_1()
-                            .border_color(rgb(ui::border()))
-                            .child(
-                                uniform_list(
-                                    "editor-virtual-list",
-                                    count,
-                                    cx.processor(move |this, range: std::ops::Range<usize>, _, _| {
-                                        let start = range.start;
-                                        let lines = this.editor.as_ref().map(|f| f.lines(start, range.len())).unwrap_or_default();
-                                        lines
-                                            .into_iter()
-                                            .enumerate()
-                                            .map(|(k, line)| {
-                                                div()
-                                                    .id(start + k)
-                                                    .px_2()
-                                                    .h(px(ui::editor_height()))
-                                                    .whitespace_nowrap()
-                                                    .child(line)
-                                            })
-                                            .collect::<Vec<_>>()
-                                    }),
-                                )
-                                .h_full(),
-                            ),
-                    )
-            }
-            None => div().text_sm().child("Could not create the 10 MB sample file"),
-        }
-    }
-    fn resolve_button(label: &'static str, index: usize, r: Resolution, cx: &Context<Self>) -> impl IntoElement {
-        ui::button(SharedString::from(format!("{label}-{index}")), label, false).on_click(cx.listener(move |this, _, _, cx| {
-            let _ = this.merge.resolve_conflict(index, r.clone());
-            cx.notify();
-        }))
-    }
-}
-
-fn open_editor_sample() -> std::io::Result<LargeFile> {
-    let nonce = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
-    let dir = std::env::temp_dir().join(format!("rebased-editor-{}-{nonce}", std::process::id()));
-    std::fs::create_dir(&dir)?;
-    let path = dir.join("sample.txt");
-    let result = SampleFile::write_10mb(&path).and_then(|_| LargeFile::open(&path));
-    let _ = std::fs::remove_file(path);
-    let _ = std::fs::remove_dir(dir);
-    result
 }
 
 impl Focusable for RootView {
@@ -5439,7 +5177,7 @@ impl Render for RootView {
         self.sync_search(window, cx);
         self.sync_rebase_focus(window, cx);
         self.sync_welcome(window, cx);
-        self.report_m0_view(window);
+        self.report_m0_view(window, cx);
         if self.frame_log.is_some() && !self.frame_started {
             self.frame_started = true;
             self.schedule_frame(window, cx);
@@ -5546,17 +5284,8 @@ impl Render for RootView {
     }
 }
 
-/// A separate OS window that shows the Log in the tool-window layout.
-
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn m0_editor_sample_remains_readable_after_cleanup() {
-        let sample = super::open_editor_sample().unwrap();
-        assert!(sample.byte_len() >= 10 * 1024 * 1024);
-        assert!(sample.line(0).starts_with("00000000 "));
-    }
-
     use super::*;
 
     #[test]
