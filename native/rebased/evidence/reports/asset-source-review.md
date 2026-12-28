@@ -1,5 +1,16 @@
 # Asset matrix source review (partial)
 
+## Windows review on dev, 2026-12-28
+
+The [Git Log preview](log-preview.md) later imported four files from the AS-003f family.
+The earlier matrix incorrectly listed Apache headers for those upstream files.
+The native app now uses four Rivet drawings at the same resource paths.
+See AS-003g through AS-003j in the [asset matrix](../../../../docs/rust-migration/M0.md#asset-matrix).
+The light and dark pairs share geometry and retain the previous status colors.
+The original files remain outside the native asset directory.
+
+## Initial review
+
 Date: 2026-12-07 (Asia/Shanghai).
 
 Oracle commit: `578a2c695f5f8696fbc2da4754474493e6e918eb`.
