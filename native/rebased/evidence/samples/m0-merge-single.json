@@ -1,0 +1,45 @@
+{
+  "theme": "light",
+  "dpi": 192,
+  "client": [
+    2880,
+    1704
+  ],
+  "head": "46973e1cd21ee73b886df6332830909458666abf",
+  "git": "git version 2.56.1.windows.1",
+  "binary": "41611239fd745fcbe51de8afd544d1ab02d1750831ef1bf28cb7669c92716b38",
+  "original_sha256": "4911af70f09d50a79b19767b3891ef77fc691c69c19e735cf876d1273611322c",
+  "result": "same sample\nsame sample\nsame sample\n[layout]\nview = editor\nzoom = 100\n",
+  "cancel_preserved_stages": true,
+  "head_unchanged": true,
+  "screenshots": {
+    "applied.png": "a31e700f3e5f4a6d7067dce157d0da1893faa2dea46fe3c779535c91f4bf0c61",
+    "cancelled.png": "72a740a51ec5b18cdc45cd38d204f9820b805967ffe24272b8f822c7269a6a47",
+    "conflict.png": "6f17c0cf8cf6825561f00da9df4152ff6d6a9d9a5338fc790a541226df78d55e",
+    "left.png": "c636de8cef87480a5192ff618031c8bb1a6748cb3c6355f98a2fb62dacd58702",
+    "reopened.png": "fde6761a29e30f17e527114c3218d22adf1bc6b3b76fb70cd3f8b549b31eb1d2",
+    "right.png": "122ff351faa5704aac15aeb30faf23e4fad3ed4ef3a69ecf04242f81388c0393",
+    "workspace.png": "72a740a51ec5b18cdc45cd38d204f9820b805967ffe24272b8f822c7269a6a47"
+  },
+  "highlight_height": {
+    "conflict": 252.0,
+    "reopened": 252.0
+  },
+  "editor_size": 18,
+  "line_spacing": 1.5,
+  "line_pitch": [
+    [
+      35.5,
+      36.0
+    ],
+    [
+      36.0,
+      36.0
+    ],
+    [
+      36.0,
+      36.0
+    ]
+  ],
+  "worktree_and_index_match_topic": true
+}

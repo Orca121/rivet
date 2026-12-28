@@ -10,20 +10,30 @@ pub(super) struct ConflictEditor {
     left: Entity<EditorState>,
     result: Entity<EditorState>,
     right: Entity<EditorState>,
+    current: usize,
+    count: usize,
     highlighted: Option<(u32, bool)>,
     marks: [TextDecorationCollection; 3],
     _changes: Subscription,
 }
 
 impl ConflictEditor {
-    fn highlight_next(&mut self, window: &mut Window, cx: &mut App) {
+    fn highlight(&mut self, reveal: bool, window: &mut Window, cx: &mut App) {
         let style = (ui::diff().conflict, ui::show_numbers());
-        if self.highlighted == Some(style) {
+        if !reveal && self.highlighted == Some(style) {
             return;
         }
         self.highlighted = Some(style);
         let result = self.result.read(cx).value();
-        let ranges = ConflictFile::next_ranges(&result);
+        let mut ranges = None;
+        self.count = 0;
+        for block in ConflictFile::conflicts(&result) {
+            if self.count <= self.current {
+                ranges = Some(block);
+            }
+            self.count += 1;
+        }
+        self.current = self.current.min(self.count.saturating_sub(1));
         for (index, state) in [&self.left, &self.result, &self.right].into_iter().enumerate() {
             let decorations = state.update(cx, |editor, cx| {
                 editor.set_line_number(style.1, window, cx);
@@ -36,10 +46,23 @@ impl ConflictEditor {
                         return None;
                     }
                     let side = editor.value();
-                    let mut matches = side.match_indices(part);
+                    let mut matches = side.match_indices(part).filter(|(offset, _)| {
+                        let end = offset + part.len();
+                        (*offset == 0 || side.as_bytes()[offset - 1] == b'\n')
+                            && (end == side.len() || matches!(side.as_bytes()[end], b'\n' | b'\r'))
+                    });
                     let (start, _) = matches.next()?;
                     matches.next().is_none().then_some(start..start + part.len())
                 });
+                if reveal {
+                    if let Some(range) = &range {
+                        editor.set_selected_range(range.start..range.start, cx);
+                        let pitch = ui::editor_height();
+                        let context = (f32::from(window.viewport_size().height) / (4. * pitch)) as u32;
+                        let top = editor.cursor_position().line.saturating_sub(context);
+                        editor.set_scroll_y_f64(-f64::from(top) * f64::from(pitch), cx);
+                    }
+                }
                 let decoration = gpui::HighlightStyle {
                     background_color: Some(rgb(style.0).into()),
                     ..Default::default()
@@ -67,7 +90,7 @@ impl RootView {
             return;
         }
         if let Some(editor) = &mut self.conflict_editor {
-            editor.highlight_next(window, cx);
+            editor.highlight(false, window, cx);
             return;
         }
         let Some(path) = self.git.merge_path.take() else { return };
@@ -105,10 +128,12 @@ impl RootView {
             left,
             result,
             right,
+            current: 0,
+            count: 0,
             highlighted: None,
             _changes: changes,
         };
-        editor.highlight_next(window, cx);
+        editor.highlight(true, window, cx);
         self.conflict_editor = Some(editor);
     }
 
@@ -119,16 +144,33 @@ impl RootView {
         window.focus(&self.focus_handle, cx);
     }
 
-    fn resolve_next(&mut self, right: Option<bool>, window: &mut Window, cx: &mut Context<Self>) {
+    fn move_conflict(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(editor) = &mut self.conflict_editor else { return };
+        if editor.count < 2 {
+            return;
+        }
+        editor.current = if forward {
+            (editor.current + 1) % editor.count
+        } else {
+            editor.current.checked_sub(1).unwrap_or(editor.count - 1)
+        };
+        editor.highlight(true, window, cx);
+        cx.notify();
+    }
+
+    fn resolve_current(&mut self, right: Option<bool>, window: &mut Window, cx: &mut Context<Self>) {
         let Some(editor) = &mut self.conflict_editor else { return };
         let value = match right {
-            Some(side) => ConflictFile::choose_next(&editor.result.read(cx).value(), side),
+            Some(side) => ConflictFile::choose(&editor.result.read(cx).value(), editor.current, side),
             None if editor.rebasing => Some(editor.file.rebase_preview()),
             None => Some(editor.file.original().to_owned()),
         };
         if let Some(value) = value {
-            editor.highlighted = None;
+            if right.is_none() {
+                editor.current = 0;
+            }
             editor.result.update(cx, |state, cx| state.set_value(value, window, cx));
+            editor.highlight(true, window, cx);
             window.focus(&self.focus_handle, cx);
             self.git.merge_result_note = None;
         } else {
@@ -181,7 +223,35 @@ impl RootView {
                     .border_color(rgb(ui::border()))
                     .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(tr("merge.title")))
                     .when_some(self.conflict_editor.as_ref(), |v, editor| {
-                        v.child(div().truncate().text_color(rgb(ui::muted())).child(editor.file.path().to_owned()))
+                        v.child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_color(rgb(ui::muted()))
+                                .child(editor.file.path().to_owned()),
+                        )
+                        .when(editor.count > 1, |bar| {
+                            bar.child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .child(
+                                        ui::action("merge.previous", "icons/chevronUp.svg", tr("merge.previous"), false)
+                                            .on_click(cx.listener(|this, _, window, cx| this.move_conflict(false, window, cx))),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_color(rgb(ui::muted()))
+                                            .child(format!("{} / {}", editor.current + 1, editor.count)),
+                                    )
+                                    .child(
+                                        ui::action("merge.next", "icons/chevronDown.svg", tr("merge.next"), false)
+                                            .on_click(cx.listener(|this, _, window, cx| this.move_conflict(true, window, cx))),
+                                    ),
+                            )
+                        })
                     }),
             );
         let Some(editor) = &self.conflict_editor else {
@@ -259,7 +329,7 @@ impl RootView {
                 continue;
             }
             actions = actions.child(
-                ui::button(key, tr(key), false).on_click(cx.listener(move |this, _, window, cx| this.resolve_next(side, window, cx))),
+                ui::button(key, tr(key), false).on_click(cx.listener(move |this, _, window, cx| this.resolve_current(side, window, cx))),
             );
         }
         actions = actions.child(div().flex_1()).child(cancel);

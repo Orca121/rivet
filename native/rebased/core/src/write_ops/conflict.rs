@@ -97,10 +97,19 @@ impl ConflictFile {
         })
     }
 
-    /// Byte ranges for the next resolution, in the order shown by the editor.
-    pub fn next_ranges(value: &str) -> Option<[std::ops::Range<usize>; 3]> {
-        let block = Self::first_block(value)?;
-        Some([block.first..block.first_end, block.start..block.end, block.second..block.second_end])
+    /// UTF-8 byte ranges in left, result and right order. Stop at malformed markers.
+    pub fn conflicts(value: &str) -> impl Iterator<Item = [std::ops::Range<usize>; 3]> + '_ {
+        let mut offset = 0;
+        std::iter::from_fn(move || {
+            let b = Self::first_block(&value[offset..])?;
+            let start = offset;
+            offset += b.end;
+            Some([
+                start + b.first..start + b.first_end,
+                start + b.start..offset,
+                start + b.second..start + b.second_end,
+            ])
+        })
     }
 
     fn first_block(value: &str) -> Option<Block> {
@@ -143,15 +152,11 @@ impl ConflictFile {
         None
     }
 
-    /// Replace only the first complete conflict. Preserve edits outside its markers.
-    pub fn choose_next(value: &str, right: bool) -> Option<String> {
-        let b = Self::first_block(value)?;
-        let lines = if right {
-            &value[b.second..b.second_end]
-        } else {
-            &value[b.first..b.first_end]
-        };
-        Some([&value[..b.start], lines, &value[b.end..]].concat())
+    /// Replace the selected complete conflict without changing other edits.
+    pub fn choose(value: &str, index: usize, right: bool) -> Option<String> {
+        let [left, block, incoming] = Self::conflicts(value).nth(index)?;
+        let lines = &value[if right { incoming } else { left }];
+        Some([&value[..block.start], lines, &value[block.end..]].concat())
     }
 
     /// Show the replayed commit first and retain the original bytes for the write check.
@@ -236,34 +241,52 @@ mod tests {
         let preview = ConflictFile::reverse_blocks(input);
         assert_eq!(ConflictFile::reverse_blocks(&preview), input);
         assert!(preview.contains("<<<<<<< topic\r\nlocal\r\n||||||| old\r\ncommon\r\n=======\r\nbase\r\n>>>>>>> HEAD"));
-        let left = ConflictFile::choose_next(&preview, false).unwrap();
-        assert_eq!(ConflictFile::choose_next(&left, false).unwrap(), "begin\r\nlocal\r\n");
-        let right = ConflictFile::choose_next(&preview, true).unwrap();
-        assert_eq!(ConflictFile::choose_next(&right, true).unwrap(), "begin\r\nbase\r\nremote\n");
+        let left = ConflictFile::choose(&preview, 0, false).unwrap();
+        assert_eq!(ConflictFile::choose(&left, 0, false).unwrap(), "begin\r\nlocal\r\n");
+        let right = ConflictFile::choose(&preview, 0, true).unwrap();
+        assert_eq!(ConflictFile::choose(&right, 0, true).unwrap(), "begin\r\nbase\r\nremote\n");
     }
 
     #[test]
     fn m0_highlights_follow_the_next_resolution_in_utf8_and_diff3() {
         let block = "<<<<<<< ours\r\n本地\r\n||||||| base\r\nbase\r\n=======\r\nremote\r\n>>>>>>> topic\r\n";
         let text = format!("标题\r\n{block}unchanged\n{block}");
-        let [left, whole, right] = ConflictFile::next_ranges(&text).unwrap();
+        let [left, whole, right] = ConflictFile::conflicts(&text).next().unwrap();
         assert_eq!(&text[left], "本地\r\n");
         assert_eq!(&text[right], "remote\r\n");
         assert_eq!(&text[whole], block);
-        let next = ConflictFile::choose_next(&text, false).unwrap();
-        assert_eq!(&next[ConflictFile::next_ranges(&next).unwrap()[1].clone()], block);
-        assert!(ConflictFile::next_ranges(&ConflictFile::choose_next(&next, true).unwrap()).is_none());
+        let next = ConflictFile::choose(&text, 0, false).unwrap();
+        assert_eq!(&next[ConflictFile::conflicts(&next).next().unwrap()[1].clone()], block);
+        assert!(ConflictFile::conflicts(&ConflictFile::choose(&next, 0, true).unwrap())
+            .next()
+            .is_none());
+    }
+
+    #[test]
+    fn m0_resolve_second_conflict_before_first_and_preserve_manual_edits() {
+        let first = "<<<<<<< HEAD\nlocal\n=======\nremote\n>>>>>>> topic\n";
+        let second = "<<<<<<< HEAD\n||||||| ancestor\nold\n=======\n新值\n>>>>>>> topic";
+        let text = format!("自定义\n{first}before\n{second}");
+        let [left, block, right] = ConflictFile::conflicts(&text).nth(1).unwrap();
+        assert!(left.is_empty());
+        assert_eq!(&text[block], second);
+        assert_eq!(&text[right], "新值\n");
+        let partial = ConflictFile::choose(&text, 1, true).unwrap();
+        assert_eq!(partial, format!("自定义\n{first}before\n新值\n"));
+        assert_eq!(ConflictFile::choose(&partial, 0, false).unwrap(), "自定义\nlocal\nbefore\n新值\n");
+        assert_eq!(ConflictFile::choose(&text, 1, false).unwrap(), format!("自定义\n{first}before\n"));
+        assert!(ConflictFile::choose(&partial, 1, true).is_none());
     }
 
     #[test]
     fn m3_resolve_only_one_block_and_preserve_custom_text() {
         let block = "<<<<<<< HEAD\r\nleft\r\n||||||| base\r\nbase\r\n=======\r\nright\r\n>>>>>>> branch\r\n";
         let original = format!("edited\r\n{block}middle\r\n{block}end");
-        let first = ConflictFile::choose_next(&original, false).unwrap();
+        let first = ConflictFile::choose(&original, 0, false).unwrap();
         assert!(ConflictFile::has_markers(&first));
-        let last = ConflictFile::choose_next(&first, true).unwrap();
+        let last = ConflictFile::choose(&first, 0, true).unwrap();
         assert_eq!(last, "edited\r\nleft\r\nmiddle\r\nright\r\nend");
         assert!(!ConflictFile::has_markers(&last));
-        assert!(ConflictFile::choose_next("<<<<<<< HEAD\n<<<<<<< nested\n=======\n>>>>>>> branch", false).is_none());
+        assert!(ConflictFile::choose("<<<<<<< HEAD\n<<<<<<< nested\n=======\n>>>>>>> branch", 0, false).is_none());
     }
 }

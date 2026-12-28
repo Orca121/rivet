@@ -24,7 +24,7 @@ def measure_panes(path, dpi):
     for i in range(3):
         x = image.width * i // 3 + round(30 * scale)
         area = image.crop((x, round(125 * scale), x + round(155 * scale), round(320 * scale)))
-        background = area.getpixel((area.width - 1, area.height - 1))
+        background = max(area.getcolors())[1]
         pixels = area.load()
         rows = [y for y in range(area.height)
                 if sum(abs(pixels[x, y] - background) > 55 for x in range(area.width)) > 5]
@@ -35,7 +35,7 @@ def measure_panes(path, dpi):
     return pitches
 
 
-def exercise(exe, out, theme, root, typography=False):
+def exercise(exe, out, theme, root, typography=False, multiple=False):
     repo = root / "merge-review"
     repo.mkdir()
     config = root / "settings.txt"
@@ -64,7 +64,11 @@ def exercise(exe, out, theme, root, typography=False):
 
     def revise(value):
         sample = "same sample\n" * 3 if typography else ""
-        path.write_bytes(f"{sample}[layout]\nview = {value}\nzoom = 100\n".encode())
+        content = f"{sample}[layout]\nview = {value}\nzoom = 100\n"
+        if multiple:
+            content += "".join(f"column_{i} = visible\n" for i in range(52))
+            content += f"[history]\npanel = {value}\n"
+        path.write_bytes(content.encode())
         git("add", "settings.txt")
         git("commit", "-m", value)
 
@@ -77,8 +81,8 @@ def exercise(exe, out, theme, root, typography=False):
     head = git("rev-parse", "HEAD")
     original = path.read_bytes()
     stages = git("ls-files", "-u")
-    if not stages or b"<<<<<<<" not in original:
-        raise RuntimeError("Expected a merge conflict")
+    if not stages or original.count(b"<<<<<<<") != (2 if multiple else 1):
+        raise RuntimeError("Unexpected number of Git conflict blocks")
     user = ctypes.windll.user32
     process = subprocess.Popen([exe, repo], env=env)
     hwnd = None
@@ -110,7 +114,24 @@ def exercise(exe, out, theme, root, typography=False):
                         raise
                     time.sleep(0.5)
 
-        def open_editor():
+        def record_block(label):
+            scale = dpi / 96
+            color = "#ffd5cc" if theme == "light" else "#45302b"
+            expected = 7 * (36 if typography else 21)
+            for _ in range(8):
+                with Image.open(record(label)) as shot:
+                    area = shot.crop((rect.right // 3, round(113 * scale),
+                                      rect.right * 2 // 3, rect.bottom - round(100 * scale))).convert("RGB")
+                delta = ImageChops.difference(area, Image.new("RGB", area.size, color)).convert("L")
+                box = delta.point(lambda value: 255 if value == 0 else 0).getbbox()
+                height = (box[3] - box[1]) / scale if box else 0
+                if abs(height - expected) <= 1:
+                    metrics.setdefault("highlight_height", {})[label] = height
+                    return
+                time.sleep(0.25)
+            raise RuntimeError(f"{label} shows {height} logical pixels of the expected {expected} pixel conflict")
+
+        def open_editor(label):
             scale = dpi / 96
             bounds = tuple(round(v * scale) for v in (45, height - 112, 200, height - 35))
             for _ in range(15):
@@ -119,7 +140,7 @@ def exercise(exe, out, theme, root, typography=False):
                     blue = sum(n for n, (r, g, b) in counts if b - r > 100 and b - g > 65)
                     if blue > 650 * scale**2:
                         click(hwnd, 110, height - 56)
-                        time.sleep(1)
+                        record_block(label)
                         return
                 time.sleep(0.4)
             raise RuntimeError("Resolve Conflicts button did not appear")
@@ -132,16 +153,25 @@ def exercise(exe, out, theme, root, typography=False):
                 if sum(delta.histogram()[20:]) < 250:
                     raise RuntimeError(f"Result editor did not change after {after}")
 
-        open_editor()
-        record("conflict")
         metrics = {}
+        open_editor("conflict")
         if typography:
             pitches = measure_panes(out / "conflict.png", dpi)
             if any(abs(step - 36) > 1 for pane in pitches for step in pane):
                 raise RuntimeError(f"Expected 36 logical pixels in all three panes, got {pitches}")
-            metrics = dict(editor_size=18, line_spacing=1.5, line_pitch=pitches)
+            metrics.update(editor_size=18, line_spacing=1.5, line_pitch=pitches)
+        if multiple:
+            click(hwnd, width - 70, 66)
+            record_block("second")
+            check_result_change("conflict", "second")
+            click(hwnd, width - 137, 66)
+            record_block("previous")
+            check_result_change("second", "previous")
         click(hwnd, 95, height - 58)
-        record("left")
+        if multiple:
+            record_block("left")
+        else:
+            record("left")
         check_result_change("conflict", "left")
         key(hwnd, 0x1B)
         time.sleep(1)
@@ -149,7 +179,13 @@ def exercise(exe, out, theme, root, typography=False):
         check_result_change("left", "cancelled")
         if path.read_bytes() != original or git("ls-files", "-u") != stages:
             raise RuntimeError("Cancel changed the file or index")
-        open_editor()
+        open_editor("reopened")
+        if multiple:
+            click(hwnd, width - 70, 66)
+            click(hwnd, 95, height - 58)
+            record_block("second-left")
+            if path.read_bytes() != original or git("ls-files", "-u") != stages:
+                raise RuntimeError("A preview changed the file or index")
         click(hwnd, 211, height - 58)
         record("right")
         check_result_change("conflict", "right")
@@ -162,14 +198,20 @@ def exercise(exe, out, theme, root, typography=False):
         time.sleep(1)
         record("applied")
         expected = git("show", "topic:settings.txt")
+        if multiple:
+            expected = expected.replace(b"panel = editor", b"panel = dock")
+            metrics.update(resolved_second_first=True, worktree_and_index_match_selection=True)
+        else:
+            metrics.update(worktree_and_index_match_topic=True)
         if git("ls-files", "-u") or git("show", ":settings.txt") != expected or path.read_bytes() != expected:
-            raise RuntimeError("Expected the incoming resolution in the work tree and index")
+            raise RuntimeError("Resolution does not match the chosen sides in the work tree and index")
         if git("rev-parse", "HEAD") != head:
             raise RuntimeError("Applying a resolution created a commit")
+        screenshots = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(out.glob("*.png"))}
         return dict(theme=theme, dpi=dpi, client=[rect.right, rect.bottom], head=head.decode().strip(),
                     git=git("--version").decode().strip(), binary=hashlib.sha256(exe.read_bytes()).hexdigest(),
                     original_sha256=hashlib.sha256(original).hexdigest(), result=expected.decode(),
-                    cancel_preserved_stages=True, worktree_and_index_match_topic=True, head_unchanged=True, **metrics)
+                    cancel_preserved_stages=True, head_unchanged=True, screenshots=screenshots, **metrics)
     finally:
         if hwnd and window_for(process.pid) == hwnd:
             user.PostMessageW(hwnd, 0x10, 0, 0)
@@ -188,6 +230,7 @@ if __name__ == "__main__":
     output = Path(sys.argv[2]).resolve()
     output.mkdir(parents=True, exist_ok=False)
     with TemporaryDirectory() as folder:
-        report = exercise(Path(sys.argv[1]).resolve(), output, sys.argv[3], Path(folder), "--typography" in sys.argv[4:])
+        report = exercise(Path(sys.argv[1]).resolve(), output, sys.argv[3], Path(folder),
+                          "--typography" in sys.argv[4:], "--multiple" in sys.argv[4:])
     (output / "manifest.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8", newline="\n")
     print(report)

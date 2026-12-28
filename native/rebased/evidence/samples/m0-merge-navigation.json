@@ -1,0 +1,37 @@
+{
+  "theme": "dark",
+  "dpi": 192,
+  "client": [
+    2880,
+    1704
+  ],
+  "head": "35f1ea6cf013e0e03efe521e2a40a216cd352e6a",
+  "git": "git version 2.56.1.windows.1",
+  "binary": "41611239fd745fcbe51de8afd544d1ab02d1750831ef1bf28cb7669c92716b38",
+  "original_sha256": "dc2ce66d09ee7394fa50de4119ea2237473b1a672249d47b574bf11e04e9f335",
+  "result": "[layout]\nview = editor\nzoom = 100\ncolumn_0 = visible\ncolumn_1 = visible\ncolumn_2 = visible\ncolumn_3 = visible\ncolumn_4 = visible\ncolumn_5 = visible\ncolumn_6 = visible\ncolumn_7 = visible\ncolumn_8 = visible\ncolumn_9 = visible\ncolumn_10 = visible\ncolumn_11 = visible\ncolumn_12 = visible\ncolumn_13 = visible\ncolumn_14 = visible\ncolumn_15 = visible\ncolumn_16 = visible\ncolumn_17 = visible\ncolumn_18 = visible\ncolumn_19 = visible\ncolumn_20 = visible\ncolumn_21 = visible\ncolumn_22 = visible\ncolumn_23 = visible\ncolumn_24 = visible\ncolumn_25 = visible\ncolumn_26 = visible\ncolumn_27 = visible\ncolumn_28 = visible\ncolumn_29 = visible\ncolumn_30 = visible\ncolumn_31 = visible\ncolumn_32 = visible\ncolumn_33 = visible\ncolumn_34 = visible\ncolumn_35 = visible\ncolumn_36 = visible\ncolumn_37 = visible\ncolumn_38 = visible\ncolumn_39 = visible\ncolumn_40 = visible\ncolumn_41 = visible\ncolumn_42 = visible\ncolumn_43 = visible\ncolumn_44 = visible\ncolumn_45 = visible\ncolumn_46 = visible\ncolumn_47 = visible\ncolumn_48 = visible\ncolumn_49 = visible\ncolumn_50 = visible\ncolumn_51 = visible\n[history]\npanel = dock\n",
+  "cancel_preserved_stages": true,
+  "head_unchanged": true,
+  "screenshots": {
+    "applied.png": "40a3d016a2ca7bb5cb1793339a5a4523faae3aeb637fb9a4482b971c46019dc1",
+    "cancelled.png": "dd0acd603eb9a63036d7372bcbe68b3ab714d7fdb2ff55774caf8c4671e5f2fc",
+    "conflict.png": "ff83e1189ff0f8fdefb9e7d57c9f282a61ecbfab432d2c480ed08d916c98fe47",
+    "left.png": "013cf4e27a39b1ec45ad89a47c48d9f56d377c7748b29d3e53502a9b272917bb",
+    "previous.png": "9f9c44d87474d45c820359505798b750dd2d0ec697e36376334727d4628001e3",
+    "reopened.png": "ff83e1189ff0f8fdefb9e7d57c9f282a61ecbfab432d2c480ed08d916c98fe47",
+    "right.png": "aa83238b569b07a4f3fafd23f0b706195d4f9ffec829799efbf3fc58867480be",
+    "second-left.png": "e1ada2e85dcdb887a385e096273e111ea4872439c40c48e0ecdf47d12f7d0853",
+    "second.png": "ca47f1e76260d48c22d87a2c5e5d830b61de5d14b540e92757a0fc437a7b5d16",
+    "workspace.png": "dd0acd603eb9a63036d7372bcbe68b3ab714d7fdb2ff55774caf8c4671e5f2fc"
+  },
+  "highlight_height": {
+    "conflict": 147.0,
+    "second": 147.0,
+    "previous": 147.0,
+    "left": 147.0,
+    "reopened": 147.0,
+    "second-left": 147.0
+  },
+  "resolved_second_first": true,
+  "worktree_and_index_match_selection": true
+}
