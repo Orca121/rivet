@@ -453,7 +453,12 @@ impl RootView {
     fn close_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.preferences = None;
         self.settings_note = None;
-        if self.surface != Surface::ProjectFile || !self.focus_project_editor(window, cx) {
+        let focused = match self.surface {
+            Surface::ProjectFile => self.focus_project_editor(window, cx),
+            Surface::Merge => self.focus_merge_result(window, cx),
+            _ => false,
+        };
+        if !focused {
             window.focus(&self.focus_handle, cx);
         }
         cx.notify();

@@ -200,7 +200,8 @@ impl RootView {
                 ("diff.previous", "icons/chevronUp.svg")
             };
             toolbar = toolbar.child(
-                ui::action(key, icon, tr(key), false).on_click(cx.listener(move |this, _, _, cx| this.move_difference(forward, cx))),
+                ui::action(key, icon, self.shortcut_tip(key, key), false)
+                    .on_click(cx.listener(move |this, _, _, cx| this.move_difference(forward, cx))),
             );
         }
         for mode in [false, true] {

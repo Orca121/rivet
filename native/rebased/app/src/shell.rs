@@ -559,21 +559,31 @@ impl RootView {
         self.settings.preferences.keymap.action(&text)
     }
 
+    pub(super) fn shortcut_tip(&self, action: &'static str, title: &'static str) -> String {
+        match self.settings.preferences.keymap.shortcut(action) {
+            Some(key) if !key.is_empty() => format!("{}  {key}", tr(title)),
+            _ => tr(title).into(),
+        }
+    }
+
     pub(super) fn shell_shortcut(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let key = event.keystroke.key.as_str();
         let mods = event.keystroke.modifiers;
+        let action = self.shortcut_action(event, cx);
         if matches!(
             (mods.secondary(cx), mods.alt, mods.shift, key),
             (true, false, _, "tab") | (false, true, false, "left" | "right")
-        ) && !self.project.inactive.is_empty()
+        ) && matches!(action, None | Some("merge.focus"))
+            && !self.project.inactive.is_empty()
             && self.panel_visible(self.project.file_panel(), cx)
         {
             self.cycle_project_tab(key == "left" || mods.shift, window, cx);
             cx.stop_propagation();
             return true;
         }
-        let Some(id) = self.shortcut_action(event, cx) else { return false };
+        let Some(id) = action else { return false };
         match id {
+            "diff.next" | "diff.previous" if self.surface == Surface::CommitDiff => self.move_difference(id == "diff.next", cx),
             "project.save" if self.project.active.editor.is_some() => self.save_project_editor(window, cx),
             "menu.close" if self.panel_visible(self.project.file_panel(), cx) => self.close_project_file(window, cx),
             "project" => self.toggle_project(window, cx),

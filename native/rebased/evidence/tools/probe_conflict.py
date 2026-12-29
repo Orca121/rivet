@@ -35,13 +35,17 @@ def measure_panes(path, dpi):
     return pitches
 
 
-def exercise(exe, out, theme, root, typography=False, multiple=False):
+def exercise(exe, out, theme, root, typography=False, multiple=False, keyboard=False):
+    multiple = multiple or keyboard
     repo = root / "merge-review"
     repo.mkdir()
     config = root / "settings.txt"
     settings = f"theme={theme}\nenable_indexing=false\n"
     if typography:
         settings += "editor_font=JetBrains Mono\neditor_size=18\nline_spacing=15\n"
+    if keyboard:
+        settings += ("shortcut=diff.previous=F6\nshortcut=merge.left=F8\n"
+                     "shortcut=merge.right=F9\nshortcut=merge.focus=F11\n")
     config.write_text(settings)
     env = dict(os.environ, REBASED_CONFIG=str(config), REBASED_START="status", REBASED_THEME=theme,
                GIT_OPTIONAL_LOCKS="0", GIT_AUTHOR_DATE="2023-11-15T12:00:00Z", GIT_COMMITTER_DATE="2023-11-15T12:00:00Z")
@@ -153,6 +157,24 @@ def exercise(exe, out, theme, root, typography=False, multiple=False):
                 if sum(delta.histogram()[20:]) < 250:
                     raise RuntimeError(f"Result editor did not change after {after}")
 
+        def command(number, x, y):
+            if keyboard:
+                key(hwnd, 0x70 + number - 1)
+            else:
+                click(hwnd, x, y)
+
+        def check_pane(label, expected):
+            with Image.open(record(label)) as frame:
+                band = frame.crop((0, round(106 * dpi / 96), rect.right, round(116 * dpi / 96))).convert("RGB")
+            focused = []
+            for index, pane in enumerate(("left", "result", "right")):
+                x = round((index + 0.5) * band.width / 3)
+                if any(b > r + 80 and b > g + 45 for r, g, b in (band.getpixel((x, y)) for y in range(band.height))):
+                    focused.append(pane)
+            if focused != [expected]:
+                raise RuntimeError(f"Expected only {expected} to show focus, got {focused}")
+            metrics.setdefault("pane_focus", []).append(expected)
+
         metrics = {}
         open_editor("conflict")
         if typography:
@@ -161,13 +183,13 @@ def exercise(exe, out, theme, root, typography=False, multiple=False):
                 raise RuntimeError(f"Expected 36 logical pixels in all three panes, got {pitches}")
             metrics.update(editor_size=18, line_spacing=1.5, line_pitch=pitches)
         if multiple:
-            click(hwnd, width - 70, 66)
+            command(7, width - 70, 66)
             record_block("second")
             check_result_change("conflict", "second")
-            click(hwnd, width - 137, 66)
+            command(6, width - 137, 66)
             record_block("previous")
             check_result_change("second", "previous")
-        click(hwnd, 95, height - 58)
+        command(8, 95, height - 58)
         if multiple:
             record_block("left")
         else:
@@ -180,13 +202,28 @@ def exercise(exe, out, theme, root, typography=False, multiple=False):
         if path.read_bytes() != original or git("ls-files", "-u") != stages:
             raise RuntimeError("Cancel changed the file or index")
         open_editor("reopened")
+        if keyboard:
+            check_pane("focus-result", "result")
+            for pane in ("right", "left"):
+                key(hwnd, 0x7A)
+                check_pane("focus-" + pane, pane)
+                user.PostMessageW(hwnd, 0x102, ord("?"), 1)
+            key(hwnd, 0x7A)
+            check_pane("focus-back", "result")
+            key(hwnd, 0x26)  # Up to the line before the first marker.
+            key(hwnd, 0x23)  # End
+            user.PostMessageW(hwnd, 0x102, ord("!"), 1)
+            time.sleep(0.5)
+            key(hwnd, 0x77)  # F8 must leave the line outside a conflict alone.
+            record_block("manual")
+            key(hwnd, 0x28)
         if multiple:
-            click(hwnd, width - 70, 66)
-            click(hwnd, 95, height - 58)
+            command(7, width - 70, 66)
+            command(8, 95, height - 58)
             record_block("second-left")
             if path.read_bytes() != original or git("ls-files", "-u") != stages:
                 raise RuntimeError("A preview changed the file or index")
-        click(hwnd, 211, height - 58)
+        command(9, 211, height - 58)
         record("right")
         check_result_change("conflict", "right")
         check_result_change("left", "right")
@@ -198,6 +235,9 @@ def exercise(exe, out, theme, root, typography=False, multiple=False):
         time.sleep(1)
         record("applied")
         expected = git("show", "topic:settings.txt")
+        if keyboard:
+            expected = expected.replace(b"[layout]", b"[layout]!")
+            metrics.update(keyboard=True, manual_edit_preserved=True, shortcuts=settings.splitlines()[2:])
         if multiple:
             expected = expected.replace(b"panel = editor", b"panel = dock")
             metrics.update(resolved_second_first=True, worktree_and_index_match_selection=True)
@@ -231,6 +271,6 @@ if __name__ == "__main__":
     output.mkdir(parents=True, exist_ok=False)
     with TemporaryDirectory() as folder:
         report = exercise(Path(sys.argv[1]).resolve(), output, sys.argv[3], Path(folder),
-                          "--typography" in sys.argv[4:], "--multiple" in sys.argv[4:])
+                          "--typography" in sys.argv[4:], "--multiple" in sys.argv[4:], "--keyboard" in sys.argv[4:])
     (output / "manifest.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8", newline="\n")
     print(report)

@@ -2,7 +2,26 @@ use super::*;
 use gpui::component::input::{Editor, EditorState, GutterStyle, InputEvent, TextDecoration, TextDecorationCollection};
 use gpui::{Entity, Subscription};
 use rebased_core::write_ops::ConflictFile;
+use std::ops::Range;
 use ui::message as tr;
+
+fn block_at(blocks: &[Range<usize>], cursor: usize) -> Option<usize> {
+    let index = blocks.partition_point(|block| block.end <= cursor);
+    blocks.get(index)?.contains(&cursor).then_some(index)
+}
+
+fn side_range(side: &str, part: &str) -> Option<Range<usize>> {
+    let part = part.trim_end_matches(['\r', '\n']);
+    if part.is_empty() {
+        return None;
+    }
+    let mut matches = side.match_indices(part).filter(|(offset, _)| {
+        let end = offset + part.len();
+        (*offset == 0 || side.as_bytes()[offset - 1] == b'\n') && (end == side.len() || matches!(side.as_bytes()[end], b'\n' | b'\r'))
+    });
+    let (start, _) = matches.next()?;
+    matches.next().is_none().then_some(start..start + part.len())
+}
 
 pub(super) struct ConflictEditor {
     file: ConflictFile,
@@ -11,13 +30,45 @@ pub(super) struct ConflictEditor {
     result: Entity<EditorState>,
     right: Entity<EditorState>,
     current: usize,
-    count: usize,
+    blocks: Vec<Range<usize>>,
+    active: [Option<Range<usize>>; 3],
     highlighted: Option<(u32, bool)>,
     marks: [TextDecorationCollection; 3],
     _changes: Subscription,
+    _cursor: Subscription,
 }
 
 impl ConflictEditor {
+    fn cycle_pane(&self, window: &mut Window, cx: &mut App) {
+        let target = if self.result.read(cx).focus_handle(cx).is_focused(window) {
+            &self.right
+        } else if self.right.read(cx).focus_handle(cx).is_focused(window) {
+            &self.left
+        } else {
+            &self.result
+        };
+        target.update(cx, |field, cx| field.focus(window, cx));
+    }
+
+    fn can_accept(&self, right: bool, window: &Window, cx: &App) -> bool {
+        for (index, state) in [&self.left, &self.result, &self.right].into_iter().enumerate() {
+            let field = state.read(cx);
+            if !field.focus_handle(cx).is_focused(window) {
+                continue;
+            }
+            let Some(range) = &self.active[index] else { return false };
+            let selection = field.selected_range();
+            if selection.start < range.start || selection.end > range.end {
+                return false;
+            }
+            if index == 1 {
+                return range.contains(&field.cursor());
+            }
+            return right == (index == 2) && (range.start..=range.end).contains(&field.cursor());
+        }
+        false
+    }
+
     fn highlight(&mut self, reveal: bool, window: &mut Window, cx: &mut App) {
         let style = (ui::diff().conflict, ui::show_numbers());
         if !reveal && self.highlighted == Some(style) {
@@ -26,34 +77,24 @@ impl ConflictEditor {
         self.highlighted = Some(style);
         let result = self.result.read(cx).value();
         let mut ranges = None;
-        self.count = 0;
-        for block in ConflictFile::conflicts(&result) {
-            if self.count <= self.current {
+        self.blocks.clear();
+        for (index, block) in ConflictFile::conflicts(&result).enumerate() {
+            self.blocks.push(block[1].clone());
+            if index <= self.current {
                 ranges = Some(block);
             }
-            self.count += 1;
         }
-        self.current = self.current.min(self.count.saturating_sub(1));
+        self.current = self.current.min(self.blocks.len().saturating_sub(1));
         for (index, state) in [&self.left, &self.result, &self.right].into_iter().enumerate() {
+            let range = ranges.as_ref().and_then(|ranges| {
+                if index == 1 {
+                    return Some(ranges[index].clone());
+                }
+                side_range(&state.read(cx).value(), &result[ranges[index].clone()])
+            });
+            self.active[index] = range.clone();
             let decorations = state.update(cx, |editor, cx| {
                 editor.set_line_number(style.1, window, cx);
-                let range = ranges.as_ref().and_then(|ranges| {
-                    if index == 1 {
-                        return Some(ranges[index].clone());
-                    }
-                    let part = result[ranges[index].clone()].trim_end_matches(['\r', '\n']);
-                    if part.is_empty() {
-                        return None;
-                    }
-                    let side = editor.value();
-                    let mut matches = side.match_indices(part).filter(|(offset, _)| {
-                        let end = offset + part.len();
-                        (*offset == 0 || side.as_bytes()[offset - 1] == b'\n')
-                            && (end == side.len() || matches!(side.as_bytes()[end], b'\n' | b'\r'))
-                    });
-                    let (start, _) = matches.next()?;
-                    matches.next().is_none().then_some(start..start + part.len())
-                });
                 if reveal {
                     if let Some(range) = &range {
                         editor.set_selected_range(range.start..range.start, cx);
@@ -75,6 +116,53 @@ impl ConflictEditor {
 }
 
 impl RootView {
+    pub(super) fn focus_merge_result(&self, window: &mut Window, cx: &mut App) -> bool {
+        let Some(editor) = &self.conflict_editor else { return false };
+        editor.result.update(cx, |field, cx| field.focus(window, cx));
+        true
+    }
+
+    pub(super) fn merge_shortcut(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.surface != Surface::Merge
+            || self.preferences.is_some()
+            || self.menu.is_some()
+            || self.project.leave.is_some()
+            || ui::popup_open(window)
+        {
+            return false;
+        }
+        let Some(editor) = &self.conflict_editor else { return false };
+        let Some(id) = self.shortcut_action(event, cx) else { return false };
+        match id {
+            "diff.next" | "diff.previous" => self.move_conflict(id == "diff.next", window, cx),
+            "merge.focus" => editor.cycle_pane(window, cx),
+            "merge.left" | "merge.right" => {
+                let right = id == "merge.right";
+                if !event.is_held && editor.can_accept(right, window, cx) {
+                    self.resolve_current(Some(right), window, cx);
+                }
+            }
+            _ => return false,
+        }
+        window.prevent_default();
+        cx.stop_propagation();
+        true
+    }
+
+    pub(super) fn merge_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let mods = event.keystroke.modifiers;
+        if mods.alt || mods.control || mods.platform {
+            return;
+        }
+        match event.keystroke.key.as_str() {
+            "escape" => self.cancel_conflict(window, cx),
+            "tab" if mods.shift => window.focus_prev(cx),
+            "tab" => window.focus_next(cx),
+            _ => return,
+        }
+        cx.stop_propagation();
+    }
+
     pub(super) fn open_conflict_path(&mut self, path: String, cx: &mut Context<Self>) {
         self.set_surface(Surface::Merge, cx);
         if self.git.conflicted.contains(&path) {
@@ -121,6 +209,17 @@ impl RootView {
         });
         let marks =
             [&left, &result, &right].map(|state| state.update(cx, |editor, cx| editor.create_decorations_collection(Vec::new(), cx)));
+        let cursor = cx.observe(&result, |this, field, cx| {
+            let Some(editor) = &mut this.conflict_editor else { return };
+            let Some(index) = block_at(&editor.blocks, field.read(cx).cursor()) else {
+                return;
+            };
+            if editor.current != index {
+                editor.current = index;
+                editor.highlighted = None;
+                cx.notify();
+            }
+        });
         let mut editor = ConflictEditor {
             marks,
             file,
@@ -129,11 +228,14 @@ impl RootView {
             result,
             right,
             current: 0,
-            count: 0,
+            blocks: Vec::new(),
+            active: Default::default(),
             highlighted: None,
             _changes: changes,
+            _cursor: cursor,
         };
         editor.highlight(true, window, cx);
+        editor.result.update(cx, |field, cx| field.focus(window, cx));
         self.conflict_editor = Some(editor);
     }
 
@@ -146,13 +248,14 @@ impl RootView {
 
     fn move_conflict(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(editor) = &mut self.conflict_editor else { return };
-        if editor.count < 2 {
+        let count = editor.blocks.len();
+        if count < 2 {
             return;
         }
         editor.current = if forward {
-            (editor.current + 1) % editor.count
+            (editor.current + 1) % count
         } else {
-            editor.current.checked_sub(1).unwrap_or(editor.count - 1)
+            editor.current.checked_sub(1).unwrap_or(count - 1)
         };
         editor.highlight(true, window, cx);
         cx.notify();
@@ -169,9 +272,11 @@ impl RootView {
             if right.is_none() {
                 editor.current = 0;
             }
-            editor.result.update(cx, |state, cx| state.set_value(value, window, cx));
+            editor.result.update(cx, |state, cx| {
+                state.replace_all(value, window, cx);
+                state.focus(window, cx);
+            });
             editor.highlight(true, window, cx);
-            window.focus(&self.focus_handle, cx);
             self.git.merge_result_note = None;
         } else {
             self.git.merge_result_note = Some(tr("merge.invalid").into());
@@ -201,7 +306,7 @@ impl RootView {
         }
     }
 
-    pub(super) fn conflict_panel(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    pub(super) fn conflict_panel(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let cancel = ui::button("cancel-resolution", tr("merge.cancel"), false)
             .on_click(cx.listener(|this, _, window, cx| this.cancel_conflict(window, cx)));
         let panel = div()
@@ -231,24 +336,34 @@ impl RootView {
                                 .text_color(rgb(ui::muted()))
                                 .child(editor.file.path().to_owned()),
                         )
-                        .when(editor.count > 1, |bar| {
+                        .when(editor.blocks.len() > 1, |bar| {
                             bar.child(
                                 div()
                                     .flex()
                                     .items_center()
                                     .gap_1()
                                     .child(
-                                        ui::action("merge.previous", "icons/chevronUp.svg", tr("merge.previous"), false)
-                                            .on_click(cx.listener(|this, _, window, cx| this.move_conflict(false, window, cx))),
+                                        ui::action(
+                                            "merge.previous",
+                                            "icons/chevronUp.svg",
+                                            self.shortcut_tip("diff.previous", "merge.previous"),
+                                            false,
+                                        )
+                                        .on_click(cx.listener(|this, _, window, cx| this.move_conflict(false, window, cx))),
                                     )
+                                    .child(div().text_color(rgb(ui::muted())).child(format!(
+                                        "{} / {}",
+                                        editor.current + 1,
+                                        editor.blocks.len()
+                                    )))
                                     .child(
-                                        div()
-                                            .text_color(rgb(ui::muted()))
-                                            .child(format!("{} / {}", editor.current + 1, editor.count)),
-                                    )
-                                    .child(
-                                        ui::action("merge.next", "icons/chevronDown.svg", tr("merge.next"), false)
-                                            .on_click(cx.listener(|this, _, window, cx| this.move_conflict(true, window, cx))),
+                                        ui::action(
+                                            "merge.next",
+                                            "icons/chevronDown.svg",
+                                            self.shortcut_tip("diff.next", "merge.next"),
+                                            false,
+                                        )
+                                        .on_click(cx.listener(|this, _, window, cx| this.move_conflict(true, window, cx))),
                                     ),
                             )
                         })
@@ -272,6 +387,8 @@ impl RootView {
             ("merge.result", &editor.result, false),
             (right, &editor.right, true),
         ] {
+            let focused = state.read(cx).focus_handle(cx).is_focused(window);
+            let tip = self.shortcut_tip("merge.focus", "merge.focus");
             columns = columns.child(
                 div()
                     .flex()
@@ -289,8 +406,10 @@ impl RootView {
                             .px_3()
                             .bg(rgb(ui::panel()))
                             .border_b_1()
-                            .border_color(rgb(ui::border()))
-                            .text_color(rgb(if readonly { ui::muted() } else { ui::accent() }))
+                            .border_color(rgb(if focused { ui::accent() } else { ui::border() }))
+                            .text_color(rgb(if focused { ui::accent() } else { ui::muted() }))
+                            .id(title)
+                            .tooltip(move |window, cx| ui::row_tooltip(tip.clone(), window, cx))
                             .child(tr(title)),
                     )
                     .child(
@@ -328,8 +447,13 @@ impl RootView {
             if !unresolved && side.is_some() {
                 continue;
             }
+            let tip = self.shortcut_tip(key, key);
             actions = actions.child(
-                ui::button(key, tr(key), false).on_click(cx.listener(move |this, _, window, cx| this.resolve_current(side, window, cx))),
+                ui::button(key, tr(key), false)
+                    .when(side.is_some(), |button| {
+                        button.tooltip(move |window, cx| ui::row_tooltip(tip.clone(), window, cx))
+                    })
+                    .on_click(cx.listener(move |this, _, window, cx| this.resolve_current(side, window, cx))),
             );
         }
         actions = actions.child(div().flex_1()).child(cancel);
@@ -361,5 +485,29 @@ impl RootView {
                     .child(status),
             )
             .child(actions)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn m0_merge_cursor_only_targets_a_containing_block() {
+        let blocks = [3..12, 12..27, 41..52];
+        for (cursor, index) in [(2, None), (3, Some(0)), (12, Some(1)), (27, None), (51, Some(2)), (52, None)] {
+            assert_eq!(block_at(&blocks, cursor), index);
+        }
+        assert_eq!(block_at(&[], 0), None);
+    }
+
+    #[test]
+    fn m0_merge_sides_require_unambiguous_complete_lines() {
+        let side = "foobar\r\nbar\r\n末尾";
+        assert_eq!(side_range(side, "bar\r\n"), Some(8..11));
+        assert_eq!(side_range(side, "末尾"), Some(13..19));
+        assert_eq!(side_range(side, "foo"), None);
+        assert_eq!(side_range(side, ""), None);
+        assert_eq!(side_range("x\nx\n", "x\n"), None);
     }
 }

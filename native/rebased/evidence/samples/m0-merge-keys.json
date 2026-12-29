@@ -1,0 +1,57 @@
+{
+  "theme": "dark",
+  "dpi": 192,
+  "client": [
+    2880,
+    1704
+  ],
+  "head": "35f1ea6cf013e0e03efe521e2a40a216cd352e6a",
+  "git": "git version 2.56.1.windows.1",
+  "binary": "2c3511748e32e534698821f6f6f2c7abb38bef9e63370fae96977fdf2d33e745",
+  "original_sha256": "dc2ce66d09ee7394fa50de4119ea2237473b1a672249d47b574bf11e04e9f335",
+  "result": "[layout]!\nview = editor\nzoom = 100\ncolumn_0 = visible\ncolumn_1 = visible\ncolumn_2 = visible\ncolumn_3 = visible\ncolumn_4 = visible\ncolumn_5 = visible\ncolumn_6 = visible\ncolumn_7 = visible\ncolumn_8 = visible\ncolumn_9 = visible\ncolumn_10 = visible\ncolumn_11 = visible\ncolumn_12 = visible\ncolumn_13 = visible\ncolumn_14 = visible\ncolumn_15 = visible\ncolumn_16 = visible\ncolumn_17 = visible\ncolumn_18 = visible\ncolumn_19 = visible\ncolumn_20 = visible\ncolumn_21 = visible\ncolumn_22 = visible\ncolumn_23 = visible\ncolumn_24 = visible\ncolumn_25 = visible\ncolumn_26 = visible\ncolumn_27 = visible\ncolumn_28 = visible\ncolumn_29 = visible\ncolumn_30 = visible\ncolumn_31 = visible\ncolumn_32 = visible\ncolumn_33 = visible\ncolumn_34 = visible\ncolumn_35 = visible\ncolumn_36 = visible\ncolumn_37 = visible\ncolumn_38 = visible\ncolumn_39 = visible\ncolumn_40 = visible\ncolumn_41 = visible\ncolumn_42 = visible\ncolumn_43 = visible\ncolumn_44 = visible\ncolumn_45 = visible\ncolumn_46 = visible\ncolumn_47 = visible\ncolumn_48 = visible\ncolumn_49 = visible\ncolumn_50 = visible\ncolumn_51 = visible\n[history]\npanel = dock\n",
+  "cancel_preserved_stages": true,
+  "head_unchanged": true,
+  "screenshots": {
+    "applied.png": "40a3d016a2ca7bb5cb1793339a5a4523faae3aeb637fb9a4482b971c46019dc1",
+    "cancelled.png": "dd0acd603eb9a63036d7372bcbe68b3ab714d7fdb2ff55774caf8c4671e5f2fc",
+    "conflict.png": "7bdce9444823da170615b46e2909fdf697507ad08cd9d245fb8c11b0d7512c6b",
+    "focus-back.png": "e2e76d3913601cc1198dd5f1614c04866105ba23b777b019bb42b1e66bb69371",
+    "focus-left.png": "00c9cddc2128f98459a4fc6a2ff9f35b68766e26bdad3d2952e98cb5fd4e4a91",
+    "focus-result.png": "1446b45c8627e282edc2d46b398165f8e5732124bcfca48da179f76579b85724",
+    "focus-right.png": "7d1fb2afa62d64b344b4cd1c7136dc42eac77979cf4b37f0027fe2ec0104d34b",
+    "left.png": "06122e47b2b8b05c9b9387fd899c968e8e9f61e702c6278043e2db5129ad6504",
+    "manual.png": "013c6e85477ff41b7d8ea67ed20a178c3ff0fbe491b94b1d23e8095a4a72812d",
+    "previous.png": "56f3c4c561fda14a79acd584362108553cf84e13963d4c6a524eb15eccce0474",
+    "reopened.png": "1446b45c8627e282edc2d46b398165f8e5732124bcfca48da179f76579b85724",
+    "right.png": "063cc0fb4a2ccec1c17360875429e329b2763ea4f9aeb0d44ddfddac8f0d43de",
+    "second-left.png": "8e0ba1d64cea0c8d83049541a557241b67f7b15a5472488593dd7be6c58a2ac5",
+    "second.png": "ce7b9cdd33a9b3f41d721a88d729e0fae514a2d6a2230e1f2ad979e814a5fdc5",
+    "workspace.png": "dd0acd603eb9a63036d7372bcbe68b3ab714d7fdb2ff55774caf8c4671e5f2fc"
+  },
+  "highlight_height": {
+    "conflict": 147.0,
+    "second": 147.0,
+    "previous": 147.0,
+    "left": 147.0,
+    "reopened": 147.0,
+    "manual": 147.0,
+    "second-left": 147.0
+  },
+  "pane_focus": [
+    "result",
+    "right",
+    "left",
+    "result"
+  ],
+  "keyboard": true,
+  "manual_edit_preserved": true,
+  "shortcuts": [
+    "shortcut=diff.previous=F6",
+    "shortcut=merge.left=F8",
+    "shortcut=merge.right=F9",
+    "shortcut=merge.focus=F11"
+  ],
+  "resolved_second_first": true,
+  "worktree_and_index_match_selection": true
+}

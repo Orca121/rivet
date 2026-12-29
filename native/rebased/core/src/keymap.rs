@@ -29,6 +29,11 @@ pub const BINDINGS: &[Binding] = &[
     binding("push", "Ctrl+Shift+K"),
     binding("menu.update", "Ctrl+T"),
     binding("log.filter", "Ctrl+L"),
+    binding("diff.next", "F7"),
+    binding("diff.previous", "Shift+F7"),
+    binding("merge.left", "Ctrl+Alt+R"),
+    binding("merge.right", "Ctrl+Alt+A"),
+    binding("merge.focus", "Ctrl+Shift+Tab"),
 ];
 
 pub fn lookup(id: &str) -> Option<Binding> {
@@ -37,6 +42,9 @@ pub fn lookup(id: &str) -> Option<Binding> {
 
 /// Return the canonical display form for a key supported by the native workspace.
 pub fn chord(control: bool, alt: bool, shift: bool, key: &str) -> Option<String> {
+    if control && !alt && shift && key.eq_ignore_ascii_case("tab") {
+        return Some("Ctrl+Shift+Tab".into());
+    }
     if key.len() > 3 || (!control && !alt && !(key.starts_with('f') || key.starts_with('F'))) {
         return None;
     }
@@ -165,6 +173,27 @@ mod tests {
         assert!(!map.modified());
         assert_eq!(chord(true, true, true, "f6").as_deref(), Some("Ctrl+Alt+Shift+F6"));
         assert_eq!(chord(false, false, false, "f11").as_deref(), Some("F11"));
+    }
+
+    #[test]
+    fn m0_diff_and_merge_use_the_active_keymap() {
+        let mut map = Keymap::default();
+        for (control, alt, shift, key, action) in [
+            (false, false, false, "f7", "diff.next"),
+            (false, false, true, "f7", "diff.previous"),
+            (true, true, false, "r", "merge.left"),
+            (true, true, false, "a", "merge.right"),
+            (true, false, true, "tab", "merge.focus"),
+        ] {
+            let shortcut = chord(control, alt, shift, key).unwrap();
+            assert_eq!(map.action(&shortcut), Some(action));
+            assert!(map.assign(action, "", false));
+            assert_eq!(map.action(&shortcut), None);
+        }
+        assert_eq!(chord(false, false, false, "tab"), None);
+        assert_eq!(chord(true, false, false, "tab"), None);
+        assert!(map.assign("diff.previous", "F7", false));
+        assert_eq!(map.action("F7"), Some("diff.previous"));
     }
 
     #[test]

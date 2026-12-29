@@ -1639,6 +1639,9 @@ mod tests {
         assert!(map.assign("log", "Alt+1", true));
         assert!(map.assign("settings", "F11", false));
         assert!(map.assign("quick.list", "", false));
+        assert!(map.assign("merge.focus", "F8", false));
+        assert!(map.assign("merge.left", "F7", true));
+        assert_eq!(map.shortcut("diff.next"), Some(""));
         let raw = settings.render() + "shortcut=unknown=F10\nshortcut=project=Alt+F4\nshortcut=log=V\n";
         assert_eq!(Settings::parse(&raw), settings);
     }

@@ -2868,10 +2868,7 @@ impl RootView {
             return;
         }
         if self.surface == Surface::Merge && self.git.session.is_some() {
-            if event.keystroke.key == "escape" {
-                self.cancel_conflict(window, cx);
-                cx.stop_propagation();
-            }
+            self.merge_key(event, window, cx);
             return;
         }
         let modifiers = event.keystroke.modifiers;
@@ -3074,7 +3071,6 @@ impl RootView {
             "q" => self.set_surface(Surface::Bookmarks, cx),
             "up" | "k" => self.move_selection(-1, cx),
             "down" | "j" => self.move_selection(1, cx),
-            "f7" if self.surface == Surface::CommitDiff => self.move_difference(!modifiers.shift, cx),
             "left" if log_active => self.select_log_related(false, cx),
             "right" if log_active => self.select_log_related(true, cx),
             "home" => self.jump_selection(false, cx),
@@ -4106,7 +4102,7 @@ impl RootView {
         .h_full()
     }
 
-    fn content(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn content(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let mut container = div()
             .flex()
             .flex_col()
@@ -4174,7 +4170,7 @@ impl RootView {
                 container = container.child(self.gitlab_panel(cx));
             }
             Surface::Merge => {
-                container = container.child(self.conflict_panel(cx));
+                container = container.child(self.conflict_panel(window, cx));
             }
         }
         container
@@ -5238,6 +5234,9 @@ impl Render for RootView {
                 if this.keymap_capture(event, window, cx) || this.welcome_key(event, window, cx) {
                     return;
                 }
+                if this.merge_shortcut(event, window, cx) {
+                    return;
+                }
                 if !this.intentions_key(event, window, cx) && !this.search_key(event, window, cx) {
                     this.menu_key(event, window, cx);
                 }
@@ -5257,7 +5256,7 @@ impl Render for RootView {
                             .min_h_0()
                             .overflow_hidden()
                             .child(self.shell_stripe(cx))
-                            .child(self.content(cx))
+                            .child(self.content(window, cx))
                             .child(self.shell_right_stripe(cx)),
                     )
                     .when(self.settings.preferences.show_status_bar, |root| {
