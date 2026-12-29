@@ -1,0 +1,153 @@
+{
+  "executable_sha256": "38e8ef8064302b82e14a870c9b3ea8b7878b3c8089f913b95b4736b3004f30d0",
+  "system_dpi": 192,
+  "dpi_virtualization": true,
+  "fixture": {
+    "commits": 160,
+    "files": 12,
+    "refs": 0,
+    "head": "5442a88d784b93883819a00f74c36c992e7d2f48",
+    "tree": "ed7dffe23b9c2116913d456114d58f79a7cbb129",
+    "count_objects": {
+      "count": "0",
+      "size": "0",
+      "in-pack": "163",
+      "packs": "1",
+      "size-pack": "28",
+      "prune-packable": "0",
+      "garbage": "0",
+      "size-garbage": "0"
+    },
+    "git_dir_bytes": 58463,
+    "commit_graph": false,
+    "gc_log": false,
+    "work_tree_sha256": "1355b2afb2c1ebb90471412403c1563280e686f71b6177a762b717dbef0ef1e8",
+    "git_version": "git version 2.56.1.windows.1"
+  },
+  "conflict_before_and_after": {
+    "head": "113b919fd7cfb1f843fdf35e1f60b530d0dd15a3",
+    "stages": [
+      "100644 3e5280cb1f1bc9eb43a4882b107d157ac22efbf3 1\tsettings.txt",
+      "100644 fc2f35e32ae6c00c1dd5fa18d8755c66f23b13f2 2\tsettings.txt",
+      "100644 7b8feeb46155955aa95a83fb5aa4d7f8d3eaedea 3\tsettings.txt"
+    ],
+    "all_commits": 163,
+    "reader_bytes": 11840000,
+    "diff_sha256": "5c6019705a15bcecbd32ff9adb3011526db4757f24baa9a3cd9afdb51b9d7616",
+    "file_sha256": "5894591dd9cae3dc6986eeb63e5a0b96e00d2985a45550de55734293c3548d29"
+  },
+  "views": {
+    "log-editor": {
+      "gpui": "M0 1920 1080 1 log-editor 163",
+      "capture": {
+        "client": [
+          16,
+          0,
+          3856,
+          2160
+        ],
+        "dpi": 96,
+        "source": "window"
+      },
+      "sha256": "b27563d5b74ff72a1f3e32f99466e115558308e07634440f5e3b8d3d5b986e64",
+      "interaction": {
+        "action": "wheel_down",
+        "region": [
+          170,
+          460,
+          1150,
+          760
+        ],
+        "changed_pixels": 23110
+      }
+    },
+    "diff": {
+      "gpui": "M0 1920 1080 1 diff 12",
+      "capture": {
+        "client": [
+          16,
+          0,
+          3856,
+          2160
+        ],
+        "dpi": 96,
+        "source": "window"
+      },
+      "sha256": "f8fc53f76dd98f68702017ab026c5134ec52b016b5bb2c73553b22bff16692af"
+    },
+    "editor": {
+      "gpui": "M0 1920 1080 1 editor 11840000 160000",
+      "capture": {
+        "client": [
+          16,
+          0,
+          3856,
+          2160
+        ],
+        "dpi": 96,
+        "source": "window"
+      },
+      "sha256": "7a34e21d7bddc3224100c6d67f6209d20c1bf5357353c962b9ce41108557d0b0",
+      "interaction": {
+        "action": "wheel_down",
+        "region": [
+          880,
+          460,
+          1860,
+          760
+        ],
+        "changed_pixels": 75936
+      }
+    },
+    "merge": {
+      "gpui": "M0 1920 1080 1 merge",
+      "capture": {
+        "client": [
+          16,
+          0,
+          3856,
+          2160
+        ],
+        "dpi": 96,
+        "source": "window"
+      },
+      "sha256": "a6514e57f0bbf0b85548da38bdd2e04a274580c59eff74b37c1ee1fe01e3c414",
+      "interaction": {
+        "action": "accept_left_preview",
+        "region": [
+          1340,
+          270,
+          2040,
+          680
+        ],
+        "changed_pixels": 20818,
+        "initial_highlight_height": 146.0,
+        "discard_changed_pixels": 71628
+      }
+    },
+    "log-tool": {
+      "gpui": "M0 1920 1080 1 log-tool 163",
+      "capture": {
+        "client": [
+          16,
+          0,
+          3856,
+          2160
+        ],
+        "dpi": 96,
+        "source": "window"
+      },
+      "sha256": "b54d79fa1026a26fcda1722ff5e6af769be9471b89156769a1a48cfd8d329ff9",
+      "interaction": {
+        "action": "wheel_down",
+        "region": [
+          532,
+          1740,
+          1512,
+          2040
+        ],
+        "changed_pixels": 21131
+      }
+    }
+  }
+}

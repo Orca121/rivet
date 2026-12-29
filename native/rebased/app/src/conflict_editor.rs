@@ -1,6 +1,8 @@
+mod leave;
 use super::*;
 use gpui::component::input::{Editor, EditorState, GutterStyle, InputEvent, TextDecoration, TextDecorationCollection};
 use gpui::{Entity, Subscription};
+pub(super) use leave::Leave;
 use rebased_core::write_ops::ConflictFile;
 use std::ops::Range;
 use ui::message as tr;
@@ -32,6 +34,7 @@ pub(super) struct ConflictEditor {
     current: usize,
     blocks: Vec<Range<usize>>,
     active: [Option<Range<usize>>; 3],
+    confirmation: Option<leave::Confirmation>,
     highlighted: Option<(u32, bool)>,
     marks: [TextDecorationCollection; 3],
     _changes: Subscription,
@@ -39,6 +42,14 @@ pub(super) struct ConflictEditor {
 }
 
 impl ConflictEditor {
+    fn initial_text(&self) -> std::borrow::Cow<'_, str> {
+        if self.rebasing {
+            self.file.rebase_preview().into()
+        } else {
+            self.file.original().into()
+        }
+    }
+
     fn cycle_pane(&self, window: &mut Window, cx: &mut App) {
         let target = if self.result.read(cx).focus_handle(cx).is_focused(window) {
             &self.right
@@ -75,10 +86,15 @@ impl ConflictEditor {
             return;
         }
         self.highlighted = Some(style);
-        let result = self.result.read(cx).value();
+        let field = self.result.read(cx);
+        let result = field.value();
+        let cursor = field.cursor();
         let mut ranges = None;
         self.blocks.clear();
         for (index, block) in ConflictFile::conflicts(&result).enumerate() {
+            if !reveal && block[1].contains(&cursor) {
+                self.current = index;
+            }
             self.blocks.push(block[1].clone());
             if index <= self.current {
                 ranges = Some(block);
@@ -92,10 +108,11 @@ impl ConflictEditor {
                 }
                 side_range(&state.read(cx).value(), &result[ranges[index].clone()])
             });
+            let scroll = reveal || (index != 1 && self.active[index] != range);
             self.active[index] = range.clone();
             let decorations = state.update(cx, |editor, cx| {
                 editor.set_line_number(style.1, window, cx);
-                if reveal {
+                if scroll {
                     if let Some(range) = &range {
                         editor.set_selected_range(range.start..range.start, cx);
                         let pitch = ui::editor_height();
@@ -178,6 +195,10 @@ impl RootView {
             return;
         }
         if let Some(editor) = &mut self.conflict_editor {
+            if let Some(prompt) = &editor.confirmation {
+                prompt.focus(window, cx);
+                return;
+            }
             editor.highlight(false, window, cx);
             return;
         }
@@ -230,17 +251,29 @@ impl RootView {
             current: 0,
             blocks: Vec::new(),
             active: Default::default(),
+            confirmation: None,
             highlighted: None,
             _changes: changes,
             _cursor: cursor,
         };
         editor.highlight(true, window, cx);
-        editor.result.update(cx, |field, cx| field.focus(window, cx));
+        let result = editor.result.entity_id();
         self.conflict_editor = Some(editor);
+        cx.on_next_frame(window, move |this, window, cx| {
+            if this.focus_handle.is_focused(window)
+                && this.preferences.is_none()
+                && this.menu.is_none()
+                && this
+                    .conflict_editor
+                    .as_ref()
+                    .is_some_and(|e| e.result.entity_id() == result && e.confirmation.is_none())
+            {
+                this.focus_merge_result(window, cx);
+            }
+        });
     }
 
-    pub(super) fn cancel_conflict(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.conflict_editor = None;
+    fn cancel_conflict(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.git.merge_path = None;
         self.set_surface(self.merge_return, cx);
         window.focus(&self.focus_handle, cx);
@@ -265,8 +298,7 @@ impl RootView {
         let Some(editor) = &mut self.conflict_editor else { return };
         let value = match right {
             Some(side) => ConflictFile::choose(&editor.result.read(cx).value(), editor.current, side),
-            None if editor.rebasing => Some(editor.file.rebase_preview()),
-            None => Some(editor.file.original().to_owned()),
+            None => Some(editor.initial_text().into_owned()),
         };
         if let Some(value) = value {
             if right.is_none() {
@@ -297,6 +329,7 @@ impl RootView {
                 self.git.last_write_note.clone_from(&self.git.merge_result_note);
                 self.git.refresh();
                 self.update_project_files(cx);
+                self.conflict_editor = None;
                 self.cancel_conflict(window, cx);
             }
             Err(error) => {
@@ -453,7 +486,11 @@ impl RootView {
                     .when(side.is_some(), |button| {
                         button.tooltip(move |window, cx| ui::row_tooltip(tip.clone(), window, cx))
                     })
-                    .on_click(cx.listener(move |this, _, window, cx| this.resolve_current(side, window, cx))),
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        if side.is_some() || !this.protect_merge(Leave::Restore, cx) {
+                            this.resolve_current(side, window, cx);
+                        }
+                    })),
             );
         }
         actions = actions.child(div().flex_1()).child(cancel);

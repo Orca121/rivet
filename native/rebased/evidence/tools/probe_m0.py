@@ -13,6 +13,7 @@ from tempfile import TemporaryDirectory
 import time
 
 from PIL import Image, ImageChops
+from probe_conflict import has_discard_prompt
 from probe_dock import capture, window_for
 from probe_workspace import click, key
 
@@ -83,6 +84,15 @@ def check_interaction(hwnd, pid, before, factor, name, temp, width, height):
     user = ctypes.windll.user32
     if name == "merge":
         scale = factor * 96 / user.GetDpiForWindow(hwnd)
+        with Image.open(before) as frame:
+            area = frame.crop((frame.width // 3, round(113 * factor),
+                               frame.width * 2 // 3, round(320 * factor))).convert("RGB")
+            delta = ImageChops.difference(area, Image.new("RGB", area.size, "#45302b")).convert("L")
+            marked = [y for y in range(area.height)
+                      if sum(delta.crop((0, y, area.width, y + 1)).histogram()[:3]) >= 8 * factor]
+            span = (marked[-1] - marked[0] + 1) / factor if marked else 0
+            if len(marked) < 132 * factor or abs(span - 147) > 2:
+                raise RuntimeError("Opening Merge with M did not preserve the seven-line diff3 block")
         click(hwnd, 95 * scale, (height - 58) * scale)
         region = (width // 3 + 30, 135, width // 3 + 380, 340)
         action = "accept_left_preview"
@@ -108,7 +118,10 @@ def check_interaction(hwnd, pid, before, factor, name, temp, width, height):
         count = sum(delta.histogram()[30:])
     if count < 250 * factor**2:
         raise RuntimeError(f"{action} did not change the content of {name}: {count}")
-    return dict(action=action, region=box, changed_pixels=count)
+    result = dict(action=action, region=box, changed_pixels=count)
+    if name == "merge":
+        result.update(initial_highlight_height=span)
+    return result
 
 
 def run(exe, repo, root, env, out, layout, compat, native, expected):
@@ -189,16 +202,24 @@ def run(exe, repo, root, env, out, layout, compat, native, expected):
                                                                   round(width / factor), round(height / factor))
         if layout == "editor":
             key(hwnd, 0x1B)
+            capture(hwnd, root / "discard.png", app.pid)
+            if not has_discard_prompt(root / "discard.png", factor):
+                raise RuntimeError("Missing confirmation for a modified merge result")
+            key(hwnd, 0x09)
+            key(hwnd, 0x0D)
             time.sleep(0.5)
             capture(hwnd, root / "cancelled.png", app.pid)
+            if has_discard_prompt(root / "cancelled.png", factor):
+                raise RuntimeError("The merge confirmation is still visible")
             with Image.open(root / "interaction.png") as before, Image.open(root / "cancelled.png") as after:
                 box = records["merge"]["interaction"]["region"]
                 change = ImageChops.difference(before.crop(box), after.crop(box)).convert("L")
                 count = sum(change.histogram()[30:])
                 if count < 250 * factor**2:
-                    raise RuntimeError("Conflict editor still visible after Escape")
-                records["merge"]["interaction"]["escape_changed_pixels"] = count
+                    raise RuntimeError("Conflict editor still visible after discard")
+                records["merge"]["interaction"]["discard_changed_pixels"] = count
     finally:
+        failed = sys.exc_info()[0] is not None
         if hwnd and window_for(app.pid, "Rivet") == hwnd:
             user.PostMessageW(hwnd, 0x10, 0, 0)
         try:
@@ -206,7 +227,8 @@ def run(exe, repo, root, env, out, layout, compat, native, expected):
         except subprocess.TimeoutExpired:
             app.terminate()
             app.wait()
-            raise
+            if not failed:
+                raise
     if app.returncode:
         raise RuntimeError(f"Rivet exited with {app.returncode}")
     return records

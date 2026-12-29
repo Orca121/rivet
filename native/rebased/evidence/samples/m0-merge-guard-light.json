@@ -1,0 +1,58 @@
+{
+  "theme": "light",
+  "dpi": 192,
+  "client": [
+    2880,
+    1704
+  ],
+  "head": "46973e1cd21ee73b886df6332830909458666abf",
+  "git": "git version 2.56.1.windows.1",
+  "binary": "38e8ef8064302b82e14a870c9b3ea8b7878b3c8089f913b95b4736b3004f30d0",
+  "original_sha256": "4911af70f09d50a79b19767b3891ef77fc691c69c19e735cf876d1273611322c",
+  "result": "same sample\nsame sample\nsame sample\n[layout]\nview = editor\nzoom = 100\n",
+  "cancel_preserved_stages": true,
+  "head_unchanged": true,
+  "screenshots": {
+    "applied.png": "a31e700f3e5f4a6d7067dce157d0da1893faa2dea46fe3c779535c91f4bf0c61",
+    "cancelled.png": "72a740a51ec5b18cdc45cd38d204f9820b805967ffe24272b8f822c7269a6a47",
+    "conflict.png": "cf7c4c2b99ca4006abd2fe7d48dfb1c695fc7a356143911580137b71f73fb194",
+    "discard-focused.png": "cb3e6e0f017e0a67dc0006707d27825fd0d71f1306e6f7e3fa23985a47664f2b",
+    "discard.png": "87e373c128a4fcb4fc68e523af0fceffa57c8ae2ace011560f9a055d2055f26a",
+    "left.png": "f3df5e967a9c3db1d782a37452f531d7e76d56d620c3770e08bc82322122e48e",
+    "reopened.png": "cf7c4c2b99ca4006abd2fe7d48dfb1c695fc7a356143911580137b71f73fb194",
+    "right.png": "01b242725d30c7d92b6ce01195e22a7389bebb20b6d3aec4810a2126868308b5",
+    "workspace.png": "72a740a51ec5b18cdc45cd38d204f9820b805967ffe24272b8f822c7269a6a47"
+  },
+  "pane_highlights": {
+    "conflict": [
+      36.0,
+      252.0,
+      36.0
+    ],
+    "reopened": [
+      36.0,
+      252.0,
+      36.0
+    ]
+  },
+  "editor_size": 18,
+  "line_spacing": 1.5,
+  "line_pitch": [
+    [
+      35.5,
+      36.0
+    ],
+    [
+      36.0,
+      36.0
+    ],
+    [
+      36.0,
+      36.0
+    ]
+  ],
+  "confirmations": [
+    "discard"
+  ],
+  "worktree_and_index_match_topic": true
+}

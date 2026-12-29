@@ -2741,6 +2741,12 @@ impl RootView {
             self.open_settings("plugins", cx);
             return;
         }
+        if self.conflict_editor.is_some()
+            && !matches!(surface, Surface::Settings | Surface::Search)
+            && (surface == Surface::Merge || self.protect_merge(conflict_editor::Leave::Visit(surface), cx))
+        {
+            return;
+        }
         if self.git.recovery.active() && matches!(surface, Surface::WriteMerge | Surface::Rebase) {
             self.show_recovery(cx);
             return;
@@ -3028,6 +3034,8 @@ impl RootView {
                     cx.notify();
                 } else {
                     self.set_surface(Surface::Merge, cx);
+                    window.prevent_default();
+                    cx.stop_propagation();
                 }
             }
             "z" => self.set_surface(Surface::Stash, cx),
@@ -5199,6 +5207,9 @@ impl Render for RootView {
                 cx.notify();
             }))
             .capture_key_down(cx.listener(|this, event, window, cx| {
+                if this.merge_prompt_key(event, window, cx) {
+                    return;
+                }
                 if this.reference_prompt.is_some() {
                     this.reference_key(event, window, cx);
                     return;
@@ -5278,6 +5289,7 @@ impl Render for RootView {
             .when_some(self.rollback_prompt.as_ref(), |root, p| root.child(self.rollback_dialog(p, cx)))
             .when_some(self.file_prompt.as_ref(), |root, p| root.child(self.file_action_dialog(p, cx)))
             .when(self.project.leave.is_some(), |root| root.child(self.unsaved_dialog(cx)))
+            .children(self.merge_prompt(cx))
             .children(self.presentation_overlay());
         root
     }

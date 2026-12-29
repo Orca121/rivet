@@ -233,7 +233,7 @@ impl RootView {
                     ("menu.select", "Ctrl+A"),
                     ("menu.find", "Ctrl+F"),
                 ] {
-                    let mut entry = item(key, shortcut, C::Edit(key)).enabled(editable);
+                    let mut entry = item(key, shortcut, C::Edit(key)).enabled(editable || self.conflict_editor.is_some());
                     entry.divider = matches!(key, "menu.cut" | "menu.find");
                     entries.push(entry);
                 }
@@ -331,7 +331,7 @@ impl RootView {
                 }
             }
             MenuCommand::Edit(key) => {
-                if self.focus_project_editor(window, cx) {
+                if self.focus_merge_result(window, cx) || self.focus_project_editor(window, cx) {
                     let action: Box<dyn gpui::Action> = match key {
                         "menu.undo" => Box::new(input::Undo),
                         "menu.redo" => Box::new(input::Redo),
@@ -407,7 +407,9 @@ impl RootView {
         match key {
             "escape" => {
                 self.menu = None;
-                if self.surface == Surface::ProjectFile {
+                if self.surface == Surface::Merge {
+                    self.focus_merge_result(window, cx);
+                } else if self.surface == Surface::ProjectFile {
                     self.focus_project_editor(window, cx);
                 }
             }

@@ -296,6 +296,13 @@ impl RootView {
         if self.project.leave.is_some() {
             return true;
         }
+        if self.conflict_editor.is_some() {
+            match &action {
+                Leave::Exit if self.protect_merge(conflict_editor::Leave::Exit, cx) => return true,
+                Leave::Repository(path) if self.protect_merge(conflict_editor::Leave::Repository(path.clone()), cx) => return true,
+                _ => {}
+            }
+        }
         let closing = match &action {
             Leave::Close(tabs) => *tabs,
             Leave::Reload => project::CloseTabs::One(self.project.tab_index),
