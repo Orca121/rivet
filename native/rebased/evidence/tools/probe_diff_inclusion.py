@@ -80,4 +80,4 @@ def inclusion(repo, env, hwnd, record, wheel, option):
 
 
 if __name__ == "__main__":
-    main(inclusion)
+    main(inclusion, bindings=[("diff.toggle", "F3")])

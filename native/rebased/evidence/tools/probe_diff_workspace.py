@@ -51,7 +51,7 @@ def fixture(root, env):
     return repo, state
 
 
-def run(exe, out, root, env, repo, theme, restart=False, exercise=None):
+def run(exe, out, root, env, repo, theme, restart=False, exercise=None, bindings=()):
     user = ctypes.windll.user32
     config = root / "settings.txt"
     if not restart:
@@ -61,18 +61,23 @@ def run(exe, out, root, env, repo, theme, restart=False, exercise=None):
             "shortcut=diff.file.next=F8\nshortcut=diff.file.previous=F9\nshortcut=merge.focus=F11\n",
             encoding="utf-8",
         )
-    if exercise:
+    if bindings:
         with config.open("a", encoding="utf-8") as keys:
-            keys.write("shortcut=diff.toggle=F3\n")
+            for action, key_name in bindings:
+                keys.write(f"shortcut={action}={key_name}\n")
     env = dict(env, REBASED_CONFIG=str(config), REBASED_START="m0")
     trace = root / "trace.log"
     with trace.open("wb") as log:
-        proc = subprocess.Popen([exe, repo], env=env, cwd=root, stderr=log)
+        proc = subprocess.Popen([exe, repo], env=env, cwd=root, stderr=log, creationflags=subprocess.CREATE_NO_WINDOW)
     hwnd = None
     try:
         for _ in range(200):
             hwnd = window_for(proc.pid, "Rivet")
-            if hwnd or proc.poll() is not None:
+            rect = wintypes.RECT()
+            if hwnd and user.GetClientRect(hwnd, ctypes.byref(rect)) and rect.right and rect.bottom:
+                break
+            hwnd = None
+            if proc.poll() is not None:
                 break
             time.sleep(0.1)
         if not hwnd:
@@ -88,10 +93,20 @@ def run(exe, out, root, env, repo, theme, restart=False, exercise=None):
             raise RuntimeError("Expected a 1440 by 852 logical viewport")
 
         def record(name):
-            if window_for(proc.pid, "Rivet") != hwnd:
-                raise RuntimeError("Lost target")
             path = out / (name + ".png")
-            capture(hwnd, path, proc.pid)
+            for attempt in range(3):
+                if proc.poll() is not None or window_for(proc.pid, "Rivet") != hwnd:
+                    raise RuntimeError("Lost target")
+                try:
+                    capture(hwnd, path, proc.pid)
+                    break
+                except RuntimeError as error:
+                    if str(error) != "Invalid capture" or attempt == 2:
+                        raise
+                except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+                    if attempt == 2:
+                        raise
+                time.sleep(0.45)
             print(name, flush=True)
             return path
 
@@ -341,7 +356,7 @@ def saved_options(root):
     return dict(values, diff_split=ratio)
 
 
-def main(exercise=None):
+def main(exercise=None, bindings=()):
     ctypes.windll.user32.SetProcessDPIAware()
     exe, out = (Path(p).resolve() for p in sys.argv[1:3])
     if not Path(os.environ.get("REBASED_FRAME", "")).is_file():
@@ -361,7 +376,7 @@ def main(exercise=None):
         env.update(TEMP=temp, TMP=temp)
         repo, state = fixture(root, env)
         before = state()
-        report = run(exe, out, root, env, repo, theme, exercise=exercise)
+        report = run(exe, out, root, env, repo, theme, exercise=exercise, bindings=bindings)
         if exercise is None:
             report["options"] = saved_options(root)
             run(exe, out, root, env, repo, theme, restart=True)

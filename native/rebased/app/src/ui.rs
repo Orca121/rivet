@@ -290,7 +290,12 @@ pub fn editor() -> crate::colors::Editor {
 pub fn diff() -> crate::colors::Editor {
     STYLE.with_borrow(|s| s.diff)
 }
-pub fn diff_source(text: String, language: &crate::colors::Syntax, emphasis: Option<std::ops::Range<usize>>) -> gpui::StyledText {
+pub fn diff_source(
+    text: String,
+    language: &crate::colors::Syntax,
+    emphasis: Option<std::ops::Range<usize>>,
+    selected: Option<std::ops::Range<usize>>,
+) -> gpui::StyledText {
     STYLE.with_borrow(|s| {
         let syntax = if s.options.highlight_syntax && text.len() <= 16384 {
             language.spans(&text, s.diff)
@@ -306,7 +311,16 @@ pub fn diff_source(text: String, language: &crate::colors::Syntax, emphasis: Opt
                 },
             )
         });
-        gpui::StyledText::new(text).with_highlights(gpui::combine_highlights(syntax, highlights))
+        let selected = selected.map(|range| {
+            (
+                range,
+                gpui::HighlightStyle {
+                    background_color: Some(rgb(s.diff.selection).into()),
+                    ..Default::default()
+                },
+            )
+        });
+        gpui::StyledText::new(text).with_highlights(gpui::combine_highlights(gpui::combine_highlights(syntax, highlights), selected))
     })
 }
 pub fn source(text: String, language: &crate::colors::Syntax) -> gpui::StyledText {
@@ -460,7 +474,16 @@ pub fn icon(path: &'static str) -> impl IntoElement {
 }
 
 pub fn interactive(id: impl Into<gpui::ElementId>) -> gpui::Stateful<Div> {
+    interactive_style(id, false)
+}
+
+fn interactive_style(id: impl Into<gpui::ElementId>, accent: bool) -> gpui::Stateful<Div> {
     let p = palette();
+    let (hover, pressed, focus) = if accent {
+        (p.accent_hover, p.accent_pressed, p.accent_text)
+    } else {
+        (p.hover, p.pressed, p.accent)
+    };
     div()
         .id(id.into())
         .tab_index(0)
@@ -473,9 +496,9 @@ pub fn interactive(id: impl Into<gpui::ElementId>) -> gpui::Stateful<Div> {
         .text_size(px(body()))
         .border_1()
         .border_color(gpui::transparent_black())
-        .hover(move |s| s.bg(rgb(p.hover)))
-        .active(move |s| s.bg(rgb(p.pressed)))
-        .focus_visible(move |s| s.border_color(rgb(p.accent)))
+        .hover(move |s| s.bg(rgb(hover)))
+        .active(move |s| s.bg(rgb(pressed)))
+        .focus_visible(move |s| s.border_color(rgb(focus)))
 }
 
 pub fn action(id: impl Into<gpui::ElementId>, path: &'static str, tip: impl Into<SharedString>, active: bool) -> gpui::Stateful<Div> {
@@ -489,13 +512,9 @@ pub fn action(id: impl Into<gpui::ElementId>, path: &'static str, tip: impl Into
 
 pub fn stripe_button(path: &'static str, tip: &'static str, active: bool) -> gpui::Stateful<Div> {
     let p = palette();
-    interactive(path)
+    interactive_style(path, active)
         .size(px(metrics::CONTROL))
-        .when(active, |el| {
-            el.bg(rgb(p.accent))
-                .hover(move |s| s.bg(rgb(p.accent_hover)))
-                .focus_visible(move |s| s.border_color(rgb(p.accent_text)))
-        })
+        .when(active, |el| el.bg(rgb(p.accent)))
         .tooltip(move |window, cx| Tooltip::new(tip).build(window, cx))
         .child(tinted_icon(path, metrics::STRIPE_ICON, if active { p.accent_text } else { p.icon }))
 }
@@ -512,17 +531,12 @@ pub fn icon_button(
 
 pub fn button(id: impl Into<SharedString>, label: impl Into<SharedString>, primary: bool) -> gpui::Stateful<Div> {
     let p = palette();
-    interactive(id.into())
+    interactive_style(id.into(), primary)
         .h(px(metrics::CONTROL))
         .px(px(13.0))
         .border_color(rgb(if primary { p.accent } else { p.outline }))
         .bg(rgb(if primary { p.accent } else { p.button }))
         .text_color(rgb(if primary { p.accent_text } else { p.fg }))
-        .when(primary, |el| {
-            el.hover(move |s| s.bg(rgb(p.accent_hover)))
-                .active(move |s| s.bg(rgb(p.accent_pressed)))
-                .focus_visible(move |s| s.border_color(rgb(p.accent_text)))
-        })
         .child(label.into())
 }
 
@@ -960,6 +974,14 @@ mod tests {
             ("surface", dark.panel),
         ] {
             assert_eq!(tokens[key], format!("#{value:06X}"), "{key}");
+        }
+    }
+
+    #[test]
+    fn m0_buttons_install_one_set_of_interaction_styles() {
+        for active in [false, true] {
+            let _ = stripe_button("icons/settings.svg", "Settings", active);
+            let _ = button("m0-test-button", "Apply", active);
         }
     }
 

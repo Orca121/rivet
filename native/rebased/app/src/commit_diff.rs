@@ -1,5 +1,6 @@
 mod layout;
 mod panes;
+mod selection;
 mod toolbar;
 mod viewer;
 

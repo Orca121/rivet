@@ -1,5 +1,5 @@
 use super::*;
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 
 #[derive(Default)]
 pub(crate) struct Viewer {
@@ -7,6 +7,9 @@ pub(crate) struct Viewer {
     pub(super) lists: [UniformListScrollHandle; 2],
     pub(super) wheel: [wheel::Wheel; 2],
     pub(super) writing: Cell<bool>,
+    pub(super) selection: Cell<Option<selection::Selection>>,
+    text_focus: [OnceCell<FocusHandle>; 2],
+    pub(super) selecting: Cell<Option<usize>>,
     pub(super) problem: RefCell<Option<String>>,
     pub(super) side: Cell<usize>,
     pub(super) cursor: Cell<usize>,
@@ -101,6 +104,9 @@ impl Viewer {
         }
         let data = Rc::new(Layout::new(page, format, &self.opened.borrow()));
         self.visual.set(None);
+        if !same || old.as_ref().is_some_and(|d| d.format.options.unified != options.unified) {
+            self.clear_text();
+        }
         if !same {
             self.cursor.set(data.changes.first().map_or(0, |c| c.source.start));
             self.side.set(usize::from(!options.unified));
@@ -165,6 +171,7 @@ impl Viewer {
 
     pub(super) fn navigate(&self, forward: bool) {
         if let (Some(data), Some(next)) = (self.current(), self.step(forward)) {
+            self.clear_text();
             self.reveal(&data, next, ScrollStrategy::Center);
         }
     }
@@ -174,7 +181,24 @@ impl Viewer {
         self.visual.set(None);
     }
 
+    pub(super) fn text_focus(&self, side: usize, cx: &App) -> &FocusHandle {
+        self.text_focus[side].get_or_init(|| cx.focus_handle())
+    }
+
+    pub(super) fn text_focused(&self, window: &Window, cx: &App) -> bool {
+        self.text_focus
+            .iter()
+            .filter_map(OnceCell::get)
+            .any(|focus| focus.contains_focused(window, cx))
+    }
+
+    pub(super) fn clear_text(&self) {
+        self.selection.set(None);
+        self.selecting.set(None);
+    }
+
     pub(super) fn select_row(&self, side: usize, index: usize, source: usize) {
+        self.clear_text();
         self.side.set(side);
         self.cursor.set(source);
         self.visual.set(Some((side, index)));
@@ -190,6 +214,7 @@ impl Viewer {
             Some((active, index)) if active == side => index,
             _ => data.locate(side, self.cursor.get()),
         };
+        self.clear_text();
         let other = 1 - side;
         let target = data.transfer(side, row as f32).floor() as usize;
         if let Some(line) = data.lines[other].get(target).filter(|line| line.content != Content::Blank) {

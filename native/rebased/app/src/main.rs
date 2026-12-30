@@ -2921,7 +2921,9 @@ impl RootView {
         if self.editor_key(event, window, cx) {
             return;
         }
-        if self.input.is_none() && (self.project_key(event, window, cx) || self.changes_key(event, window, cx)) {
+        if self.input.is_none()
+            && (self.diff_text_key(event, window, cx) || self.project_key(event, window, cx) || self.changes_key(event, window, cx))
+        {
             cx.stop_propagation();
             return;
         }

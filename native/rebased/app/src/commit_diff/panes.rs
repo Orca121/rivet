@@ -1,7 +1,10 @@
 use super::*;
+use gpui::component::menu::PopupMenuItem as Item;
 use gpui::component::scroll::{Scrollbar, ScrollbarMode, ScrollbarPlacement};
 use layout::{Fill, Line};
+use selection::DisplayMap;
 use std::ops::Range;
+use ui::ContextMenuExt;
 
 const DIVIDER: f32 = 24.;
 
@@ -15,23 +18,18 @@ fn backdrop(fill: Option<Fill>, e: colors::Editor) -> u32 {
     (blend(16) << 16) | (blend(8) << 8) | blend(0)
 }
 
-fn display_text(model: &Layout, row: &Line) -> (String, Option<Range<usize>>) {
+pub(super) fn display_text(model: &Layout, row: &Line) -> (String, DisplayMap) {
     let full = layout::text(&model.page.lines[row.source]);
     let slice = &full[row.slice.clone()];
     let options = model.format.options;
     let tabs = model.format.tab_size.max(1);
-    let span = row
-        .emphasis
-        .as_ref()
-        .map(|r| r.start.max(row.slice.start)..r.end.min(row.slice.end))
-        .filter(|r| !r.is_empty());
+    let mut map = DisplayMap::new(row);
     if !options.whitespace && !options.guides && !slice.contains('\t') {
-        return (slice.to_owned(), span.map(|r| r.start - row.slice.start..r.end - row.slice.start));
+        return (slice.to_owned(), map);
     }
     let mut result = String::with_capacity(slice.len());
     let mut indent = row.slice.start == 0;
     let mut column = 0;
-    let mut emphasis = None;
     for (offset, ch) in slice.char_indices() {
         let start = result.len();
         if matches!(ch, ' ' | '\t') {
@@ -52,12 +50,11 @@ fn display_text(model: &Layout, row: &Line) -> (String, Option<Range<usize>>) {
             indent = false;
             result.push(ch);
         }
-        if span.as_ref().is_some_and(|r| r.contains(&(row.slice.start + offset))) {
-            let range = emphasis.get_or_insert(start..start);
-            range.end = result.len();
+        if matches!(ch, ' ' | '\t') {
+            map.replace(offset, start..result.len());
         }
     }
-    (result, emphasis)
+    (result, map)
 }
 
 fn divider_paint(model: Rc<Layout>, viewer: Rc<Viewer>) -> impl IntoElement {
@@ -193,7 +190,7 @@ fn checkbox(
 
 fn gutter_width(model: &Layout, controls: bool) -> f32 {
     if !model.format.options.numbers.unwrap_or_else(ui::show_numbers) {
-        return if controls { 22. } else { 0. };
+        return if controls { 27. } else { 0. };
     }
     let width = (ui::editor_size() * 3.8).max(44.);
     let digits = model.page.total_rows.max(1).ilog10() as f32 + 1.;
@@ -364,7 +361,15 @@ fn gutter(doc: &Document, side: usize, cx: &Context<RootView>) -> AnyElement {
     gutter.into_any_element()
 }
 
-fn code_row(data: &Layout, index: usize, side: usize, view: &Rc<Viewer>, language: &colors::Syntax, cx: &Context<RootView>) -> AnyElement {
+fn code_row(
+    data: &Layout,
+    index: usize,
+    side: usize,
+    view: &Rc<Viewer>,
+    language: &colors::Syntax,
+    active: bool,
+    cx: &Context<RootView>,
+) -> AnyElement {
     let row = &data.lines[side][index];
     let e = ui::diff();
     let source = row.source;
@@ -407,7 +412,14 @@ fn code_row(data: &Layout, index: usize, side: usize, view: &Rc<Viewer>, languag
         }
         Content::Blank => {}
         Content::Text => {
-            let (text, span) = display_text(data, row);
+            let (text, map) = display_text(data, row);
+            let span = row
+                .emphasis
+                .as_ref()
+                .map(|r| r.start.max(row.slice.start)..r.end.min(row.slice.end))
+                .filter(|r| !r.is_empty())
+                .map(|r| map.display_range(r));
+            let selected = view.selection.get().and_then(|s| s.range(side, row)).map(|r| map.display_range(r));
             if data.format.options.unified {
                 let sign = match row.fill {
                     Some(Fill::Added) => "+",
@@ -416,12 +428,56 @@ fn code_row(data: &Layout, index: usize, side: usize, view: &Rc<Viewer>, languag
                 };
                 line = line.child(div().w(px(18.)).child(sign));
             }
-            let view = view.clone();
+            let styled = ui::diff_source(text, language, span, selected);
+            let layout = styled.layout().clone();
+            let caret = view
+                .selection
+                .get()
+                .filter(|_| active)
+                .and_then(|s| s.caret(side, row, &map, layout::text(&data.page.lines[source]).len()));
+            let caret_layout = layout.clone();
+            let hit = Rc::new(move |at| map.hit(&layout, at));
+            let down = view.clone();
+            let start = hit.clone();
+            let drag = view.clone();
             line = line
-                .child(div().flex_none().child(ui::diff_source(text, language, span)))
-                .on_click(cx.listener(move |_, _, _, cx| {
-                    view.select_row(side, index, source);
-                    cx.notify();
+                .cursor_text()
+                .relative()
+                .child(div().flex_none().child(styled))
+                .when_some(caret, |line, at| {
+                    line.child(
+                        canvas(
+                            |_, _, _| (),
+                            move |bounds, _, window, _| {
+                                let x = caret_layout.position_for_index(at).unwrap_or(caret_layout.bounds().origin).x;
+                                let area = Bounds::new(
+                                    point(x, bounds.top() + px(1.)),
+                                    size(px(1.), (bounds.size.height - px(2.)).max(px(1.))),
+                                );
+                                window.paint_quad(gpui::fill(area, rgb(e.fg)));
+                            },
+                        )
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full(),
+                    )
+                })
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |_, ev: &MouseDownEvent, window, cx| {
+                        window.focus(down.text_focus(side, cx), cx);
+                        window.prevent_default();
+                        cx.stop_propagation();
+                        down.select_text(side, index, start(ev.position), Some(ev));
+                        cx.notify();
+                    }),
+                )
+                .on_mouse_move(cx.listener(move |_, ev: &gpui::MouseMoveEvent, _, cx| {
+                    if drag.selecting.get() == Some(side) && ev.pressed_button == Some(MouseButton::Left) {
+                        drag.select_text(side, index, hit(ev.position), None);
+                        cx.notify();
+                    }
                 }));
         }
     }
@@ -439,7 +495,9 @@ impl RootView {
         let list = uniform_list(
             ("diff-code", side),
             data.lines[side].len(),
-            cx.processor(move |this, range: Range<usize>, _, cx| {
+            cx.processor(move |this, range: Range<usize>, window, cx| {
+                let active = (this.focus_handle.is_focused(window) || view.text_focused(window, cx))
+                    && this.active_diff().is_some_and(|v| Rc::ptr_eq(v, &view));
                 range
                     .map(|idx| {
                         let row = &data.lines[side][idx];
@@ -450,7 +508,7 @@ impl RootView {
                             file = this.file_language(data.page.file_at(row.source));
                             &file
                         };
-                        code_row(&data, idx, side, &view, language, cx)
+                        code_row(&data, idx, side, &view, language, active, cx)
                     })
                     .collect::<Vec<_>>()
             }),
@@ -466,7 +524,15 @@ impl RootView {
         } else {
             ScrollbarPlacement::BottomRight
         };
+        let up = doc.view.clone();
+        let outside = up.clone();
+        let menu_view = up.clone();
+        let owner = cx.weak_entity();
         let code = div()
+            .id(("diff-text", side))
+            .track_focus(doc.view.text_focus(side, cx))
+            .on_mouse_up(MouseButton::Left, move |_, _, _| up.selecting.set(None))
+            .on_mouse_up_out(MouseButton::Left, move |_, _, _| outside.selecting.set(None))
             .relative()
             .flex_1()
             .min_w_0()
@@ -500,6 +566,23 @@ impl RootView {
                             .viewport_from_layout(),
                     ),
                 )
+            })
+            .context_menu(move |menu, _, _| {
+                let copy = menu_view.clone();
+                let all = menu_view.clone();
+                let owner = owner.clone();
+                menu.item(Item::new(tr("diff.copy")).on_click(move |_, _, cx| {
+                    if let Some(text) = copy.copy_text(side) {
+                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+                    }
+                }))
+                .item(Item::new(tr("diff.select.all")).on_click(move |_, window, cx| {
+                    let _ = owner.update(cx, |this, cx| {
+                        this.activate_diff(source, window, cx);
+                        all.select_all_text(side);
+                        cx.notify();
+                    });
+                }))
             });
         let view = doc.view.clone();
         let display = div()
