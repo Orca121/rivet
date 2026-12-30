@@ -570,6 +570,13 @@ impl RootView {
         let key = event.keystroke.key.as_str();
         let mods = event.keystroke.modifiers;
         let action = self.shortcut_action(event, cx);
+        if let Some(id) = action {
+            if self.diff_shortcut(id, window, cx) {
+                self.present(id, "", cx);
+                cx.stop_propagation();
+                return true;
+            }
+        }
         if matches!(
             (mods.secondary(cx), mods.alt, mods.shift, key),
             (true, false, _, "tab") | (false, true, false, "left" | "right")
@@ -583,7 +590,6 @@ impl RootView {
         }
         let Some(id) = action else { return false };
         match id {
-            "diff.next" | "diff.previous" if self.surface == Surface::CommitDiff => self.move_difference(id == "diff.next", cx),
             "project.save" if self.project.active.editor.is_some() => self.save_project_editor(window, cx),
             "menu.close" if self.panel_visible(self.project.file_panel(), cx) => self.close_project_file(window, cx),
             "project" => self.toggle_project(window, cx),

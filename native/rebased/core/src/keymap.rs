@@ -31,6 +31,10 @@ pub const BINDINGS: &[Binding] = &[
     binding("log.filter", "Ctrl+L"),
     binding("diff.next", "F7"),
     binding("diff.previous", "Shift+F7"),
+    binding("diff.file.previous", "Alt+Shift+Left"),
+    binding("diff.file.next", "Alt+Shift+Right"),
+    binding("diff.settings", "Ctrl+Shift+D"),
+    binding("diff.edit", "F4"),
     binding("merge.left", "Ctrl+Alt+R"),
     binding("merge.right", "Ctrl+Alt+A"),
     binding("merge.focus", "Ctrl+Shift+Tab"),
@@ -44,6 +48,14 @@ pub fn lookup(id: &str) -> Option<Binding> {
 pub fn chord(control: bool, alt: bool, shift: bool, key: &str) -> Option<String> {
     if control && !alt && shift && key.eq_ignore_ascii_case("tab") {
         return Some("Ctrl+Shift+Tab".into());
+    }
+    if !control && alt && shift {
+        if key.eq_ignore_ascii_case("left") {
+            return Some("Alt+Shift+Left".into());
+        }
+        if key.eq_ignore_ascii_case("right") {
+            return Some("Alt+Shift+Right".into());
+        }
     }
     if key.len() > 3 || (!control && !alt && !(key.starts_with('f') || key.starts_with('F'))) {
         return None;
@@ -64,7 +76,7 @@ pub fn chord(control: bool, alt: bool, shift: bool, key: &str) -> Option<String>
     out.push_str(&key);
     match out.as_str() {
         "Alt+F4" | "Alt+F" | "Alt+E" | "Alt+V" | "Alt+G" | "Alt+T" | "Alt+F3" | "F2" | "Ctrl+A" | "Ctrl+C" | "Ctrl+V" | "Ctrl+X"
-        | "Ctrl+Z" | "Ctrl+Y" | "Ctrl+Shift+Z" | "Ctrl+Shift+V" | "Ctrl+Shift+C" | "F4" | "Ctrl+F" => None,
+        | "Ctrl+Z" | "Ctrl+Y" | "Ctrl+Shift+Z" | "Ctrl+Shift+V" | "Ctrl+Shift+C" | "Ctrl+F" => None,
         _ => Some(out),
     }
 }
@@ -155,7 +167,7 @@ mod tests {
             "Ctrl+V",
             "Ctrl+Shift+V",
             "Ctrl+Shift+C",
-            "F4",
+            "Alt+Left",
             "Ctrl+Ctrl+A",
             "Ctrl+F0",
             "Alt+F4",
@@ -181,6 +193,10 @@ mod tests {
         for (control, alt, shift, key, action) in [
             (false, false, false, "f7", "diff.next"),
             (false, false, true, "f7", "diff.previous"),
+            (false, true, true, "left", "diff.file.previous"),
+            (false, true, true, "right", "diff.file.next"),
+            (true, false, true, "d", "diff.settings"),
+            (false, false, false, "f4", "diff.edit"),
             (true, true, false, "r", "merge.left"),
             (true, true, false, "a", "merge.right"),
             (true, false, true, "tab", "merge.focus"),

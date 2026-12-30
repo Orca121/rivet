@@ -380,7 +380,7 @@ impl Syntax {
         self.base != Language::Plain || self.profile.as_ref().is_some_and(|p| p.has_rules())
     }
 
-    fn spans(&self, text: &str, e: Editor) -> Vec<(Range<usize>, gpui::HighlightStyle)> {
+    pub(super) fn spans(&self, text: &str, e: Editor) -> Vec<(Range<usize>, gpui::HighlightStyle)> {
         if let Some(profile) = self.profile.as_ref().filter(|p| p.has_rules()) {
             profile.spans(text, e.with_tokens(e.custom))
         } else {

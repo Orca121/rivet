@@ -1,0 +1,168 @@
+{
+  "theme": "light",
+  "dpi": 192,
+  "client": [
+    2880,
+    1704
+  ],
+  "options": {
+    "change_diff_unified": "false",
+    "change_diff_sync": "true",
+    "change_diff_expand": "true",
+    "change_diff_whitespace": "true",
+    "change_diff_wrap": "true",
+    "change_diff_guides": "false",
+    "change_diff_numbers": "true",
+    "change_diff_context": "4",
+    "log_diff_unified": "false",
+    "log_diff_sync": "true",
+    "log_diff_expand": "true",
+    "log_diff_whitespace": "false",
+    "log_diff_wrap": "false",
+    "log_diff_guides": "false",
+    "log_diff_context": "4",
+    "align_changes": "true",
+    "diff_split": 0.6532663106918335
+  },
+  "binary": "f76d822682f38516457c1a1003eb40f50bd6bc9cbc146276758dc9e378395eb9",
+  "fixture": {
+    "git": "git version 2.56.1.windows.1",
+    "head": "c7594d276c2e9b5b562706a016bced558e0d72a9",
+    "files": {
+      "display.ini": "b672fc0d0c5b67a8fa345c10f075b17bc906a150bc7153c2b0be429551efb244",
+      "toolbar.ini": "4ddd3a020b69af0cc17e12a9a66fe735f8452c8b56037a152fe843dd55cb6cf2"
+    },
+    "index": "9d87800a5761ba88f50612f9dfb9fdc9d47ba1a1f6bcdaf41f51a5faa3174770",
+    "diff": "fcef8a1ba0b5ed364e638a5662cdca96d1544abc5a95755aa23bd4863eb9e389"
+  },
+  "git_unchanged": true,
+  "checks": {
+    "divider_x": {
+      "split": 902.5,
+      "drag-left": 773.0,
+      "drag-right": 993.0,
+      "reset": 902.5,
+      "again": 902.5,
+      "wrapped-drag": 1055.0,
+      "unified": null,
+      "restart": 1055.0,
+      "reopened": 1055.0,
+      "commit": 1055.0,
+      "history-drag": 765.0,
+      "history-restored": 1055.0,
+      "history-unified": null
+    },
+    "first_paint_gutter_pixels": {
+      "left": 854,
+      "right": 854
+    },
+    "changed_text_pixels": {
+      "split_key-pop-next": [
+        49504,
+        57171
+      ],
+      "split_key-pop-back": [
+        0,
+        0
+      ],
+      "split_bar": [
+        49421,
+        48991
+      ],
+      "split_next": [
+        57600,
+        10556
+      ],
+      "next_previous": [
+        57600,
+        10556
+      ],
+      "split_previous": [
+        0,
+        0
+      ],
+      "again_sync-scroll": [
+        39314,
+        39279
+      ],
+      "sync-scroll_loose": [
+        0,
+        38470
+      ],
+      "fold_unfold-one": [
+        11843,
+        12063
+      ],
+      "long_horizontal": [
+        0,
+        29935
+      ],
+      "horizontal_wrap": [
+        0,
+        86692
+      ],
+      "wrap_aligned": [
+        8586,
+        0
+      ]
+    },
+    "first_change_height": {
+      "long": 21.0,
+      "wrap": 105.0,
+      "aligned": 105.0,
+      "wrapped-drag": 147.0
+    },
+    "changed_ui_pixels": {
+      "split_focus-left": 1072,
+      "split_settings-key": 8577,
+      "settings-key_settings": 0,
+      "split_next-file": 1221,
+      "split_previous-file": 0,
+      "next-file_long": 0,
+      "wrapped-drag_numbers-off": 51238,
+      "numbers-off_spaces": 396,
+      "restart_reopened": 1221,
+      "reopened_source": 33771
+    }
+  },
+  "screenshots": {
+    "again.png": "bf5f2ae6a88db6be612522ed624a017f5b87adf77f6e80ed916599b6f6e24459",
+    "aligned.png": "c7d25407199ea98abbbb94e216cc7bde7ca6b7f20a3b3e5c75aa812dfee42278",
+    "bar.png": "aeee4db47fd5dacb2f90327256a4786749de82eec749574f9ba422e1aff1439e",
+    "commit.png": "b02d12ef7d0a959ef7a446181a6b633964dc1c50d20f2ce1dae29f0c496f3025",
+    "drag-left.png": "b6cf9b2d5fce2673570b9777d422c297436ceade2d0e41fdf31aca54918f5a93",
+    "drag-right.png": "632854f92e3a5c2115ccc09f98efeffcb21f960604df20bee0c2f9db0a62d431",
+    "files.png": "5ccecdabdff4cee8d00d900ad11e277529c7260b8f1cb19b6193b95bd9817ba2",
+    "focus-left.png": "f23ee1057e7b8aa51b6ac1c1c35ec34039f66b2ce21f8b1e873705c93c8d60dd",
+    "fold.png": "948f1e1ba8d2fa129e128b0aba25ca6bbd1105481e9214f9d51a0dd833b862dd",
+    "history-drag.png": "e40b7bf950966896df3b719258ece32042df61a13606528569cc638ae3a97ab6",
+    "history-files.png": "1c664b7d27221964be362bdb51ea8e095932b55336410be881a82d4cc64b4a25",
+    "history-restored.png": "9d2e972cfed44ee0dfe111776c5cd97caf6a295a1213dcb020121b9134bdaa42",
+    "history-unified.png": "ddc3b677a3c31eb8ecd96a453674c33916ca347d5f9cfd4ba6fbf3fb7a1e34de",
+    "horizontal.png": "e5a616912c0555a81f772022077728442e8ee3d945722fe3a368a5cb44a5a30e",
+    "key-pop-back.png": "89fddff7ffe56b3945bb0a32567fd09ab399bbb20b2a1866f4567f3e28805778",
+    "key-pop-next.png": "3fe64072dcc0613a58783b1ab82016a51921c23a4b8f87874551d507d6525053",
+    "log.png": "4af41e9c724c79e642028ca1c07bb6ce8ff95d576743c5660c225bb5d3884fe1",
+    "long.png": "48b9189af9b0e2f7191de06864fe7d829521b3e1bebefc93795b17b0d76c40a0",
+    "loose.png": "e986ec5d01914f5cd2badb3d510b2d9f4f9aa8fae3d0d268610fc17fe99f59e6",
+    "menu-closed.png": "19b59fe070c98bcafd772835e5c5338d6894c64978bf76c11a33ccd1ddee2adc",
+    "next-file.png": "48b9189af9b0e2f7191de06864fe7d829521b3e1bebefc93795b17b0d76c40a0",
+    "next.png": "1e28e56a9115ee9cc4d6f8e55aa3b4981a94050bf8d6c555c2309c80cb334e50",
+    "numbers-off.png": "2b489203fa0f03b7d65ac6e7546509a119cfc128d2e5e4b3d52bd6bd005e2c47",
+    "previous-file.png": "12212a4b42c1df5f4bd7e30803419517f2070577f0ef473fb20fc4feb19e0479",
+    "previous.png": "c06017acd1a66cf3d63956dd338aa38ffc6df21421006220a0afb5e25d412c5d",
+    "reopened.png": "e39a4b4d02a37fb1215b29bb832572733bfd70274fd21f9f2a6360eb2b892513",
+    "reset.png": "f23ee1057e7b8aa51b6ac1c1c35ec34039f66b2ce21f8b1e873705c93c8d60dd",
+    "restart.png": "237209c447cd5597323171ec2337757537fe2f18e6052d54921d4e729e7ca6a3",
+    "settings-key.png": "0d6f9d7d3730c4733d454557b7fbf453a9b0d82b1c5147457cbd137789895794",
+    "settings.png": "40f07201ae9ae9d3a34492e62b00bf9f02aae0e6d1ed7c641c23d006430a0e21",
+    "source.png": "18188f3838f8205095b9e8945e9b9eb6e841cce3e1e95cfffda139c89e2b7966",
+    "spaces.png": "f03f0211768c98d71e1a9da0423e76371769915298622b68f9d9a13af99cac1b",
+    "split.png": "89fddff7ffe56b3945bb0a32567fd09ab399bbb20b2a1866f4567f3e28805778",
+    "sync-scroll.png": "19b59fe070c98bcafd772835e5c5338d6894c64978bf76c11a33ccd1ddee2adc",
+    "unfold-one.png": "1c341921a64e85543ab21f6b5ad7d9dc158c127b262aeba0abfd36833abf606b",
+    "unified.png": "d67f906dfc9c718fc6378e4da07d6680eaee883eb20354311862557331f63032",
+    "wrap.png": "c36cda807afd355914e91f540b9832a5b69fcb01ceada4a1705ede3a85cec6c8",
+    "wrapped-drag.png": "c91952b2521070654dc614f2cd907b3d4ad8e06343323b9b7c2929adee405680"
+  }
+}

@@ -42,7 +42,7 @@ impl DropdownMenu for Button {
 }
 
 impl MenuScope {
-    fn new(child: impl IntoElement) -> Self {
+    pub(crate) fn new(child: impl IntoElement) -> Self {
         // PopupMenu uses GPUI text_sm (0.875 rem) for items, groups and submenus.
         Self {
             child: child.into_any_element(),

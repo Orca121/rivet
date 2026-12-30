@@ -57,7 +57,6 @@ impl RootView {
                     if this.detail_selected.as_ref() != Some(&path) {
                         this.detail_selected = Some(path.clone());
                         this.git.load_file_diff(&path);
-                        this.seek_diff_row(0, cx);
                     }
                     if event.click_count() == 2 || matches!(event, gpui::ClickEvent::Keyboard(_)) {
                         this.workspace_selected(WorkspacePanelKind::Diff, window, cx);
@@ -128,7 +127,6 @@ impl RootView {
             if let Some(ui) = &mut self.log_ui {
                 ui.files_open = true;
             }
-            self.seek_diff_row(0, cx);
         }
         cx.notify();
     }

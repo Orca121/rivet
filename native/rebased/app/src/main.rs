@@ -31,7 +31,6 @@ mod colors;
 mod commit;
 mod commit_diff;
 mod conflict_editor;
-use commit_diff::side_by_side_rows;
 mod git_files;
 mod github;
 mod gitlab;
@@ -182,8 +181,6 @@ struct DiffPageState {
     new: String,
     first_row: usize,
     total_rows: usize,
-    /// Top row of the viewport inside this page.
-    scroll_row: usize,
 }
 
 /// Start index of the page that holds `index`.
@@ -677,8 +674,7 @@ struct RootView {
     focus_handle: FocusHandle,
     status_wheel: wheel::Wheel,
     status_scroll: UniformListScrollHandle,
-    diff_scroll: UniformListScrollHandle,
-    unified_diff: bool,
+    diff_view: Rc<commit_diff::Viewer>,
     write_diff_scroll: UniformListScrollHandle,
     merge_scroll: ScrollHandle,
 }
@@ -734,7 +730,7 @@ struct GitPanel {
     multi_detail: Vec<CommitDetail>,
     detail: Option<CommitDetail>,
     diff_parent: usize,
-    diff: rebased_core::RowPage,
+    diff: std::sync::Arc<rebased_core::RowPage>,
     diff_page: Option<DiffPageState>,
     write_message: String,
     recent_messages: commit::RecentMessages,
@@ -1957,7 +1953,15 @@ impl GitPanel {
             return;
         };
         let new = detail.summary.oid.clone();
-        match session.text_diff_honoring_attributes(&old, &new, path) {
+        let path = path.or_else(|| match detail.changed_paths.as_slice() {
+            [only] => Some(only.as_str()),
+            _ => None,
+        });
+        let patch = match path {
+            Some(name) => session.viewer_patch(&old, Some(&new), name),
+            None => session.text_diff_honoring_attributes(&old, &new, None),
+        };
+        match patch {
             Ok(text) => {
                 let total = paged_rows(&text, 0, 0).total_rows;
                 let limit = if total > LARGE_DIFF_ROWS {
@@ -1967,13 +1971,12 @@ impl GitPanel {
                         path: path.map(str::to_owned),
                         first_row: 0,
                         total_rows: total,
-                        scroll_row: 0,
                     });
                     DIFF_ROW_PAGE
                 } else {
                     total
                 };
-                self.diff = paged_rows(&text, 0, limit);
+                self.diff = paged_rows(&text, 0, limit).into();
             }
             Err(error) => self.error = Some(format!("diff: {error}")),
         }
@@ -1996,7 +1999,11 @@ impl GitPanel {
             self.diff_page = Some(state);
             return false;
         }
-        let text = match session.text_diff_honoring_attributes(&state.old, &state.new, state.path.as_deref()) {
+        let patch = match &state.path {
+            Some(name) => session.viewer_patch(&state.old, Some(&state.new), name),
+            None => session.text_diff_honoring_attributes(&state.old, &state.new, None),
+        };
+        let text = match patch {
             Ok(text) => text,
             Err(error) => {
                 self.error = Some(format!("diff: {error}"));
@@ -2009,11 +2016,10 @@ impl GitPanel {
             self.diff_page = Some(state);
             return false;
         }
-        self.diff = page;
+        self.diff = page.into();
         self.diff_page = Some(DiffPageState {
             first_row: next_first,
             total_rows: state.total_rows,
-            scroll_row: 0,
             ..state
         });
         true
@@ -2583,8 +2589,7 @@ impl RootView {
             focus_handle: cx.focus_handle(),
             status_wheel: wheel::Wheel::default(),
             status_scroll: UniformListScrollHandle::new(),
-            diff_scroll: UniformListScrollHandle::new(),
-            unified_diff: false,
+            diff_view: Default::default(),
             write_diff_scroll: UniformListScrollHandle::new(),
             merge_scroll: ScrollHandle::new(),
         };
@@ -2789,10 +2794,6 @@ impl RootView {
                 self.git.load_commit(self.git.log_start);
             }
             self.diff_open = true;
-            self.diff_scroll.scroll_to_item_strict(0, ScrollStrategy::Top);
-            if let Some(page) = self.git.diff_page.as_mut() {
-                page.scroll_row = 0;
-            }
         }
         self.workspace_target = match surface {
             Surface::Project => Some(WorkspacePanelKind::Project),
@@ -3111,10 +3112,6 @@ impl RootView {
                 Surface::CommitLog | Surface::Status if log_active => {
                     if let Some(index) = self.git.selected {
                         self.git.load_commit(index);
-                        if let Some(page) = self.git.diff_page.as_mut() {
-                            page.scroll_row = 0;
-                        }
-                        self.diff_scroll.scroll_to_item_strict(0, ScrollStrategy::Top);
                         self.set_surface(Surface::CommitDiff, cx);
                     }
                 }
@@ -3723,6 +3720,7 @@ impl RootView {
                 let index = if to_end { self.git.log_total - 1 } else { 0 };
                 self.select_commit(index, cx);
             }
+            Surface::CommitDiff => self.scroll_diff(if to_end { isize::MAX } else { isize::MIN }, cx),
             Surface::WriteDiff => {
                 self.jump_write_diff_cursor(to_end, cx);
             }
@@ -3929,48 +3927,6 @@ impl RootView {
                 state.vertical_scroll_handle.scroll_to_item(selected, ScrollStrategy::Top);
             }
         }
-        cx.notify();
-    }
-
-    /// Move the diff viewport by `delta` rows. The uniform list reports the
-    /// first visible row, so the target row stays in bounds.
-    fn scroll_diff(&mut self, delta: isize, cx: &mut Context<Self>) {
-        let top = self.diff_scroll.0.borrow().base_handle.top_item();
-        let count = if self.unified_diff {
-            self.git.diff.len()
-        } else {
-            side_by_side_rows(&self.git.diff).len()
-        };
-        let last = count.saturating_sub(1);
-        if let Some(state) = self.git.diff_page.as_mut() {
-            let target = state.scroll_row as isize + delta;
-            if target > last as isize {
-                if self.git.load_diff_page(true) {
-                    self.diff_scroll.scroll_to_item_strict(0, ScrollStrategy::Top);
-                }
-                cx.notify();
-                return;
-            }
-            if target < 0 {
-                if self.git.load_diff_page(false) {
-                    let count = if self.unified_diff {
-                        self.git.diff.len()
-                    } else {
-                        side_by_side_rows(&self.git.diff).len()
-                    };
-                    let row = count.saturating_sub(1);
-                    if let Some(page) = self.git.diff_page.as_mut() {
-                        page.scroll_row = row;
-                    }
-                    self.diff_scroll.scroll_to_item_strict(row, ScrollStrategy::Top);
-                }
-                cx.notify();
-                return;
-            }
-            state.scroll_row = target.max(0) as usize;
-        }
-        let target = (top as isize + delta).clamp(0, last as isize) as usize;
-        self.diff_scroll.scroll_to_item_strict(target, ScrollStrategy::Top);
         cx.notify();
     }
 
@@ -5393,21 +5349,6 @@ mod tests {
             2_000
         );
     }
-    #[test]
-    fn side_by_side_pairs_removed_and_added_lines() {
-        let diff = paged_rows("@@ -1,3 +1,3 @@\n same\n-old\n+new\n tail\n", 1, 4);
-        let rows = side_by_side_rows(&diff);
-        assert_eq!(rows.len(), 3);
-        assert_eq!(rows[0].old_no, Some(1));
-        assert_eq!(rows[0].new_no, Some(1));
-        assert_eq!(rows[1].old_text, "old");
-        assert_eq!(rows[1].new_text, "new");
-        assert!(rows[1].old_changed && rows[1].new_changed);
-        assert_eq!(rows[2].old_no, Some(3));
-        assert_eq!(rows[2].new_no, Some(3));
-        assert_eq!(rows[2].old_text, "tail");
-    }
-
     #[test]
     fn change_tree_groups_directories_and_respects_expansion() {
         let status = vec![

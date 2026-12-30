@@ -1,0 +1,530 @@
+use super::*;
+use gpui::component::scroll::{Scrollbar, ScrollbarMode, ScrollbarPlacement};
+use layout::{Fill, Line};
+use std::ops::Range;
+
+const DIVIDER: f32 = 24.;
+
+fn backdrop(fill: Option<Fill>, e: colors::Editor) -> u32 {
+    let Some(fill) = fill else { return e.bg };
+    let color = fill.color(e);
+    if fill != Fill::Modified {
+        return color;
+    }
+    let blend = |shift: u32| (((e.bg >> shift) & 255) * 3 + ((color >> shift) & 255) * 2) / 5;
+    (blend(16) << 16) | (blend(8) << 8) | blend(0)
+}
+
+fn display_text(model: &Layout, row: &Line) -> (String, Option<Range<usize>>) {
+    let full = layout::text(&model.page.lines[row.source]);
+    let slice = &full[row.slice.clone()];
+    let options = model.format.options;
+    let tabs = model.format.tab_size.max(1);
+    let span = row
+        .emphasis
+        .as_ref()
+        .map(|r| r.start.max(row.slice.start)..r.end.min(row.slice.end))
+        .filter(|r| !r.is_empty());
+    if !options.whitespace && !options.guides && !slice.contains('\t') {
+        return (slice.to_owned(), span.map(|r| r.start - row.slice.start..r.end - row.slice.start));
+    }
+    let mut result = String::with_capacity(slice.len());
+    let mut indent = row.slice.start == 0;
+    let mut column = 0;
+    let mut emphasis = None;
+    for (offset, ch) in slice.char_indices() {
+        let start = result.len();
+        if matches!(ch, ' ' | '\t') {
+            let spaces = if ch == '\t' { tabs } else { 1 };
+            for i in 0..spaces {
+                result.push(if options.guides && indent && column > 0 && column % tabs == 0 {
+                    '│'
+                } else if !options.whitespace {
+                    ' '
+                } else if ch == '\t' && i == 0 {
+                    '→'
+                } else {
+                    '·'
+                });
+                column += 1;
+            }
+        } else {
+            indent = false;
+            result.push(ch);
+        }
+        if span.as_ref().is_some_and(|r| r.contains(&(row.slice.start + offset))) {
+            let range = emphasis.get_or_insert(start..start);
+            range.end = result.len();
+        }
+    }
+    (result, emphasis)
+}
+
+fn divider_paint(model: Rc<Layout>, viewer: Rc<Viewer>) -> impl IntoElement {
+    let colors = ui::diff();
+    let pitch = ui::editor_height();
+    canvas(
+        |_, _, _| (),
+        move |bounds, _, window, _| {
+            let offsets = [viewer.scroll(0).offset().y, viewer.scroll(1).offset().y];
+            let top = bounds.origin.y;
+            let left = bounds.origin.x;
+            let right = left + bounds.size.width;
+            let mid = left + bounds.size.width * 0.5;
+            let bottom = top + bounds.size.height;
+            let y = |side: usize, row: usize| top + offsets[side] + px(pitch * row as f32);
+            let start = model
+                .changes
+                .partition_point(|b| y(0, b.sides[0].end) < top && y(1, b.sides[1].end) < top);
+            for block in &model.changes[start..] {
+                let a = y(0, block.sides[0].start);
+                let b = y(1, block.sides[1].start);
+                if a > bottom && b > bottom {
+                    break;
+                }
+                let c = y(0, block.sides[0].end);
+                let d = y(1, block.sides[1].end);
+                let mut path = PathBuilder::fill();
+                path.move_to(point(left, a));
+                path.cubic_bezier_to(point(right, b), point(mid, a), point(mid, b));
+                path.line_to(point(right, d));
+                path.cubic_bezier_to(point(left, c), point(mid, d), point(mid, c));
+                path.close();
+                if let Ok(path) = path.build() {
+                    window.paint_path(path, rgb(backdrop(Some(block.fill), colors)));
+                }
+                for (start, end) in [(a, b), (c, d)] {
+                    if start == end {
+                        continue;
+                    }
+                    let mut edge = PathBuilder::stroke(px(1.));
+                    edge.move_to(point(left, start));
+                    edge.cubic_bezier_to(point(right, end), point(mid, start), point(mid, end));
+                    if let Ok(path) = edge.build() {
+                        window.paint_path(path, rgb(block.fill.color(colors)));
+                    }
+                }
+            }
+        },
+    )
+    .size_full()
+}
+
+fn marks(model: Rc<Layout>, side: usize, left: bool) -> impl IntoElement {
+    let e = ui::diff();
+    canvas(
+        |_, _, _| (),
+        move |bounds, _, window, _| {
+            let rows = model.lines[side].len().max(1);
+            let unit = bounds.size.height / rows as f32;
+            let mut previous = None;
+            for block in &model.changes {
+                let range = &block.sides[side];
+                let y = (unit * range.start as f32).floor();
+                if previous == Some(y) {
+                    continue;
+                }
+                previous = Some(y);
+                let height = (unit * range.len() as f32).max(px(2.));
+                let area = Bounds::new(point(bounds.origin.x, bounds.origin.y + y), size(bounds.size.width, height));
+                window.paint_quad(gpui::fill(area, rgb(block.fill.color(e))));
+            }
+        },
+    )
+    .absolute()
+    .top_0()
+    .when(left, |c| c.left_0())
+    .when(!left, |c| c.right_0())
+    .h_full()
+    .w(px(10.))
+}
+
+fn title(doc: &Document, side: usize, cx: &Context<RootView>, git: &GitPanel) -> gpui::Div {
+    let file = doc.path.as_deref().and_then(project::git_path);
+    let name = doc
+        .path
+        .as_deref()
+        .and_then(Path::file_name)
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned();
+    let title = div()
+        .flex()
+        .items_center()
+        .flex_none()
+        .gap(px(4.))
+        .px(px(6.))
+        .w_full()
+        .h(px(29.))
+        .bg(rgb(ui::diff().bg))
+        .text_color(rgb(ui::diff().fg))
+        .border_b_1()
+        .border_color(rgb(if !doc.layout.format.options.unified && side == doc.view.side.get() {
+            ui::palette().accent
+        } else {
+            ui::border()
+        }))
+        .overflow_hidden();
+    let old = div()
+        .flex()
+        .items_center()
+        .gap(px(3.))
+        .min_w_0()
+        .overflow_hidden()
+        .child(ui::icon("icons/locked.svg"))
+        .child(div().flex_none().child(doc.left.clone()))
+        .child(div().ml(px(5.)).text_color(rgb(ui::muted())).truncate().child(name));
+    let mut current = div().flex().items_center().gap(px(8.)).min_w_0().overflow_hidden();
+    if let Some(path) = file.filter(|_| doc.source != Source::Log) {
+        if let Some(entry) = git
+            .status_by_path
+            .get(&path)
+            .and_then(|&index| git.status.get(index))
+            .filter(|e| !e.is_unmerged())
+        {
+            let checked = changes::checked(entry);
+            let partial = checked && entry.worktree != ' ';
+            let label = if checked { "diff.exclude" } else { "diff.include" };
+            current = current.child(
+                ui::interactive("diff-file-included")
+                    .size(px(22.))
+                    .child(ui::check_state(checked && !partial, partial))
+                    .tooltip(move |window, cx| ui::row_tooltip(tr(label), window, cx))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        let result = rebased_core::write_ops::set_paths_staged(&this.git.repo_path, &[path.as_str()], !checked);
+                        match result {
+                            Ok(()) => this.git.refresh_status(),
+                            Err(e) => this.git.last_write_note = Some(e),
+                        }
+                        cx.notify();
+                    })),
+            );
+        }
+    } else if doc.source == Source::Log {
+        current = current.child(ui::icon("icons/locked.svg"));
+    }
+    current = current.child(div().truncate().child(doc.right.clone()));
+    if doc.layout.format.options.unified {
+        title.child(old).child(ui::icon("icons/arrowRight.svg")).child(current)
+    } else if side == 0 {
+        title.child(old)
+    } else {
+        title.child(current)
+    }
+}
+
+fn gutter(doc: &Document, side: usize, cx: &Context<RootView>) -> AnyElement {
+    let model = &doc.layout;
+    if !model.format.options.numbers.unwrap_or_else(ui::show_numbers) {
+        return div().into_any_element();
+    }
+    let e = ui::diff();
+    let pitch = ui::editor_height();
+    let unified = model.format.options.unified;
+    let rows = &model.lines[side];
+    let scroll = doc.view.scroll(side);
+    let offset = -f32::from(scroll.offset().y);
+    let first = (offset / pitch).floor().max(0.) as usize;
+    let count = (f32::from(scroll.bounds().size.height) / pitch).ceil() as usize + 2;
+    let width = (ui::editor_size() * 3.8).max(44.);
+    let active = doc.view.cursor.get();
+    let current = model.current(active);
+    let mut gutter = ui::editor_text(div())
+        .relative()
+        .h_full()
+        .flex_none()
+        .overflow_hidden()
+        .w(px(if unified { width * 2. } else { width + 8. }))
+        .bg(rgb(e.bg));
+    for (index, row) in rows.iter().enumerate().skip(first).take(count) {
+        let numbers = row.numbers(&model.page);
+        let selected = if let Some(i) = current {
+            model.changes[i].sides[side].contains(&index)
+        } else {
+            row.source == active
+        };
+        let number = |n: Option<usize>| {
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_right()
+                .pr(px(10.))
+                .child(n.map(|n| n.to_string()).unwrap_or_default())
+        };
+        let view = doc.view.clone();
+        let source = row.source;
+        let mut line = div()
+            .id(("diff-line-number", index))
+            .absolute()
+            .left_0()
+            .top(px(index as f32 * pitch - offset))
+            .w_full()
+            .h(px(pitch))
+            .flex()
+            .items_center()
+            .text_color(rgb(if selected { e.active_number } else { e.numbers }))
+            .bg(rgb(backdrop(row.fill, e)))
+            .when(selected, |line| line.border_l_2().border_color(rgb(ui::palette().accent)))
+            .on_click(cx.listener(move |_, _, _, cx| {
+                view.select_row(side, index, source);
+                cx.notify();
+            }));
+        line = if unified {
+            line.child(number(numbers.0)).child(number(numbers.1))
+        } else {
+            line.child(number(if side == 0 { numbers.0 } else { numbers.1 }))
+        };
+        gutter = gutter.child(line);
+    }
+    gutter.into_any_element()
+}
+
+fn code_row(data: &Layout, index: usize, side: usize, view: &Rc<Viewer>, language: &colors::Syntax, cx: &Context<RootView>) -> AnyElement {
+    let row = &data.lines[side][index];
+    let e = ui::diff();
+    let source = row.source;
+    let mut line = ui::editor_text(div())
+        .id(("diff-content-row", index))
+        .flex()
+        .items_center()
+        .h(px(ui::editor_height()))
+        .min_w_full()
+        .px(px(7.))
+        .whitespace_nowrap()
+        .bg(rgb(backdrop(row.fill, e)))
+        .text_color(rgb(e.fg));
+    match row.content {
+        Content::File => {
+            let name = data
+                .page
+                .file_at(row.source)
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            line = line.bg(rgb(ui::panel())).text_color(rgb(ui::muted())).child(name);
+        }
+        Content::Fold(count) => {
+            let hidden = if count > 0 {
+                format!("… {count} {} …", tr("diff.hidden"))
+            } else {
+                "…".to_owned()
+            };
+            line = line.bg(rgb(e.gutter)).text_color(rgb(e.active_number)).child(hidden);
+            if data.page.coordinates[source] != (None, None) {
+                let view = view.clone();
+                line = line
+                    .cursor_pointer()
+                    .hover(|line| line.bg(rgb(ui::hover())))
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        view.expand(source);
+                        cx.notify();
+                    }));
+            }
+        }
+        Content::Blank => {}
+        Content::Text => {
+            let (text, span) = display_text(data, row);
+            if data.format.options.unified {
+                let sign = match row.fill {
+                    Some(Fill::Added) => "+",
+                    Some(Fill::Removed) => "−",
+                    _ => " ",
+                };
+                line = line.child(div().w(px(18.)).child(sign));
+            }
+            let view = view.clone();
+            line = line
+                .child(div().flex_none().child(ui::diff_source(text, language, span)))
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    view.select_row(side, index, source);
+                    cx.notify();
+                }));
+        }
+    }
+    line.into_any_element()
+}
+
+impl RootView {
+    fn diff_column(&self, doc: &Document, side: usize, cx: &mut Context<Self>) -> AnyElement {
+        let data = doc.layout.clone();
+        let view = doc.view.clone();
+        let label = title(doc, side, cx, &self.git);
+        let gutter = gutter(doc, side, cx);
+        let source = doc.source;
+        let lang = doc.path.as_deref().map(|path| self.file_language(Some(path)));
+        let list = uniform_list(
+            ("diff-code", side),
+            data.lines[side].len(),
+            cx.processor(move |this, range: Range<usize>, _, cx| {
+                range
+                    .map(|idx| {
+                        let row = &data.lines[side][idx];
+                        let file;
+                        let language = if let Some(lang) = &lang {
+                            lang
+                        } else {
+                            file = this.file_language(data.page.file_at(row.source));
+                            &file
+                        };
+                        code_row(&data, idx, side, &view, language, cx)
+                    })
+                    .collect::<Vec<_>>()
+            }),
+        )
+        .track_scroll(&doc.view.lists[side])
+        .with_width_from_item((!doc.layout.lines[side].is_empty()).then_some(doc.layout.widest[side]))
+        .with_horizontal_sizing_behavior(gpui::ListHorizontalSizingBehavior::Unconstrained)
+        .size_full();
+        let scroll = &doc.view.lists[side];
+        let outer_left = side == 0 && !doc.layout.format.options.unified;
+        let placement = if outer_left {
+            ScrollbarPlacement::BottomLeft
+        } else {
+            ScrollbarPlacement::BottomRight
+        };
+        let code = div()
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .overflow_hidden()
+            .child(
+                div()
+                    .size_full()
+                    .when(outer_left, |code| code.pl(px(10.)))
+                    .when(!outer_left, |code| code.pr(px(10.)))
+                    .child(list),
+            )
+            .child(doc.view.wheel[side].list(scroll))
+            .child(
+                div().absolute().top_0().left_0().size_full().child(
+                    Scrollbar::vertical(scroll)
+                        .id("diff-v")
+                        .placement(placement)
+                        .mode(ScrollbarMode::Always)
+                        .styles(|styles| styles.track(|t| t.width(px(10.))).thumb(|t| t.width(px(7.)).inset(px(1.5))))
+                        .viewport_from_layout(),
+                ),
+            )
+            .child(marks(doc.layout.clone(), side, outer_left))
+            .when(!doc.layout.format.options.wrap, |el| {
+                el.child(
+                    div().absolute().top_0().left_0().size_full().child(
+                        Scrollbar::horizontal(scroll)
+                            .id("diff-h")
+                            .placement(placement)
+                            .viewport_from_layout(),
+                    ),
+                )
+            });
+        let view = doc.view.clone();
+        let display = div()
+            .flex()
+            .flex_1()
+            .min_h_0()
+            .min_w_0()
+            .w_full()
+            .overflow_hidden()
+            .when(side == 0 && !doc.layout.format.options.unified, |r| r.flex_row_reverse())
+            .capture_any_mouse_down(cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                if event.button == MouseButton::Left {
+                    view.side.set(side);
+                    this.activate_diff(source, window, cx);
+                }
+            }))
+            .child(gutter)
+            .child(code);
+        div()
+            .id(("diff-pane", side))
+            .flex()
+            .flex_col()
+            .size_full()
+            .min_w_0()
+            .min_h_0()
+            .overflow_hidden()
+            .child(label)
+            .child(display)
+            .into_any_element()
+    }
+
+    pub(super) fn diff_body(&self, doc: Document, cx: &mut Context<Self>) -> AnyElement {
+        let view = doc.view.clone();
+        let model = doc.layout.clone();
+        let ratio = view.ratio(self.pane_sizes.diff_split);
+        let a = self.diff_column(&doc, 0, cx);
+        let owner = cx.weak_entity();
+        let mut body = div()
+            .flex()
+            .relative()
+            .w_full()
+            .flex_1()
+            .min_h_0()
+            .min_w_0()
+            .overflow_hidden()
+            .bg(rgb(ui::diff().bg))
+            .on_children_prepainted(move |children, window, _| {
+                let (Some(first), Some(last)) = (children.first(), children.get(usize::from(!model.format.options.unified))) else {
+                    return;
+                };
+                let bounds = Bounds::new(
+                    first.origin,
+                    size(last.origin.x + last.size.width - first.origin.x, first.size.height),
+                );
+                let resized = view.bounds.replace(bounds) != bounds;
+                if view.sync(&model) || resized {
+                    let owner = owner.clone();
+                    window.on_next_frame(move |_, cx| {
+                        let _ = owner.update(cx, |_, cx| cx.notify());
+                    });
+                }
+            });
+        if doc.layout.format.options.unified {
+            return body.child(a).into_any_element();
+        }
+        let b = self.diff_column(&doc, 1, cx);
+        let source = doc.source;
+        let active = doc.view.clone();
+        let restore = doc.view.clone();
+        let splitter = ui::splitter(
+            "diff-divider",
+            source,
+            |_, _, _| {},
+            cx.listener(move |this, event: &gpui::DragMoveEvent<Source>, _, cx| {
+                if *event.drag(cx) == source {
+                    this.pane_sizes.diff_split = active.change_split(event.event.position.x);
+                    this.queue_layout_save(false, cx);
+                    cx.notify();
+                }
+            }),
+        )
+        .absolute()
+        .top_0()
+        .left(gpui::relative(ratio))
+        .ml(px(-DIVIDER / 2.))
+        .w(px(DIVIDER))
+        .tooltip(|window, cx| ui::row_tooltip(tr("diff.reset"), window, cx))
+        .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
+            if event.click_count() == 2 {
+                restore.split.set(Some(0.5));
+                this.pane_sizes.diff_split = 0.5;
+                this.queue_layout_save(false, cx);
+                cx.notify();
+            }
+        }));
+        let bridge = div()
+            .absolute()
+            .top(px(29.))
+            .bottom_0()
+            .left(gpui::relative(ratio))
+            .ml(px(-DIVIDER / 2.))
+            .w(px(DIVIDER))
+            .overflow_hidden()
+            .child(divider_paint(doc.layout, doc.view));
+        body = body
+            .child(div().flex_none().h_full().w(gpui::relative(ratio)).pr(px(DIVIDER / 2.)).child(a))
+            .child(div().flex_1().min_w_0().h_full().pl(px(DIVIDER / 2.)).child(b))
+            .child(bridge)
+            .child(splitter);
+        body.into_any_element()
+    }
+}

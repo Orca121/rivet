@@ -502,6 +502,41 @@ impl RepositorySession {
         crate::write_ops::worktree_unified_diff(&self.path, path).map_err(|message| adapter_error("diff HEAD", message))
     }
 
+    /// Read the complete display context for one tracked file. Keep the base revision with the result.
+    pub fn worktree_view(&self, path: &str) -> Result<(Option<String>, crate::RowPage), RepoError> {
+        let head = match run_git(&self.path, &["rev-parse", "--verify", "--quiet", "HEAD"]) {
+            Ok(bytes) => Some(String::from_utf8_lossy(&bytes).trim().to_owned()),
+            Err(RepoError::Git { .. }) if run_git(&self.path, &["symbolic-ref", "-q", "HEAD"]).is_ok() => None,
+            Err(error) => return Err(error),
+        };
+        let base = match &head {
+            Some(oid) => oid.clone(),
+            None => self.empty_tree_oid()?,
+        };
+        let text = self.viewer_patch(&base, None, path)?;
+        Ok((head, crate::paged_rows(&text, 0, usize::MAX)))
+    }
+
+    /// Read all context for the file viewer without changing patch generation for staging.
+    pub fn viewer_patch(&self, base: &str, tip: Option<&str>, path: &str) -> Result<String, RepoError> {
+        if path.is_empty()
+            || !Path::new(path)
+                .components()
+                .all(|part| matches!(part, std::path::Component::Normal(_)))
+        {
+            return Err(RepoError::Format("expected a repository-relative file path".into()));
+        }
+        let mut args = vec!["--literal-pathspecs", "diff", "--no-color", "--unified=2147483647"];
+        if tip.is_none() {
+            args.push("--no-ext-diff");
+        }
+        args.extend(["--end-of-options", base]);
+        args.extend(tip);
+        args.extend(["--", path]);
+        let bytes = run_git(&self.path, &args)?;
+        String::from_utf8(bytes).map_err(|_| RepoError::Format("diff output is not valid UTF-8".into()))
+    }
+
     /// Read the index to work-tree diff for one path as unified diff text.
     pub fn unstaged_unified_diff(&self, path: &str) -> Result<String, RepoError> {
         crate::write_ops::unstaged_unified_diff(&self.path, path).map_err(|message| adapter_error("diff", message))
@@ -1565,6 +1600,39 @@ mod tests {
         assert_eq!(session.facts().object_format, "sha1");
         assert!(!session.facts().bare);
         assert_eq!(session.facts(), &detect_repo(dir.path()).unwrap());
+    }
+
+    #[test]
+    fn viewer_keeps_full_context_literal_paths_and_unstaged_bytes() {
+        let (dir, session) = init_with_commits("viewer_context");
+        let text = (1..=60).map(|n| format!("column {n}\n")).collect::<String>();
+        let file = dir.path().join("layout[1].ini");
+        std::fs::write(&file, &text).unwrap();
+        std::fs::write(dir.path().join("layout1.ini"), "other\n").unwrap();
+        raw_git(dir.path(), &["add", "."]);
+        raw_git(dir.path(), &["commit", "-qm", "Add preferences"]);
+        let oid = raw_git(dir.path(), &["rev-parse", "HEAD"]);
+        let edit = text.replace("column 16\n", "selected 16\n");
+        std::fs::write(&file, &edit).unwrap();
+        raw_git(dir.path(), &["--literal-pathspecs", "add", "layout[1].ini"]);
+        let edit = edit.replace("column 48\n", "selected 48  \n");
+        std::fs::write(&file, &edit).unwrap();
+        std::fs::write(dir.path().join("layout1.ini"), "unrelated\n").unwrap();
+        let before = raw_git(dir.path(), &["ls-files", "--stage"]);
+        let (base, page) = session.worktree_view("layout[1].ini").unwrap();
+        assert_eq!(base.as_deref(), Some(oid.trim()));
+        assert_eq!(page.len(), 63);
+        assert_eq!(page.coordinates[1], (Some(1), Some(1)));
+        assert_eq!(page.coordinates.last(), Some(&(Some(60), Some(60))));
+        assert!(page.lines.contains(&DiffLine::Added("selected 48  ".into())));
+        assert!(page.lines.contains(&DiffLine::Added("selected 16".into())));
+        assert_eq!(raw_git(dir.path(), &["ls-files", "--stage"]), before);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), edit);
+        assert!(session.viewer_patch("HEAD", None, "../escape").is_err());
+        assert!(session.viewer_patch("HEAD", None, "").is_err());
+        let committed = session.viewer_patch("HEAD^", Some("HEAD"), "layout[1].ini").unwrap();
+        assert!(committed.contains("+column 60"));
+        assert!(!committed.contains("other"));
     }
 
     #[test]

@@ -6,7 +6,20 @@ const GROUPS: &[(&str, &[&str])] = &[
     ("keyGeneral", &["settings", "quick.list", "menu.find.action", "search.files"]),
     ("keyWindows", &["project", "commit", "log", "terminal"]),
     ("keyEditor", &["project.save", "menu.close", "menu.reload"]),
-    ("diff", &["diff.next", "diff.previous", "merge.left", "merge.right", "merge.focus"]),
+    (
+        "diff",
+        &[
+            "diff.next",
+            "diff.previous",
+            "diff.file.previous",
+            "diff.file.next",
+            "diff.settings",
+            "diff.edit",
+            "merge.left",
+            "merge.right",
+            "merge.focus",
+        ],
+    ),
     (
         "vcs",
         &["changes.diff", "commit.editor", "commit.amend", "push", "menu.update", "log.filter"],

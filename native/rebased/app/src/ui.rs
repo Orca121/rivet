@@ -5,7 +5,7 @@
 //! depend on the original installation.
 
 mod dropdown;
-pub(crate) use dropdown::{ContextMenuExt, DropdownMenu};
+pub(crate) use dropdown::{ContextMenuExt, DropdownMenu, MenuScope};
 
 use std::borrow::Cow;
 use std::sync::{OnceLock, RwLock};
@@ -290,8 +290,24 @@ pub fn editor() -> crate::colors::Editor {
 pub fn diff() -> crate::colors::Editor {
     STYLE.with_borrow(|s| s.diff)
 }
-pub fn diff_source(text: String, language: &crate::colors::Syntax) -> gpui::StyledText {
-    STYLE.with_borrow(|s| crate::colors::source(text, s.diff, &s.options, language))
+pub fn diff_source(text: String, language: &crate::colors::Syntax, emphasis: Option<std::ops::Range<usize>>) -> gpui::StyledText {
+    STYLE.with_borrow(|s| {
+        let syntax = if s.options.highlight_syntax && text.len() <= 16384 {
+            language.spans(&text, s.diff)
+        } else {
+            Vec::new()
+        };
+        let highlights = emphasis.filter(|range| !range.is_empty()).map(|range| {
+            (
+                range,
+                gpui::HighlightStyle {
+                    background_color: Some(rgb(s.diff.changed).into()),
+                    ..Default::default()
+                },
+            )
+        });
+        gpui::StyledText::new(text).with_highlights(gpui::combine_highlights(syntax, highlights))
+    })
 }
 pub fn source(text: String, language: &crate::colors::Syntax) -> gpui::StyledText {
     STYLE.with_borrow(|s| crate::colors::source(text, s.editor, &s.options, language))
@@ -391,6 +407,8 @@ pub fn success() -> u32 {
 /// Embedded assets for `gpui::svg` and `gpui::img`.
 pub struct Assets;
 
+gpui::assets::icon_assets!(MenuAssets, [Check, ChevronLeft, ChevronRight, ExternalLink]);
+
 type EmbeddedIcon = (&'static str, &'static [u8]);
 const ICONS: &[EmbeddedIcon] = include!(concat!(env!("OUT_DIR"), "/assets.rs"));
 
@@ -399,10 +417,10 @@ impl AssetSource for Assets {
         if path == "logo.svg" {
             return Ok(Some(Cow::Borrowed(include_bytes!("../assets/logo.svg"))));
         }
-        Ok(ICONS
-            .binary_search_by_key(&path, |(name, _)| *name)
-            .ok()
-            .map(|i| Cow::Borrowed(ICONS[i].1)))
+        if let Ok(i) = ICONS.binary_search_by_key(&path, |(name, _)| *name) {
+            return Ok(Some(Cow::Borrowed(ICONS[i].1)));
+        }
+        MenuAssets.load(path)
     }
 
     fn list(&self, path: &str) -> Result<Vec<SharedString>> {
@@ -410,6 +428,7 @@ impl AssetSource for Assets {
             .iter()
             .filter(|(name, _)| name.starts_with(path))
             .map(|(name, _)| (*name).into())
+            .chain(MenuAssets.list(path)?)
             .collect())
     }
 }
@@ -814,7 +833,7 @@ pub fn splitter<T: Clone + 'static>(
     drag_value: T,
     on_drag_start: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
     on_drag_move: impl Fn(&DragMoveEvent<T>, &mut Window, &mut App) + 'static,
-) -> impl IntoElement {
+) -> gpui::Stateful<Div> {
     div()
         .id(id.into())
         .w(px(8.0))
@@ -854,6 +873,17 @@ pub fn horizontal_splitter(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn menu_icons_load_alongside_the_workbench_icons() {
+        let icons = MenuAssets.list("icons/").unwrap();
+        assert_eq!(icons.len(), 4);
+        for path in icons {
+            assert!(Assets.load(&path).unwrap().is_some());
+        }
+        assert!(Assets.load("icons/unified.svg").unwrap().is_some());
+        assert!(Assets.load("icons/absent.svg").unwrap().is_none());
+    }
 
     #[test]
     fn m0_editor_text_uses_the_editor_face_independently_of_the_shell() {

@@ -44,7 +44,9 @@ pub(super) struct FileTab {
     preview_wheel: wheel::Wheel,
     lines: UniformListScrollHandle,
     pub(crate) file: Option<PathBuf>,
-    pub(crate) diff: Option<rebased_core::RowPage>,
+    pub(crate) diff: Option<std::sync::Arc<rebased_core::RowPage>>,
+    pub(super) diff_base: Option<String>,
+    pub(super) diff_view: Rc<commit_diff::Viewer>,
     content: Option<Result<Preview, String>>,
     picture: Option<image_view::Picture>,
     parked_image: Option<image_view::View>,
@@ -357,6 +359,10 @@ impl RootView {
             self.refresh_project(cx);
             return true;
         }
+        if self.surface == Surface::Project && self.shortcut_action(event, cx) == Some("diff.edit") {
+            self.activate_project(self.project.selected, window, cx);
+            return true;
+        }
         if self.surface == Surface::ProjectFile && self.image_key(event, cx) {
             return true;
         }
@@ -389,6 +395,8 @@ impl RootView {
         if self.surface == Surface::ProjectFile {
             if key == "escape" && self.panel_visible(WorkspacePanelKind::Project, cx) {
                 self.workspace_selected(WorkspacePanelKind::Project, window, cx);
+            } else if let Some(delta) = delta.filter(|_| self.project.active.diff.is_some()) {
+                self.scroll_diff(delta, cx);
             } else if let (Some(delta), Some(Ok(Preview::Text { file, .. }))) = (delta, &self.project.active.content) {
                 self.project.active.line = self
                     .project
@@ -425,7 +433,7 @@ impl RootView {
                 };
                 self.workspace_selected(focus, window, cx);
             }
-            "enter" | "f4" => self.activate_project(index, window, cx),
+            "enter" => self.activate_project(index, window, cx),
             "right" if folder && !open => self.activate_project(index, window, cx),
             "left" if open => self.activate_project(index, window, cx),
             "left" => {
@@ -758,97 +766,41 @@ impl RootView {
         self.project.active.file = Some(path.clone().into());
         self.project.active.picture = None;
         self.project.active.content = None;
-        self.project.active.diff = None;
         let root = self.git.repo_path.clone();
+        let session = self.git.session.clone();
         let target = self.project.active.file.clone();
         self.project.active.read = Some(cx.spawn(async move |owner, cx| {
             let result = cx
                 .background_executor()
-                .spawn(async move { rebased_core::worktree_unified_diff(&root, &path).map(|patch| paged_rows(&patch, 0, usize::MAX)) })
+                .spawn(async move {
+                    let repo = match session {
+                        Some(repo) => repo,
+                        None => RepositorySession::open(&root)?,
+                    };
+                    repo.worktree_view(&path)
+                })
                 .await;
             let _ = owner.update(cx, |this, cx| {
                 let Some(tab) = this.project.all_tabs_mut().find(|t| t.change && t.file == target) else {
                     return;
                 };
                 match result {
-                    Ok(page) => tab.diff = Some(page),
-                    Err(reason) => tab.content = Some(Err(reason)),
+                    Ok((base, page)) => {
+                        tab.diff_base = base;
+                        if tab.diff.as_deref() != Some(&page) {
+                            tab.diff = Some(page.into());
+                        }
+                    }
+                    Err(reason) => {
+                        tab.diff = None;
+                        tab.content = Some(Err(reason.to_string()));
+                    }
                 }
                 tab.read = None;
                 cx.notify();
             });
         }));
         cx.notify();
-    }
-
-    fn change_diff_panel(&self, view: &FileTab, page: &rebased_core::RowPage, cx: &mut Context<Self>) -> AnyElement {
-        let unified = self.unified_diff;
-        let rows = commit_diff::rows(page, unified);
-        let language = self.file_language(view.file.as_deref());
-        let mut toolbar = div()
-            .bg(rgb(ui::panel()))
-            .flex()
-            .items_center()
-            .gap_1()
-            .h(px(m::ACTION_BAR))
-            .px_3()
-            .flex_none()
-            .child(
-                div()
-                    .flex_1()
-                    .truncate()
-                    .child(view.file.as_deref().unwrap_or(Path::new("")).to_string_lossy().into_owned()),
-            );
-        for mode in [false, true] {
-            let label = if mode { "diff.unified" } else { "diff.split" };
-            toolbar = toolbar.child(
-                ui::interactive(label)
-                    .px_2()
-                    .h(px(28.))
-                    .when(unified == mode, |el| el.bg(rgb(ui::selection_dim())))
-                    .child(tr(label))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.unified_diff = mode;
-                        cx.notify();
-                    })),
-            );
-        }
-        div()
-            .flex()
-            .flex_col()
-            .size_full()
-            .min_w_0()
-            .min_h_0()
-            .bg(rgb(ui::diff().bg))
-            .child(toolbar)
-            .child(
-                div()
-                    .flex()
-                    .bg(rgb(ui::panel()))
-                    .text_color(rgb(ui::muted()))
-                    .h(px(28.))
-                    .flex_none()
-                    .child(div().flex_1().pl_3().child(tr("changes.head")))
-                    .child(div().flex_1().pl_3().child(tr("changes.working"))),
-            )
-            .when(rows.is_empty(), |el| el.child(div().p_3().child(tr("diff.empty"))))
-            .child(
-                uniform_list(
-                    "changes-diff",
-                    rows.len(),
-                    cx.processor(move |_, range: std::ops::Range<usize>, _, _| {
-                        range
-                            .map(|i| commit_diff::render_row(&rows[i], unified, &language))
-                            .collect::<Vec<_>>()
-                    }),
-                )
-                .bg(rgb(ui::diff().bg))
-                .track_scroll(&view.lines)
-                .flex_1()
-                .min_h_0()
-                .w_full(),
-            )
-            .into_any_element()
     }
 
     pub(super) fn project_file_panel(&mut self, right: bool, cx: &mut Context<Self>) -> AnyElement {
@@ -867,7 +819,7 @@ impl RootView {
             return self.project_editor_panel(editor, right, cx);
         }
         if let Some(page) = &view.diff {
-            return self.change_diff_panel(view, page, cx);
+            return self.change_diff_panel(view, page.clone(), cx);
         }
         let p = ui::palette();
         let container = div()

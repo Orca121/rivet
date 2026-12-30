@@ -11,6 +11,7 @@ pub(super) struct PaneSizes {
     pub(super) message: f32,
     pub(super) preview_height: f32,
     pub(super) preview_width: f32,
+    pub(super) diff_split: f32,
 }
 
 impl Default for PaneSizes {
@@ -22,6 +23,7 @@ impl Default for PaneSizes {
             message: 212.,
             preview_height: 240.,
             preview_width: 420.,
+            diff_split: 0.5,
         }
     }
 }
@@ -48,6 +50,7 @@ impl PaneSizes {
         sizes.message = read("message", 54., 360.).unwrap_or(sizes.message);
         sizes.preview_height = read("preview_height", 112., 1200.).unwrap_or(sizes.preview_height);
         sizes.preview_width = read("preview_width", 220., 1600.).unwrap_or(sizes.preview_width);
+        sizes.diff_split = read("diff_split", 0.05, 0.95).unwrap_or(sizes.diff_split);
         sizes
     }
 }
@@ -61,6 +64,7 @@ fn encode_layout(state: &DockAreaState, sizes: PaneSizes) -> serde_json::Result<
         "message": sizes.message,
         "preview_height": sizes.preview_height,
         "preview_width": sizes.preview_width,
+        "diff_split": sizes.diff_split,
     });
     serde_json::to_vec(&data)
 }
@@ -585,8 +589,10 @@ mod tests {
                 message: 268.,
                 preview_height: 217.5,
                 preview_width: 404.,
+                diff_split: 0.5,
             }
         );
+        sizes.diff_split = 0.37;
         let bytes = encode_layout(&state, sizes).unwrap();
         assert_eq!(serde_json::from_slice::<DockAreaState>(&bytes).unwrap(), state);
         assert_eq!(decode_layout(&bytes), Some((state, sizes)));
@@ -603,7 +609,7 @@ mod tests {
         let decode = |data: &serde_json::Value| decode_layout(&serde_json::to_vec(data).unwrap());
         assert_eq!(decode(&data), Some((state.clone(), PaneSizes::default())));
         data["pane_sizes"] = serde_json::json!({
-            "summary": 168, "message": -1, "details": 1, "preview_width": 45000, "branches": "bad"
+            "summary": 168, "message": -1, "details": 1, "preview_width": 45000, "branches": "bad", "diff_split": 0.99
         });
         assert_eq!(
             decode(&data),

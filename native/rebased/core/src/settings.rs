@@ -350,6 +350,77 @@ impl SchemeFonts {
     }
 }
 
+/// Options for one diff location. Missing number preferences follow the editor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DiffOptions {
+    pub unified: bool,
+    pub sync: bool,
+    pub expand: bool,
+    pub context: u8,
+    pub numbers: Option<bool>,
+    pub whitespace: bool,
+    pub wrap: bool,
+    pub guides: bool,
+}
+
+impl Default for DiffOptions {
+    fn default() -> Self {
+        Self {
+            unified: false,
+            sync: true,
+            expand: true,
+            context: 4,
+            numbers: None,
+            whitespace: false,
+            wrap: false,
+            guides: false,
+        }
+    }
+}
+
+impl DiffOptions {
+    fn parse_field(&mut self, key: &str, value: &str) {
+        let flag = match key {
+            "unified" => &mut self.unified,
+            "sync" => &mut self.sync,
+            "expand" => &mut self.expand,
+            "whitespace" => &mut self.whitespace,
+            "wrap" => &mut self.wrap,
+            "guides" => &mut self.guides,
+            "numbers" => {
+                self.numbers = value.parse().ok();
+                return;
+            }
+            "context" => {
+                if let Ok(lines @ 0..=100) = value.parse() {
+                    self.context = lines;
+                }
+                return;
+            }
+            _ => return,
+        };
+        *flag = value.parse().unwrap_or(*flag);
+    }
+
+    fn render(&self, place: &str, text: &mut String) {
+        use std::fmt::Write;
+        for (key, flag) in [
+            ("unified", self.unified),
+            ("sync", self.sync),
+            ("expand", self.expand),
+            ("whitespace", self.whitespace),
+            ("wrap", self.wrap),
+            ("guides", self.guides),
+        ] {
+            let _ = writeln!(text, "{place}_{key}={flag}");
+        }
+        if let Some(numbers) = self.numbers {
+            let _ = writeln!(text, "{place}_numbers={numbers}");
+        }
+        let _ = writeln!(text, "{place}_context={}", self.context);
+    }
+}
+
 /// Display and workspace preferences. Empty names select the current theme defaults.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Preferences {
@@ -395,6 +466,9 @@ pub struct Preferences {
     pub image_grid: bool,
     pub show_hidden: bool,
     pub line_numbers: bool,
+    pub change_diff: DiffOptions,
+    pub log_diff: DiffOptions,
+    pub align_changes: bool,
     pub ligatures: bool,
     pub monospaced: bool,
     pub soft_wrap: bool,
@@ -537,6 +611,9 @@ impl Default for Preferences {
             image_grid: false,
             show_hidden: false,
             line_numbers: true,
+            change_diff: DiffOptions::default(),
+            log_diff: DiffOptions::default(),
+            align_changes: false,
             ligatures: false,
             monospaced: false,
             soft_wrap: false,
@@ -751,6 +828,9 @@ impl Preferences {
             "image_grid" => self.image_grid = value.parse().unwrap_or(self.image_grid),
             "show_hidden" => self.show_hidden = value.parse().unwrap_or(self.show_hidden),
             "line_numbers" => self.line_numbers = value.parse().unwrap_or(self.line_numbers),
+            "align_changes" => self.align_changes = value.parse().unwrap_or(self.align_changes),
+            _ if key.starts_with("change_diff_") => self.change_diff.parse_field(&key["change_diff_".len()..], value),
+            _ if key.starts_with("log_diff_") => self.log_diff.parse_field(&key["log_diff_".len()..], value),
             "ligatures" => self.ligatures = value.parse().unwrap_or(self.ligatures),
             "monospaced" => self.monospaced = value.parse().unwrap_or(self.monospaced),
             "soft_wrap" => self.soft_wrap = value.parse().unwrap_or(self.soft_wrap),
@@ -1015,6 +1095,9 @@ impl Preferences {
         let _ = writeln!(text, "image_grid={}", self.image_grid);
         let _ = writeln!(text, "show_hidden={}", self.show_hidden);
         let _ = writeln!(text, "line_numbers={}", self.line_numbers);
+        self.change_diff.render("change_diff", text);
+        self.log_diff.render("log_diff", text);
+        let _ = writeln!(text, "align_changes={}", self.align_changes);
         let _ = writeln!(text, "ligatures={}", self.ligatures);
         let _ = writeln!(text, "monospaced={}", self.monospaced);
         let _ = writeln!(text, "soft_wrap={}", self.soft_wrap);
@@ -1494,6 +1577,22 @@ mod tests {
         assert_eq!(Settings::parse(&settings.render()), settings);
         settings.preferences.live_body = "abc\nother=bad".into();
         assert!(!settings.preferences.valid());
+    }
+
+    #[test]
+    fn diff_settings_keep_log_and_changes_independent() {
+        let settings = Settings::parse(concat!(
+            "change_diff_unified=true\nchange_diff_sync=false\nchange_diff_context=0\n",
+            "log_diff_expand=false\nlog_diff_numbers=false\nlog_diff_whitespace=true\n",
+            "log_diff_wrap=true\nlog_diff_guides=true\nlog_diff_context=999\nalign_changes=true\n"
+        ));
+        let p = &settings.preferences;
+        assert!(p.change_diff.unified && p.change_diff.expand && !p.change_diff.sync);
+        assert!(!p.log_diff.unified && !p.log_diff.expand && p.log_diff.sync);
+        assert_eq!((p.change_diff.numbers, p.log_diff.numbers), (None, Some(false)));
+        assert_eq!((p.change_diff.context, p.log_diff.context), (0, 4));
+        assert!(p.log_diff.whitespace && p.log_diff.wrap && p.log_diff.guides && p.align_changes);
+        assert_eq!(Settings::parse(&settings.render()), settings);
     }
 
     #[test]

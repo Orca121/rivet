@@ -208,7 +208,6 @@ impl RootView {
         if changed {
             ui.selected = oid.clone();
             self.detail_selected = None;
-            self.diff_scroll.scroll_to_item_strict(0, ScrollStrategy::Top);
             self.detail_expanded.clear();
             ui.files_open = true;
             ui.all_branches = false;

@@ -20,6 +20,7 @@ struct Group {
     closed: bool,
     expanded: HashSet<String>,
     indices: Vec<usize>,
+    diff_indices: std::cell::OnceCell<Vec<usize>>,
     rows: Vec<ChangeRow>,
 }
 
@@ -106,7 +107,7 @@ fn flat(status: &[StatusEntry], indices: &[usize]) -> Vec<ChangeRow> {
     rows
 }
 
-fn checked(entry: &StatusEntry) -> bool {
+pub(super) fn checked(entry: &StatusEntry) -> bool {
     !entry.is_unmerged() && !matches!(entry.index, ' ' | '?' | '!')
 }
 
@@ -176,6 +177,7 @@ impl GitPanel {
         view.groups.resize_with(view.lists.len(), Group::default);
         for group in &mut view.groups {
             group.indices.clear();
+            group.diff_indices.take();
         }
         for (index, entry) in self.status.iter().enumerate() {
             view.groups[view.lists.group(entry)].indices.push(index);
@@ -358,6 +360,38 @@ impl GitPanel {
 }
 
 impl RootView {
+    pub(super) fn diff_files(&self, path: &str) -> &[usize] {
+        let Some(&current) = self.git.status_by_path.get(path) else {
+            return &[];
+        };
+        let changes = &self.git.changes;
+        let id = changes.lists.group(&self.git.status[current]);
+        let Some(group) = changes.groups.get(id) else { return &[] };
+        group.diff_indices.get_or_init(|| {
+            let mut indices = group
+                .indices
+                .iter()
+                .copied()
+                .filter(|&i| {
+                    let e = &self.git.status[i];
+                    !e.is_unmerged() && !matches!(e.index, '?' | '!')
+                })
+                .collect::<Vec<_>>();
+            if !changes.directories {
+                indices.sort_by_cached_key(|&i| self.git.status[i].path.rsplit('/').next().unwrap_or_default().to_lowercase());
+            }
+            indices
+        })
+    }
+
+    pub(super) fn open_neighbor_diff(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(position) = (0..self.git.change_count()).find(|&row| self.git.change_node(row).and_then(|n| n.file()) == Some(index)) {
+            self.git.select_change(position);
+            self.change_scroll().scroll_to_item(position, ScrollStrategy::Center);
+        }
+        self.open_change(index, window, cx);
+    }
+
     fn focus_change(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.focus_rows(index, Select::Single, window, cx);
     }
@@ -415,6 +449,12 @@ impl RootView {
             cx.notify();
             return true;
         }
+        if self.shortcut_action(event, cx) == Some("diff.edit") {
+            if let Some(index) = self.git.change_node(self.git.changes.cursor).and_then(|node| node.file()) {
+                self.open_project_file(self.git.status[index].path.clone().into(), window, cx);
+            }
+            return true;
+        }
         if self.shortcut_action(event, cx) == Some("changes.diff") {
             if let Some(node) = self.git.change_node(self.git.changes.cursor) {
                 if let Some(index) = self.git.members(&node).first().copied() {
@@ -436,7 +476,7 @@ impl RootView {
                 cx.notify();
                 return true;
             }
-            "enter" | "f4" => {
+            "enter" => {
                 self.activate_change(index, window, cx);
                 return true;
             }
