@@ -282,7 +282,7 @@ pub fn paged_hunks(text: &str, first_hunk: usize, max_hunks: usize) -> DiffPage 
 }
 
 /// Parse `@@ -a,b +c,d @@` into the four numbers.
-fn parse_hunk_range(header: &str) -> Option<(usize, usize, usize, usize)> {
+pub(crate) fn parse_hunk_range(header: &str) -> Option<(usize, usize, usize, usize)> {
     let body = header.strip_prefix("@@ ")?;
     let body = body.split(" @@").next()?;
     let mut parts = body.split(' ');

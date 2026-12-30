@@ -578,7 +578,7 @@ pub fn radio(selected: bool) -> Div {
 pub fn checkbox(checked: bool) -> impl IntoElement {
     check_state(checked, false)
 }
-pub fn check_state(checked: bool, partial: bool) -> impl IntoElement {
+pub fn check_state(checked: bool, partial: bool) -> gpui::Div {
     let active = checked || partial;
     let dark = is_dark();
     let edge = if dark { 0x56595e } else { 0x818594 };

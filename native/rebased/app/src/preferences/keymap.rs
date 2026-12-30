@@ -15,6 +15,7 @@ const GROUPS: &[(&str, &[&str])] = &[
             "diff.file.next",
             "diff.settings",
             "diff.edit",
+            "diff.toggle",
             "merge.left",
             "merge.right",
             "merge.focus",

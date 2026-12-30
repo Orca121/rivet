@@ -35,6 +35,7 @@ pub const BINDINGS: &[Binding] = &[
     binding("diff.file.next", "Alt+Shift+Right"),
     binding("diff.settings", "Ctrl+Shift+D"),
     binding("diff.edit", "F4"),
+    binding("diff.toggle", ""),
     binding("merge.left", "Ctrl+Alt+R"),
     binding("merge.right", "Ctrl+Alt+A"),
     binding("merge.focus", "Ctrl+Shift+Tab"),
@@ -157,6 +158,14 @@ mod tests {
     fn m5_keymap_builtins_are_unambiguous_and_invalid_input_keeps_text_shortcuts() {
         let mut map = Keymap::default();
         for binding in BINDINGS {
+            if binding.shortcut.is_empty() {
+                assert_eq!(map.shortcut(binding.id), Some(""));
+                assert_eq!(map.action(""), None);
+                assert!(map.assign(binding.id, "F20", false));
+                assert_eq!(map.action("F20"), Some(binding.id));
+                assert!(map.assign(binding.id, "", false));
+                continue;
+            }
             assert!(valid(binding.shortcut), "{}", binding.shortcut);
             assert_eq!(map.action(binding.shortcut), Some(binding.id));
             assert!(map.assign(binding.id, binding.shortcut, false));

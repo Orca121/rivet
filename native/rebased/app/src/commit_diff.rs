@@ -6,7 +6,7 @@ mod viewer;
 use super::*;
 use gpui::AnyElement;
 use layout::{Content, Format, Layout};
-use rebased_core::{settings::DiffOptions, RowPage};
+use rebased_core::{repo::WorktreeView, settings::DiffOptions, RowPage};
 use std::{collections::BTreeSet, sync::Arc};
 use ui::{message as tr, metrics};
 pub(super) use viewer::Viewer;
@@ -34,8 +34,17 @@ impl Source {
     }
 }
 
+#[derive(Clone, Copy)]
+enum Inclusion {
+    Change(usize),
+    File(bool),
+}
+
 struct Document {
     source: Source,
+    worktree: Option<Arc<WorktreeView>>,
+    updating: bool,
+    toggle_tip: String,
     view: Rc<Viewer>,
     layout: Rc<Layout>,
     path: Option<PathBuf>,
@@ -131,6 +140,9 @@ impl RootView {
         self.diff_panel(
             Document {
                 source: Source::Log,
+                worktree: None,
+                updating: false,
+                toggle_tip: String::new(),
                 view: self.diff_view.clone(),
                 layout,
                 path,
@@ -141,17 +153,22 @@ impl RootView {
         )
     }
 
-    pub(super) fn change_diff_panel(&self, tab: &project::FileTab, page: Arc<RowPage>, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn change_diff_panel(&self, tab: &project::FileTab, diff: Arc<WorktreeView>, cx: &mut Context<Self>) -> AnyElement {
         let p = &self.settings.preferences;
-        let layout = tab.diff_view.model(page, p.change_diff, p.align_changes, p.tab_size as usize, cx);
-        let left = tab
-            .diff_base
+        let layout = tab
+            .diff_view
+            .model(diff.page.clone(), p.change_diff, p.align_changes, p.tab_size as usize, cx);
+        let left = diff
+            .base
             .as_ref()
             .map(|s| s.chars().take(8).collect())
             .unwrap_or_else(|| tr("diff.root").into());
         self.diff_panel(
             Document {
                 source: Source::Change(tab.right),
+                worktree: Some(diff),
+                updating: tab.diff_revision != self.git.status_revision,
+                toggle_tip: self.shortcut_tip("diff.toggle", "diff.toggle"),
                 view: tab.diff_view.clone(),
                 layout,
                 path: tab.file.clone(),
@@ -162,10 +179,45 @@ impl RootView {
         )
     }
 
+    fn set_diff_inclusion(&mut self, view: Rc<Viewer>, expected: Arc<WorktreeView>, target: Inclusion, cx: &mut Context<Self>) {
+        let Some(session) = self.git.session.clone() else { return };
+        if view.writing.replace(true) {
+            return;
+        }
+        if let Inclusion::Change(row) = target {
+            view.select_change(row);
+        }
+        let repo = self.git.repo_path.clone();
+        view.problem.take();
+        cx.spawn(async move |owner, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    match target {
+                        Inclusion::Change(source) => session.toggle_inclusion(&expected, source),
+                        Inclusion::File(include) => session.set_view_included(&expected, include),
+                    }
+                })
+                .await;
+            let _ = owner.update(cx, |this, cx| {
+                view.writing.set(false);
+                if this.git.repo_path == repo {
+                    *view.problem.borrow_mut() = result.err().map(|e| e.to_string());
+                    this.git.refresh_status();
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
     fn diff_panel(&self, doc: Document, cx: &mut Context<Self>) -> AnyElement {
         let source = doc.source;
         let toolbar = self.diff_toolbar(&doc, cx);
         let empty = doc.layout.page.is_empty();
+        let view = doc.view.clone();
+        let problem = view.problem.borrow().clone();
         let body = self.diff_body(doc, cx);
         div()
             .id(source.id())
@@ -183,6 +235,27 @@ impl RootView {
                 cx.listener(move |this, _, window, cx| this.activate_diff(source, window, cx)),
             )
             .child(toolbar)
+            .when_some(problem, |panel, text| {
+                panel.child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .px(px(6.))
+                        .text_color(rgb(ui::error()))
+                        .child(div().flex_1().min_w_0().child(text))
+                        .child(
+                            ui::interactive("diff-dismiss")
+                                .size(px(22.))
+                                .aria_label(tr("close"))
+                                .child(ui::icon("icons/close.svg"))
+                                .on_click(cx.listener(move |_, _, _, cx| {
+                                    view.problem.take();
+                                    cx.notify();
+                                })),
+                        ),
+                )
+            })
             .when(empty, |panel| {
                 panel.child(div().p_3().text_color(rgb(ui::muted())).child(tr("diff.empty")))
             })

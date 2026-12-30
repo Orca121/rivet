@@ -6,6 +6,9 @@
 //!
 //! The module uses the standard library only. It does not link `gix`.
 
+mod inclusion;
+pub use inclusion::WorktreeView;
+
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -502,23 +505,12 @@ impl RepositorySession {
         crate::write_ops::worktree_unified_diff(&self.path, path).map_err(|message| adapter_error("diff HEAD", message))
     }
 
-    /// Read the complete display context for one tracked file. Keep the base revision with the result.
-    pub fn worktree_view(&self, path: &str) -> Result<(Option<String>, crate::RowPage), RepoError> {
-        let head = match run_git(&self.path, &["rev-parse", "--verify", "--quiet", "HEAD"]) {
-            Ok(bytes) => Some(String::from_utf8_lossy(&bytes).trim().to_owned()),
-            Err(RepoError::Git { .. }) if run_git(&self.path, &["symbolic-ref", "-q", "HEAD"]).is_ok() => None,
-            Err(error) => return Err(error),
-        };
-        let base = match &head {
-            Some(oid) => oid.clone(),
-            None => self.empty_tree_oid()?,
-        };
-        let text = self.viewer_patch(&base, None, path)?;
-        Ok((head, crate::paged_rows(&text, 0, usize::MAX)))
-    }
-
     /// Read all context for the file viewer without changing patch generation for staging.
     pub fn viewer_patch(&self, base: &str, tip: Option<&str>, path: &str) -> Result<String, RepoError> {
+        self.file_patch(base, tip, path, &[])
+    }
+
+    fn file_patch(&self, base: &str, tip: Option<&str>, path: &str, flags: &[&str]) -> Result<String, RepoError> {
         if path.is_empty()
             || !Path::new(path)
                 .components()
@@ -526,10 +518,24 @@ impl RepositorySession {
         {
             return Err(RepoError::Format("expected a repository-relative file path".into()));
         }
-        let mut args = vec!["--literal-pathspecs", "diff", "--no-color", "--unified=2147483647"];
+        let mut args = vec![
+            "--literal-pathspecs",
+            "-c",
+            "diff.suppressBlankEmpty=false",
+            "diff",
+            "--no-color",
+            "--unified=2147483647",
+        ];
         if tip.is_none() {
-            args.push("--no-ext-diff");
+            args.extend([
+                "--no-ext-diff",
+                "--no-renames",
+                "--src-prefix=a/",
+                "--dst-prefix=b/",
+                "--full-index",
+            ]);
         }
+        args.extend_from_slice(flags);
         args.extend(["--end-of-options", base]);
         args.extend(tip);
         args.extend(["--", path]);
@@ -1455,6 +1461,7 @@ fn strip_trailing_newlines(text: &str) -> &str {
 
 #[cfg(test)]
 mod tests {
+    mod diff_selection;
     use super::*;
     use crate::git_compat::{
         host_git_version, init_bare_repo, init_repo, list_remotes, list_submodules, specialty_available, submodule_status,
@@ -1619,8 +1626,10 @@ mod tests {
         std::fs::write(&file, &edit).unwrap();
         std::fs::write(dir.path().join("layout1.ini"), "unrelated\n").unwrap();
         let before = raw_git(dir.path(), &["ls-files", "--stage"]);
-        let (base, page) = session.worktree_view("layout[1].ini").unwrap();
-        assert_eq!(base.as_deref(), Some(oid.trim()));
+        let view = session.worktree_view("layout[1].ini").unwrap();
+        assert_eq!(view.base.as_deref(), Some(oid.trim()));
+        assert_eq!(view.included_count(), Some(1));
+        let page = view.page;
         assert_eq!(page.len(), 63);
         assert_eq!(page.coordinates[1], (Some(1), Some(1)));
         assert_eq!(page.coordinates.last(), Some(&(Some(60), Some(60))));

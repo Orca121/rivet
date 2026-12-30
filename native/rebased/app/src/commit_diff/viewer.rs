@@ -6,6 +6,8 @@ pub(crate) struct Viewer {
     pub(super) menu: RefCell<Option<gpui::Entity<gpui::component::menu::PopupMenu>>>,
     pub(super) lists: [UniformListScrollHandle; 2],
     pub(super) wheel: [wheel::Wheel; 2],
+    pub(super) writing: Cell<bool>,
+    pub(super) problem: RefCell<Option<String>>,
     pub(super) side: Cell<usize>,
     pub(super) cursor: Cell<usize>,
     visual: Cell<Option<(usize, usize)>>,
@@ -149,8 +151,7 @@ impl Viewer {
     }
 
     pub(super) fn reveal(&self, data: &Layout, source: usize, how: ScrollStrategy) {
-        self.cursor.set(source);
-        self.visual.set(None);
+        self.select_change(source);
         for side in 0..=usize::from(!data.format.options.unified) {
             if !data.lines[side].is_empty() {
                 self.lists[side].scroll_to_item_strict(data.locate(side, source), how);
@@ -166,6 +167,11 @@ impl Viewer {
         if let (Some(data), Some(next)) = (self.current(), self.step(forward)) {
             self.reveal(&data, next, ScrollStrategy::Center);
         }
+    }
+
+    pub(super) fn select_change(&self, source: usize) {
+        self.cursor.set(source);
+        self.visual.set(None);
     }
 
     pub(super) fn select_row(&self, side: usize, index: usize, source: usize) {

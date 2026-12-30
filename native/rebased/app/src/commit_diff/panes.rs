@@ -139,6 +139,73 @@ fn marks(model: Rc<Layout>, side: usize, left: bool) -> impl IntoElement {
     .w(px(10.))
 }
 
+fn checkbox(
+    doc: &Document,
+    file: &Arc<WorktreeView>,
+    row: Option<usize>,
+    checked: bool,
+    partial: bool,
+    cx: &Context<RootView>,
+) -> gpui::Stateful<gpui::Div> {
+    let view = doc.view.clone();
+    let expected = file.clone();
+    let label = match (row, checked) {
+        (Some(_), true) => "diff.exclude.change",
+        (Some(_), false) => "diff.include.change",
+        (None, true) => "diff.exclude",
+        (None, false) => "diff.include",
+    };
+    let tip = if row.is_some() {
+        doc.toggle_tip.clone()
+    } else {
+        tr("diff.toggle.file").into()
+    };
+    let busy = doc.updating || view.writing.get();
+    ui::interactive(("diff-inclusion", row.unwrap_or(usize::MAX)))
+        .role(gpui::Role::CheckBox)
+        .aria_label(tr(label))
+        .aria_toggled(if partial {
+            gpui::Toggled::Mixed
+        } else if checked {
+            gpui::Toggled::True
+        } else {
+            gpui::Toggled::False
+        })
+        .child(
+            ui::check_state(checked, partial)
+                .size(px(14.))
+                .rounded(px(2.))
+                .when(!checked && !partial, |el| {
+                    el.bg(gpui::transparent_black())
+                        .border_color(rgb(if ui::is_dark() { 0xb4b8bf } else { 0x6c707e }))
+                }),
+        )
+        .tooltip(move |window, cx| ui::row_tooltip(tip.clone(), window, cx))
+        .when(busy, |button| button.opacity(0.45))
+        .on_click(cx.listener(move |this, _, _, cx| {
+            cx.stop_propagation();
+            if !busy {
+                let target = row.map_or(Inclusion::File(!checked), Inclusion::Change);
+                this.set_diff_inclusion(view.clone(), expected.clone(), target, cx);
+            }
+        }))
+}
+
+fn gutter_width(model: &Layout, controls: bool) -> f32 {
+    if !model.format.options.numbers.unwrap_or_else(ui::show_numbers) {
+        return if controls { 22. } else { 0. };
+    }
+    let width = (ui::editor_size() * 3.8).max(44.);
+    let digits = model.page.total_rows.max(1).ilog10() as f32 + 1.;
+    let need = ui::editor_size() * 0.63 * digits + 4.;
+    let padding = if controls { 23. } else { 10. };
+    if model.format.options.unified {
+        (width * 2.).max(2. * (need + padding))
+    } else {
+        (width + 8.).max(need + padding)
+    }
+}
+
 fn title(doc: &Document, side: usize, cx: &Context<RootView>, git: &GitPanel) -> gpui::Div {
     let file = doc.path.as_deref().and_then(project::git_path);
     let name = doc
@@ -182,24 +249,14 @@ fn title(doc: &Document, side: usize, cx: &Context<RootView>, git: &GitPanel) ->
             .and_then(|&index| git.status.get(index))
             .filter(|e| !e.is_unmerged())
         {
-            let checked = changes::checked(entry);
-            let partial = checked && entry.worktree != ' ';
-            let label = if checked { "diff.exclude" } else { "diff.include" };
-            current = current.child(
-                ui::interactive("diff-file-included")
-                    .size(px(22.))
-                    .child(ui::check_state(checked && !partial, partial))
-                    .tooltip(move |window, cx| ui::row_tooltip(tr(label), window, cx))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        cx.stop_propagation();
-                        let result = rebased_core::write_ops::set_paths_staged(&this.git.repo_path, &[path.as_str()], !checked);
-                        match result {
-                            Ok(()) => this.git.refresh_status(),
-                            Err(e) => this.git.last_write_note = Some(e),
-                        }
-                        cx.notify();
-                    })),
-            );
+            let all = changes::fully_included(entry);
+            let partial = changes::checked(entry) && !all;
+            if let Some(file) = doc.worktree.as_ref().filter(|f| !partial || f.included_count().is_some()) {
+                if !doc.layout.format.options.unified && file.included_count().is_some() {
+                    current = current.ml(px((gutter_width(&doc.layout, true) - 27.).max(0.)));
+                }
+                current = current.child(checkbox(doc, file, None, all, partial, cx).size(px(22.)));
+            }
         }
     } else if doc.source == Source::Log {
         current = current.child(ui::icon("icons/locked.svg"));
@@ -216,18 +273,22 @@ fn title(doc: &Document, side: usize, cx: &Context<RootView>, git: &GitPanel) ->
 
 fn gutter(doc: &Document, side: usize, cx: &Context<RootView>) -> AnyElement {
     let model = &doc.layout;
-    if !model.format.options.numbers.unwrap_or_else(ui::show_numbers) {
+    let numbers_visible = model.format.options.numbers.unwrap_or_else(ui::show_numbers);
+    let unified = model.format.options.unified;
+    let inclusion = doc
+        .worktree
+        .as_ref()
+        .filter(|f| (unified || side == 1) && f.included_count().is_some());
+    if !numbers_visible && inclusion.is_none() {
         return div().into_any_element();
     }
     let e = ui::diff();
     let pitch = ui::editor_height();
-    let unified = model.format.options.unified;
     let rows = &model.lines[side];
     let scroll = doc.view.scroll(side);
     let offset = -f32::from(scroll.offset().y);
     let first = (offset / pitch).floor().max(0.) as usize;
     let count = (f32::from(scroll.bounds().size.height) / pitch).ceil() as usize + 2;
-    let width = (ui::editor_size() * 3.8).max(44.);
     let active = doc.view.cursor.get();
     let current = model.current(active);
     let mut gutter = ui::editor_text(div())
@@ -235,47 +296,70 @@ fn gutter(doc: &Document, side: usize, cx: &Context<RootView>) -> AnyElement {
         .h_full()
         .flex_none()
         .overflow_hidden()
-        .w(px(if unified { width * 2. } else { width + 8. }))
+        .w(px(gutter_width(model, inclusion.is_some())))
         .bg(rgb(e.bg));
-    for (index, row) in rows.iter().enumerate().skip(first).take(count) {
-        let numbers = row.numbers(&model.page);
-        let selected = if let Some(i) = current {
-            model.changes[i].sides[side].contains(&index)
-        } else {
-            row.source == active
-        };
-        let number = |n: Option<usize>| {
-            div()
-                .flex_1()
-                .min_w_0()
-                .text_right()
-                .pr(px(10.))
-                .child(n.map(|n| n.to_string()).unwrap_or_default())
-        };
-        let view = doc.view.clone();
-        let source = row.source;
-        let mut line = div()
-            .id(("diff-line-number", index))
-            .absolute()
-            .left_0()
-            .top(px(index as f32 * pitch - offset))
-            .w_full()
-            .h(px(pitch))
-            .flex()
-            .items_center()
-            .text_color(rgb(if selected { e.active_number } else { e.numbers }))
-            .bg(rgb(backdrop(row.fill, e)))
-            .when(selected, |line| line.border_l_2().border_color(rgb(ui::palette().accent)))
-            .on_click(cx.listener(move |_, _, _, cx| {
-                view.select_row(side, index, source);
-                cx.notify();
-            }));
-        line = if unified {
-            line.child(number(numbers.0)).child(number(numbers.1))
-        } else {
-            line.child(number(if side == 0 { numbers.0 } else { numbers.1 }))
-        };
-        gutter = gutter.child(line);
+    if numbers_visible {
+        for (index, row) in rows.iter().enumerate().skip(first).take(count) {
+            let numbers = row.numbers(&model.page);
+            let selected = if let Some(i) = current {
+                model.changes[i].sides[side].contains(&index)
+            } else {
+                row.source == active
+            };
+            let number = |n: Option<usize>, last: bool| {
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_right()
+                    .pr(px(if last && inclusion.is_some() { 23. } else { 10. }))
+                    .child(n.map(|n| n.to_string()).unwrap_or_default())
+            };
+            let view = doc.view.clone();
+            let source = row.source;
+            let mut line = div()
+                .id(("diff-line-number", index))
+                .absolute()
+                .left_0()
+                .top(px(index as f32 * pitch - offset))
+                .w_full()
+                .h(px(pitch))
+                .flex()
+                .items_center()
+                .text_color(rgb(if selected { e.active_number } else { e.numbers }))
+                .bg(rgb(backdrop(row.fill, e)))
+                .when(selected, |line| line.border_l_2().border_color(rgb(ui::palette().accent)))
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    view.select_row(side, index, source);
+                    cx.notify();
+                }));
+            line = if unified {
+                line.child(number(numbers.0, false)).child(number(numbers.1, true))
+            } else {
+                line.child(number(if side == 0 { numbers.0 } else { numbers.1 }, true))
+            };
+            gutter = gutter.child(line);
+        }
+    }
+    if let Some(file) = inclusion {
+        let position = |block: &layout::Change| block.sides[side].start.min(rows.len().saturating_sub(1));
+        let from = model.changes.partition_point(|block| position(block) < first);
+        for block in &model.changes[from..] {
+            let index = position(block);
+            if index >= first + count {
+                break;
+            }
+            let source = block.source.start;
+            if let Some(checked) = file.included(source) {
+                gutter = gutter.child(
+                    checkbox(doc, file, Some(source), checked, false, cx)
+                        .absolute()
+                        .top(px(index as f32 * pitch - offset))
+                        .right_0()
+                        .h(px(pitch))
+                        .w(px(20.)),
+                );
+            }
+        }
     }
     gutter.into_any_element()
 }

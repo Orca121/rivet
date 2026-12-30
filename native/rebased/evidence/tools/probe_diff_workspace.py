@@ -51,7 +51,7 @@ def fixture(root, env):
     return repo, state
 
 
-def run(exe, out, root, env, repo, theme, restart=False):
+def run(exe, out, root, env, repo, theme, restart=False, exercise=None):
     user = ctypes.windll.user32
     config = root / "settings.txt"
     if not restart:
@@ -61,6 +61,9 @@ def run(exe, out, root, env, repo, theme, restart=False):
             "shortcut=diff.file.next=F8\nshortcut=diff.file.previous=F9\nshortcut=merge.focus=F11\n",
             encoding="utf-8",
         )
+    if exercise:
+        with config.open("a", encoding="utf-8") as keys:
+            keys.write("shortcut=diff.toggle=F3\n")
     env = dict(env, REBASED_CONFIG=str(config), REBASED_START="m0")
     trace = root / "trace.log"
     with trace.open("wb") as log:
@@ -90,6 +93,7 @@ def run(exe, out, root, env, repo, theme, restart=False):
             path = out / (name + ".png")
             capture(hwnd, path, proc.pid)
             print(name, flush=True)
+            return path
 
         def wheel(x=1100, y=350, horizontal=False, n=3):
             point = wintypes.POINT(round(x * dpi / 96),round(y * dpi / 96))
@@ -110,6 +114,9 @@ def run(exe, out, root, env, repo, theme, restart=False):
         for code in (ord("1"), 0x24, 0x28, 0x0D):
             key(hwnd, code)
         time.sleep(1.4)
+        if exercise:
+            checks = exercise(repo, env, hwnd, record, wheel, option)
+            return dict(theme=theme, dpi=dpi, client=[rect.right, rect.bottom], checks=checks)
         if restart:
             record("restart")
             key(hwnd, 0x77)
@@ -334,7 +341,7 @@ def saved_options(root):
     return dict(values, diff_split=ratio)
 
 
-if __name__ == "__main__":
+def main(exercise=None):
     ctypes.windll.user32.SetProcessDPIAware()
     exe, out = (Path(p).resolve() for p in sys.argv[1:3])
     if not Path(os.environ.get("REBASED_FRAME", "")).is_file():
@@ -354,14 +361,21 @@ if __name__ == "__main__":
         env.update(TEMP=temp, TMP=temp)
         repo, state = fixture(root, env)
         before = state()
-        report = run(exe, out, root, env, repo, theme)
-        report["options"] = saved_options(root)
-        run(exe, out, root, env, repo, theme, restart=True)
-        if report["options"] != saved_options(root):
-            raise RuntimeError("Reload changed the Diff settings")
+        report = run(exe, out, root, env, repo, theme, exercise=exercise)
+        if exercise is None:
+            report["options"] = saved_options(root)
+            run(exe, out, root, env, repo, theme, restart=True)
+            if report["options"] != saved_options(root):
+                raise RuntimeError("Reload changed the Diff settings")
+            report["checks"] = verify(out, report["dpi"], theme)
         if before != state():
             raise RuntimeError("Viewer changed the worktree, index or HEAD")
-        report.update(binary=sha(exe), fixture=before, git_unchanged=True,
-                      checks=verify(out, report["dpi"], theme),
+        if exercise is None:
+            report["git_unchanged"] = True
+        report.update(binary=sha(exe), fixture=before, final_state_matches=True,
                       screenshots={p.name: sha(p) for p in sorted(out.glob("*.png"))})
         (out / "manifest.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8", newline="\n")
+
+
+if __name__ == "__main__":
+    main()

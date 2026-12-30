@@ -250,6 +250,20 @@ impl RootView {
         match action {
             "diff.next" | "diff.previous" => self.move_difference(action == "diff.next", cx),
             "merge.focus" => view.focus_opposite(),
+            "diff.toggle" => {
+                let tab = &self.project.active;
+                if source == Source::Log || tab.diff_revision != self.git.status_revision {
+                    return false;
+                }
+                let Some(file) = tab.diff.clone() else { return false };
+                if let Some(row) = view
+                    .current()
+                    .and_then(|data| data.current(view.cursor.get()).map(|i| data.changes[i].source.start))
+                    .filter(|&row| file.included(row).is_some())
+                {
+                    self.set_diff_inclusion(view, file, Inclusion::Change(row), cx);
+                }
+            }
             "diff.settings" => {
                 let open = view.menu.borrow().is_none();
                 self.diff_options(source, &view, open, window, cx);
@@ -414,7 +428,15 @@ impl RootView {
             ui::action(label, icon, tr(label), false)
                 .on_click(cx.listener(move |this, _, _, cx| this.set_diff_option(source, Setting::Expand, cx))),
         );
-        let count = difference_count(doc.layout.changes.len(), paging.is_some());
+        let mut count = difference_count(doc.layout.changes.len(), paging.is_some());
+        if let Some(n) = doc
+            .worktree
+            .as_ref()
+            .and_then(|file| file.included_count())
+            .filter(|&n| n < doc.layout.changes.len())
+        {
+            count.push_str(&format!(", {n} {}", tr("diff.included")));
+        }
         div()
             .flex_none()
             .mx(px(6.))

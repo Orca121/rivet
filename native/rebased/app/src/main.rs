@@ -3540,8 +3540,8 @@ impl RootView {
             }
             Surface::ProjectFile if self.panel_visible(self.project.file_panel(), cx) => {
                 let tab = &self.project.active;
-                if let Some(page) = &tab.diff {
-                    format!("diff {}", page.len())
+                if let Some(diff) = &tab.diff {
+                    format!("diff {}", diff.page.len())
                 } else if let Some((bytes, lines)) = tab.reader_size() {
                     format!("editor {bytes} {lines}")
                 } else {

@@ -111,6 +111,14 @@ pub(super) fn checked(entry: &StatusEntry) -> bool {
     !entry.is_unmerged() && !matches!(entry.index, ' ' | '?' | '!')
 }
 
+pub(super) fn fully_included(entry: &StatusEntry) -> bool {
+    checked(entry) && entry.worktree == ' '
+}
+
+fn can_add(entry: &StatusEntry, count: usize) -> bool {
+    !entry.is_unmerged() && if count == 1 { !fully_included(entry) } else { !checked(entry) }
+}
+
 impl GitPanel {
     fn change_key(&self, row: usize) -> Option<ChangeKey> {
         Some(match self.change_node(row)? {
@@ -321,15 +329,16 @@ impl GitPanel {
         result
     }
     fn can_include(&self, indices: &[usize]) -> bool {
-        indices.iter().any(|&i| !self.status[i].is_unmerged() && !checked(&self.status[i]))
+        indices.iter().any(|&i| can_add(&self.status[i], indices.len()))
     }
     fn check_selection(&mut self, stage: Option<bool>) {
         let indices = self.selected_changes();
+        let count = indices.len();
         let enabled = stage.unwrap_or_else(|| self.can_include(&indices));
         let paths = indices
             .into_iter()
             .map(|i| &self.status[i])
-            .filter(|entry| !entry.is_unmerged() && checked(entry) != enabled)
+            .filter(|entry| if enabled { can_add(entry, count) } else { checked(entry) })
             .map(|entry| entry.path.as_str())
             .collect::<Vec<_>>();
         if paths.is_empty() {
@@ -535,9 +544,9 @@ impl RootView {
         let p = ui::palette();
         let members = self.git.members(&node);
         let empty = members.is_empty();
-        let checked_count = members.iter().filter(|&&i| checked(&self.git.status[i])).count();
-        let all = checked_count != 0 && checked_count == members.len();
-        let partial = checked_count != 0 && !all;
+        let can_include = self.git.can_include(&members);
+        let all = !empty && members.iter().all(|&i| fully_included(&self.git.status[i]));
+        let partial = !all && members.iter().any(|&i| checked(&self.git.status[i]));
         let repo = self.git.repo_path.file_name().unwrap_or_default().to_string_lossy().into_owned();
         let group = matches!(node, Node::Group(_));
         let folder = node.file().is_none();
@@ -664,7 +673,7 @@ impl RootView {
                 if git.changes.selection.contains(pos) {
                     git.can_include(&git.selected_changes())
                 } else {
-                    !all
+                    can_include
                 }
             });
             let action = owner.clone();
@@ -1315,6 +1324,18 @@ mod tests {
             panel.rebuild_change_tree();
         });
         assert_eq!(panel.selected_changes(), [0, 1, 2]);
+    }
+
+    #[test]
+    fn m3_partial_file_checks_include_the_rest_only_when_targeted_alone() {
+        let panel = panel_with(&[('M', 'M', "partial"), ('M', ' ', "complete"), (' ', 'M', "new")]);
+        assert!(checked(&panel.status[0]));
+        assert!(!fully_included(&panel.status[0]));
+        assert!(fully_included(&panel.status[1]));
+        assert!(panel.can_include(&[0]));
+        assert!(!panel.can_include(&[0, 1]));
+        assert!(panel.can_include(&[0, 2]));
+        assert!(!can_add(&panel.status[0], 2));
     }
 
     #[test]

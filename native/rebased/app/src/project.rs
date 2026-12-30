@@ -44,8 +44,8 @@ pub(super) struct FileTab {
     preview_wheel: wheel::Wheel,
     lines: UniformListScrollHandle,
     pub(crate) file: Option<PathBuf>,
-    pub(crate) diff: Option<std::sync::Arc<rebased_core::RowPage>>,
-    pub(super) diff_base: Option<String>,
+    pub(crate) diff: Option<std::sync::Arc<rebased_core::repo::WorktreeView>>,
+    pub(super) diff_revision: u64,
     pub(super) diff_view: Rc<commit_diff::Viewer>,
     content: Option<Result<Preview, String>>,
     picture: Option<image_view::Picture>,
@@ -761,15 +761,15 @@ impl RootView {
     }
 
     fn read_change_diff(&mut self, path: String, cx: &mut Context<Self>) {
-        self.project.active.editor = None;
-        self.project.active.pending = None;
-        self.project.active.file = Some(path.clone().into());
-        self.project.active.picture = None;
-        self.project.active.content = None;
+        let target = PathBuf::from(&path);
+        let Some(tab) = self.project.all_tabs_mut().find(|t| t.change && t.file.as_ref() == Some(&target)) else {
+            return;
+        };
+        tab.content = None;
         let root = self.git.repo_path.clone();
         let session = self.git.session.clone();
-        let target = self.project.active.file.clone();
-        self.project.active.read = Some(cx.spawn(async move |owner, cx| {
+        let revision = self.git.status_revision;
+        tab.read = Some(cx.spawn(async move |owner, cx| {
             let result = cx
                 .background_executor()
                 .spawn(async move {
@@ -781,15 +781,18 @@ impl RootView {
                 })
                 .await;
             let _ = owner.update(cx, |this, cx| {
-                let Some(tab) = this.project.all_tabs_mut().find(|t| t.change && t.file == target) else {
+                let Some(tab) = this.project.all_tabs_mut().find(|t| t.change && t.file.as_ref() == Some(&target)) else {
                     return;
                 };
                 match result {
-                    Ok((base, page)) => {
-                        tab.diff_base = base;
-                        if tab.diff.as_deref() != Some(&page) {
-                            tab.diff = Some(page.into());
+                    Ok(mut diff) => {
+                        if let Some(old) = &tab.diff {
+                            if old.page == diff.page {
+                                diff.page = old.page.clone();
+                            }
                         }
+                        tab.diff_revision = revision;
+                        tab.diff = Some(diff.into());
                     }
                     Err(reason) => {
                         tab.diff = None;
@@ -807,6 +810,15 @@ impl RootView {
         if let Some(path) = self
             .project
             .front(right)
+            .filter(|t| t.diff.is_some() && t.read.is_none() && t.diff_revision != self.git.status_revision)
+            .and_then(|t| t.file.as_deref())
+            .and_then(git_path)
+        {
+            self.read_change_diff(path, cx);
+        }
+        if let Some(path) = self
+            .project
+            .front(right)
             .filter(|t| t.parked_image.is_some())
             .and_then(|t| t.file.clone())
         {
@@ -818,8 +830,8 @@ impl RootView {
         if let Some(editor) = &view.editor {
             return self.project_editor_panel(editor, right, cx);
         }
-        if let Some(page) = &view.diff {
-            return self.change_diff_panel(view, page.clone(), cx);
+        if let Some(diff) = &view.diff {
+            return self.change_diff_panel(view, diff.clone(), cx);
         }
         let p = ui::palette();
         let container = div()

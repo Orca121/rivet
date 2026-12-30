@@ -275,36 +275,20 @@ fn git_input(
 /// This is the line/hunk staging path: the caller builds a patch that covers
 /// only the lines that should enter the index.
 pub fn stage_patch(repo: &Path, patch: &str) -> Result<(), String> {
+    index_patch(repo, patch, false)
+}
+
+fn index_patch(repo: &Path, patch: &str, reverse: bool) -> Result<(), String> {
     if patch.trim().is_empty() {
         return Err("patch must not be empty".to_string());
     }
-    let mut child = crate::process::git_command()
-        .arg("-C")
-        .arg(repo)
-        .args(["apply", "--cached", "-"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|error| format!("failed to spawn `git apply --cached`: {error}"))?;
-    {
-        use std::io::Write;
-        let stdin = child.stdin.as_mut().ok_or_else(|| "git apply stdin was not captured".to_string())?;
-        stdin
-            .write_all(patch.as_bytes())
-            .map_err(|error| format!("failed to write patch to `git apply`: {error}"))?;
+    let mut command = crate::process::git_command();
+    command.arg("-C").arg(repo).args(["apply", "--cached", "--whitespace=nowarn"]);
+    if reverse {
+        command.arg("--reverse");
     }
-    let output = child
-        .wait_with_output()
-        .map_err(|error| format!("failed to wait for `git apply --cached`: {error}"))?;
-    if !output.status.success() {
-        return Err(format!(
-            "`git apply --cached` failed in {}: {}",
-            repo.display(),
-            String::from_utf8_lossy(&output.stderr).trim()
-        ));
-    }
-    Ok(())
+    command.arg("-");
+    git_input(command, |input| input.write_all(patch.as_bytes())).map(|_| ())
 }
 
 /// Read the HEAD to work-tree diff for one path as unified diff text.
@@ -349,36 +333,7 @@ pub fn cached_unified_diff(repo: &Path, path: &str) -> Result<String, String> {
 /// This is the line/hunk unstage path: the patch covers the staged lines that
 /// must leave the index. The error handling matches `stage_patch`.
 pub fn unstage_patch(repo: &Path, patch: &str) -> Result<(), String> {
-    if patch.trim().is_empty() {
-        return Err("patch must not be empty".to_string());
-    }
-    let mut child = crate::process::git_command()
-        .arg("-C")
-        .arg(repo)
-        .args(["apply", "--cached", "--reverse", "-"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|error| format!("failed to spawn `git apply --cached --reverse`: {error}"))?;
-    {
-        use std::io::Write;
-        let stdin = child.stdin.as_mut().ok_or_else(|| "git apply stdin was not captured".to_string())?;
-        stdin
-            .write_all(patch.as_bytes())
-            .map_err(|error| format!("failed to write patch to `git apply --reverse`: {error}"))?;
-    }
-    let output = child
-        .wait_with_output()
-        .map_err(|error| format!("failed to wait for `git apply --cached --reverse`: {error}"))?;
-    if !output.status.success() {
-        return Err(format!(
-            "`git apply --cached --reverse` failed in {}: {}",
-            repo.display(),
-            String::from_utf8_lossy(&output.stderr).trim()
-        ));
-    }
-    Ok(())
+    index_patch(repo, patch, true)
 }
 
 /// Build a patch that stages one whole hunk of a work-tree diff.
