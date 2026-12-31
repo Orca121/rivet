@@ -1,3 +1,4 @@
+mod comparison;
 mod layout;
 mod panes;
 mod selection;
@@ -7,7 +8,11 @@ mod viewer;
 use super::*;
 use gpui::AnyElement;
 use layout::{Content, Format, Layout};
-use rebased_core::{repo::WorktreeView, settings::DiffOptions, RowPage};
+use rebased_core::{
+    repo::WorktreeView,
+    settings::{DiffHighlight, DiffIgnore, DiffOptions},
+    RowPage,
+};
 use std::{collections::BTreeSet, sync::Arc};
 use ui::{message as tr, metrics};
 pub(super) use viewer::Viewer;
@@ -378,6 +383,108 @@ mod tests {
     }
 
     #[test]
+    fn m0_ignored_edits_stay_in_the_git_coordinate_space() {
+        let patch = "@@ -1,7 +1,8 @@\n- value\n+value \n same\n-a = b\n+a=b\n gap\n+ \n c\n-old\n+new\n end\n";
+        for unified in [false, true] {
+            for (ignore, expected) in [
+                (DiffIgnore::None, vec![1, 4, 7, 9]),
+                (DiffIgnore::Trim, vec![4, 7, 9]),
+                (DiffIgnore::Whitespaces, vec![7, 9]),
+                (DiffIgnore::EmptyLines, vec![9]),
+            ] {
+                let data = sample(
+                    patch,
+                    DiffOptions {
+                        unified,
+                        ignore,
+                        ..Default::default()
+                    },
+                    false,
+                );
+                assert_eq!(data.changes.len(), 4);
+                assert_eq!(data.current(2), Some(0));
+                assert_eq!(data.current(7), Some(2));
+                assert_eq!(data.regions.iter().map(|r| r.source).collect::<Vec<_>>(), expected);
+                assert_eq!(data.step(0, true), Some(expected[0]));
+                assert_eq!(data.step(9, false), expected.iter().rev().nth(1).copied());
+                assert_eq!(data.lines[0][0].fill.is_some(), ignore == DiffIgnore::None);
+                assert!(!data.lines[0][data.locate(0, 9)].emphasis.is_empty());
+            }
+            let data = sample(
+                patch,
+                DiffOptions {
+                    unified,
+                    highlight: DiffHighlight::Off,
+                    ..Default::default()
+                },
+                true,
+            );
+            assert_eq!(data.changes.len(), 4);
+            assert!(data.regions.is_empty());
+            assert!(data.lines.iter().flatten().all(|row| row.emphasis.is_empty() && row.fill.is_none()));
+        }
+    }
+
+    #[test]
+    fn m0_mixed_whitespace_groups_keep_raw_rows_but_only_mark_real_edits() {
+        let patch = "@@ -1,5 +1,6 @@\n keep\n-red\n-code = keep\n-blue\n+redder\n+\t\n+code=keep\n+green\n tail\n";
+        for unified in [false, true] {
+            for align in [false, true] {
+                let data = sample(
+                    patch,
+                    DiffOptions {
+                        unified,
+                        ignore: DiffIgnore::EmptyLines,
+                        ..Default::default()
+                    },
+                    align,
+                );
+                assert_eq!(data.changes.len(), 1);
+                assert_eq!(data.changes[0].source, 2..9);
+                assert_eq!(data.regions.len(), 2);
+                assert_eq!(data.step(2, true), Some(4));
+                assert_eq!(data.step(5, true), Some(4));
+                assert_eq!(data.step(8, false), Some(2));
+                assert_eq!(data.region(8), data.region(4));
+                for row in data.lines.iter().flatten().filter(|row| row.content == Content::Text) {
+                    assert_eq!(row.fill.is_some(), matches!(row.source, 2 | 4 | 5 | 8));
+                }
+                if !unified {
+                    assert_eq!(data.lines[1][data.locate(1, 4)].source, 8);
+                    assert_eq!(data.lines[0][data.locate(0, 8)].source, 4);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn m0_split_changes_uses_each_pair_and_keeps_one_git_block() {
+        let patch = "@@ -1,4 +1,5 @@\n a\n-old\n-old2\n+new\n+new2\n+new3\n b\n";
+        for unified in [false, true] {
+            let data = sample(
+                patch,
+                DiffOptions {
+                    unified,
+                    highlight: DiffHighlight::Split,
+                    ..Default::default()
+                },
+                false,
+            );
+            assert_eq!(data.changes.len(), 1);
+            assert_eq!(data.regions.iter().map(|r| r.source).collect::<Vec<_>>(), [2, 3, 6]);
+            assert_eq!(data.step(2, true), Some(3));
+            assert_eq!(data.step(4, true), Some(3));
+            assert_eq!(data.step(5, false), Some(2));
+            assert_eq!(data.step(3, true), Some(6));
+            assert_eq!(data.step(6, false), Some(3));
+            if !unified {
+                assert_eq!(data.locate(1, 3), 2);
+                assert_eq!(data.locate(0, 5), 2);
+            }
+        }
+    }
+
+    #[test]
     fn folding_wraps_and_unicode_keep_the_original_line_numbers() {
         let patch = "@@ -1,8 +1,8 @@\n-主题 dark\n+主题 light\n one\n two\n three\n four\n five\n six\n-a\n+b\n";
         let opts = DiffOptions {
@@ -393,7 +500,7 @@ mod tests {
             tab_size: 4,
         };
         let data = Layout::new(paged_rows(patch, 0, 100).into(), fmt, &BTreeSet::new());
-        assert_eq!(data.lines[0][0].emphasis, Some(7..11));
+        assert_eq!(data.lines[0][0].emphasis, [7..11]);
         assert_eq!(data.lines[0][1].numbers(&data.page), (None, None));
         assert_eq!(data.lines[0][3].content, Content::Fold(4));
         assert_eq!(data.locate(0, 6), 3);

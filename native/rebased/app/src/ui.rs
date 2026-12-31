@@ -293,7 +293,7 @@ pub fn diff() -> crate::colors::Editor {
 pub fn diff_source(
     text: String,
     language: &crate::colors::Syntax,
-    emphasis: Option<std::ops::Range<usize>>,
+    emphasis: Vec<std::ops::Range<usize>>,
     selected: Option<std::ops::Range<usize>>,
 ) -> gpui::StyledText {
     STYLE.with_borrow(|s| {
@@ -302,7 +302,7 @@ pub fn diff_source(
         } else {
             Vec::new()
         };
-        let highlights = emphasis.filter(|range| !range.is_empty()).map(|range| {
+        let highlights = emphasis.into_iter().filter(|range| !range.is_empty()).map(|range| {
             (
                 range,
                 gpui::HighlightStyle {

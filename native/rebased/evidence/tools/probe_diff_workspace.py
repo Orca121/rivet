@@ -92,8 +92,7 @@ def run(exe, out, root, env, repo, theme, restart=False, exercise=None, bindings
         if (width, height) != (1440, 852):
             raise RuntimeError("Expected a 1440 by 852 logical viewport")
 
-        def record(name):
-            path = out / (name + ".png")
+        def frame(path):
             for attempt in range(3):
                 if proc.poll() is not None or window_for(proc.pid, "Rivet") != hwnd:
                     raise RuntimeError("Lost target")
@@ -107,6 +106,10 @@ def run(exe, out, root, env, repo, theme, restart=False, exercise=None, bindings
                     if attempt == 2:
                         raise
                 time.sleep(0.45)
+
+        def record(name):
+            path = out / (name + ".png")
+            frame(path)
             print(name, flush=True)
             return path
 
@@ -128,7 +131,20 @@ def run(exe, out, root, env, repo, theme, restart=False, exercise=None, bindings
 
         for code in (ord("1"), 0x24, 0x28, 0x0D):
             key(hwnd, code)
-        time.sleep(1.4)
+        deadline = time.monotonic() + 30
+        while True:
+            time.sleep(0.45)
+            first = root / "first.png"
+            frame(first)
+            with Image.open(first) as im:
+                scale = dpi / 96
+                def painted(box):
+                    crop = im.crop(tuple(round(v * scale) for v in box))
+                    return crop.getcolors(16) is None
+                if painted((1365, 97, 1384, 114)) and painted((425, 175, 588, 215)):
+                    break
+            if time.monotonic() > deadline:
+                raise RuntimeError("The Diff toolbar and source text did not appear")
         if exercise:
             checks = exercise(repo, env, hwnd, record, wheel, option)
             return dict(theme=theme, dpi=dpi, client=[rect.right, rect.bottom], checks=checks)
@@ -356,7 +372,7 @@ def saved_options(root):
     return dict(values, diff_split=ratio)
 
 
-def main(exercise=None, bindings=()):
+def main(exercise=None, bindings=(), prepare=None, reopen=None):
     ctypes.windll.user32.SetProcessDPIAware()
     exe, out = (Path(p).resolve() for p in sys.argv[1:3])
     if not Path(os.environ.get("REBASED_FRAME", "")).is_file():
@@ -375,6 +391,8 @@ def main(exercise=None, bindings=()):
         root = Path(temp)
         env.update(TEMP=temp, TMP=temp)
         repo, state = fixture(root, env)
+        if prepare:
+            prepare(repo)
         before = state()
         report = run(exe, out, root, env, repo, theme, exercise=exercise, bindings=bindings)
         if exercise is None:
@@ -383,6 +401,8 @@ def main(exercise=None, bindings=()):
             if report["options"] != saved_options(root):
                 raise RuntimeError("Reload changed the Diff settings")
             report["checks"] = verify(out, report["dpi"], theme)
+        if reopen:
+            report["restart"] = run(exe, out, root, env, repo, theme, restart=True, exercise=reopen)["checks"]
         if before != state():
             raise RuntimeError("Viewer changed the worktree, index or HEAD")
         if exercise is None:

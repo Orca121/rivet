@@ -15,6 +15,8 @@ enum Setting {
     Whitespace,
     Guides,
     Context(u8),
+    Ignore(DiffIgnore),
+    Highlight(DiffHighlight),
     Unified(bool),
 }
 
@@ -60,6 +62,8 @@ impl RootView {
                     Setting::Whitespace => opts.whitespace = !opts.whitespace,
                     Setting::Numbers => opts.numbers = Some(!opts.numbers.unwrap_or(numbers)),
                     Setting::Context(n) => opts.context = n,
+                    Setting::Ignore(mode) => opts.ignore = mode,
+                    Setting::Highlight(mode) => opts.highlight = mode,
                     Setting::Align => settings.preferences.align_changes = !settings.preferences.align_changes,
                 }
             },
@@ -102,6 +106,7 @@ impl RootView {
         let align = data.format.align;
         let numbers = opts.numbers.unwrap_or_else(ui::show_numbers);
         let context = self.focus_handle.clone();
+        let viewer = Rc::downgrade(view);
         let menu = PopupMenu::build(window, cx, move |mut menu, window, cx| {
             menu = menu.action_context(context.clone());
             for (key, checked, setting) in [
@@ -131,6 +136,48 @@ impl RootView {
                                 let _ = target.update(cx, |this, cx| this.set_diff_option(source, Setting::Context(count), cx));
                             }),
                     );
+                }
+                list
+            });
+            let target = root.clone();
+            let menu = menu.submenu(tr("diff.ignore"), window, cx, move |mut list, _, _| {
+                for (mode, key) in [
+                    (DiffIgnore::None, "diff.policy.none"),
+                    (DiffIgnore::Trim, "diff.ignore.trim"),
+                    (DiffIgnore::Whitespaces, "diff.ignore.whitespaces"),
+                    (DiffIgnore::EmptyLines, "diff.ignore.empty"),
+                ] {
+                    let target = target.clone();
+                    list = list.item(Item::new(tr(key)).checked(opts.ignore == mode).on_click(move |_, _, cx| {
+                        let _ = target.update(cx, |this, cx| this.set_diff_option(source, Setting::Ignore(mode), cx));
+                    }));
+                }
+                list
+            });
+            let target = root.clone();
+            let viewer = viewer.clone();
+            let menu = menu.submenu(tr("diff.highlight"), window, cx, move |mut list, _, _| {
+                for (mode, key) in [
+                    (DiffHighlight::Lines, "diff.highlight.lines"),
+                    (DiffHighlight::Words, "diff.highlight.words"),
+                    (DiffHighlight::Split, "diff.highlight.split"),
+                    (DiffHighlight::Characters, "diff.highlight.characters"),
+                    (DiffHighlight::Off, "diff.policy.none"),
+                ] {
+                    let target = target.clone();
+                    let viewer = viewer.clone();
+                    list = list.item(Item::new(tr(key)).checked(opts.highlight == mode).on_click(move |_, _, cx| {
+                        let _ = target.update(cx, |this, cx| {
+                            if let Some(viewer) = viewer.upgrade() {
+                                viewer.highlights_off.set(mode == DiffHighlight::Off);
+                                if mode == DiffHighlight::Off {
+                                    cx.notify();
+                                } else {
+                                    this.set_diff_option(source, Setting::Highlight(mode), cx);
+                                }
+                            }
+                        });
+                    }));
                 }
                 list
             });
@@ -428,14 +475,26 @@ impl RootView {
             ui::action(label, icon, tr(label), false)
                 .on_click(cx.listener(move |this, _, _, cx| this.set_diff_option(source, Setting::Expand, cx))),
         );
-        let mut count = difference_count(doc.layout.changes.len(), paging.is_some());
-        if let Some(n) = doc
-            .worktree
-            .as_ref()
-            .and_then(|file| file.included_count())
-            .filter(|&n| n < doc.layout.changes.len())
-        {
-            count.push_str(&format!(", {n} {}", tr("diff.included")));
+        let total = doc.layout.changes.len();
+        let shown = doc.layout.regions.len();
+        let mut count = if opts.highlight == DiffHighlight::Off {
+            tr("diff.highlight.off").to_owned()
+        } else {
+            let mut summary = difference_count(shown, paging.is_some());
+            if opts.ignore != DiffIgnore::None {
+                let skipped = doc.layout.changes.iter().filter(|c| !c.visible).count();
+                if skipped > 0 {
+                    summary.push_str(&format!(", {skipped} {}", tr("diff.ignored")));
+                }
+            }
+            summary
+        };
+        if let Some(n) = doc.worktree.as_ref().and_then(|file| file.included_count()).filter(|&n| n < total) {
+            if opts.highlight == DiffHighlight::Off || shown != total {
+                count.push_str(&format!(", {n}/{total} {}", tr("diff.included")));
+            } else {
+                count.push_str(&format!(", {n} {}", tr("diff.included")));
+            }
         }
         div()
             .flex_none()

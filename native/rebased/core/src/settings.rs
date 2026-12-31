@@ -350,9 +350,59 @@ impl SchemeFonts {
     }
 }
 
+/// Whitespace rules for comparing the displayed revisions.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DiffIgnore {
+    #[default]
+    None,
+    Trim,
+    Whitespaces,
+    EmptyLines,
+}
+
+impl DiffIgnore {
+    pub const ALL: [Self; 4] = [Self::None, Self::Trim, Self::Whitespaces, Self::EmptyLines];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Trim => "trim",
+            Self::Whitespaces => "whitespaces",
+            Self::EmptyLines => "empty_lines",
+        }
+    }
+}
+
+/// The detail level used for highlighting a text change.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DiffHighlight {
+    Lines,
+    #[default]
+    Words,
+    Split,
+    Characters,
+    Off,
+}
+
+impl DiffHighlight {
+    pub const ALL: [Self; 5] = [Self::Lines, Self::Words, Self::Split, Self::Characters, Self::Off];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Lines => "lines",
+            Self::Words => "words",
+            Self::Split => "split",
+            Self::Characters => "characters",
+            Self::Off => "off",
+        }
+    }
+}
+
 /// Options for one diff location. Missing number preferences follow the editor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DiffOptions {
+    pub ignore: DiffIgnore,
+    pub highlight: DiffHighlight,
     pub unified: bool,
     pub sync: bool,
     pub expand: bool,
@@ -366,6 +416,8 @@ pub struct DiffOptions {
 impl Default for DiffOptions {
     fn default() -> Self {
         Self {
+            ignore: DiffIgnore::default(),
+            highlight: DiffHighlight::default(),
             unified: false,
             sync: true,
             expand: true,
@@ -381,6 +433,17 @@ impl Default for DiffOptions {
 impl DiffOptions {
     fn parse_field(&mut self, key: &str, value: &str) {
         let flag = match key {
+            "ignore" => {
+                self.ignore = DiffIgnore::ALL.into_iter().find(|mode| mode.name() == value).unwrap_or_default();
+                return;
+            }
+            "highlight" => {
+                self.highlight = DiffHighlight::ALL
+                    .into_iter()
+                    .find(|mode| *mode != DiffHighlight::Off && mode.name() == value)
+                    .unwrap_or_default();
+                return;
+            }
             "unified" => &mut self.unified,
             "sync" => &mut self.sync,
             "expand" => &mut self.expand,
@@ -418,6 +481,10 @@ impl DiffOptions {
             let _ = writeln!(text, "{place}_numbers={numbers}");
         }
         let _ = writeln!(text, "{place}_context={}", self.context);
+        let _ = writeln!(text, "{place}_ignore={}", self.ignore.name());
+        if self.highlight != DiffHighlight::Off {
+            let _ = writeln!(text, "{place}_highlight={}", self.highlight.name());
+        }
     }
 }
 
@@ -1577,6 +1644,34 @@ mod tests {
         assert_eq!(Settings::parse(&settings.render()), settings);
         settings.preferences.live_body = "abc\nother=bad".into();
         assert!(!settings.preferences.valid());
+    }
+
+    #[test]
+    fn diff_comparison_options_persist_per_view_and_validate_values() {
+        for mode in DiffIgnore::ALL {
+            for highlight in DiffHighlight::ALL {
+                let saved = Settings::parse(&format!(
+                    "change_diff_ignore={}\nlog_diff_highlight={}\n",
+                    mode.name(),
+                    highlight.name()
+                ));
+                let prefs = &saved.preferences;
+                assert_eq!(prefs.change_diff.ignore, mode);
+                assert_eq!(prefs.log_diff.ignore, DiffIgnore::None);
+                assert_eq!(prefs.change_diff.highlight, DiffHighlight::Words);
+                assert_eq!(
+                    prefs.log_diff.highlight,
+                    if highlight == DiffHighlight::Off {
+                        DiffHighlight::Words
+                    } else {
+                        highlight
+                    }
+                );
+                assert_eq!(Settings::parse(&saved.render()), saved);
+            }
+        }
+        let invalid = Settings::parse("change_diff_ignore=x\nchange_diff_highlight=unknown\n");
+        assert_eq!(invalid.preferences.change_diff, DiffOptions::default());
     }
 
     #[test]

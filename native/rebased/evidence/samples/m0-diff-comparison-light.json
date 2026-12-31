@@ -1,0 +1,87 @@
+{
+  "theme": "light",
+  "dpi": 192,
+  "client": [
+    2880,
+    1704
+  ],
+  "checks": {
+    "prefs": {
+      "change_diff_ignore": "empty_lines",
+      "change_diff_highlight": "characters",
+      "log_diff_ignore": "trim",
+      "log_diff_highlight": "lines"
+    },
+    "index_sha256": {
+      "hidden-included": "253ad11c0f6c862713c77b502ee4df6339f6bad23ab9431ffd5af88cfd565ecb",
+      "hidden-cleared": "5158e41137d3d83f5d0556673f72567ee1e5180f782ad2aca88767db4b9a2d11",
+      "mixed-included": "dc43b4d5a3497edc0e0aea671f7d0efd6a48e6b332a11acb0cb04634d3ec494c",
+      "mixed-cleared": "5158e41137d3d83f5d0556673f72567ee1e5180f782ad2aca88767db4b9a2d11"
+    },
+    "checks": {
+      "highlighted_rows": {
+        "default": "111111111",
+        "trim": "101101111",
+        "whitespaces": "100101111",
+        "empty_lines": "100001111"
+      },
+      "inline_pixels": {
+        "lines": 0,
+        "words": 109,
+        "characters": 15
+      },
+      "navigation": {
+        "first": "column_17",
+        "second": "column_18",
+        "back": "column_17"
+      }
+    }
+  },
+  "restart": {
+    "change_diff_ignore": "empty_lines",
+    "change_diff_highlight": "characters",
+    "log_diff_ignore": "trim",
+    "log_diff_highlight": "lines"
+  },
+  "binary": "a2940208ceca8990e549a3913350edfe969f9d81c15592ec38067ebf288e509f",
+  "fixture": {
+    "git": "git version 2.56.1.windows.1",
+    "head": "c7594d276c2e9b5b562706a016bced558e0d72a9",
+    "files": {
+      "display.ini": "69058bdc624716ca3f960ef23911fae9867dca721ba5c408d411f721a849e764",
+      "toolbar.ini": "4ddd3a020b69af0cc17e12a9a66fe735f8452c8b56037a152fe843dd55cb6cf2"
+    },
+    "index": "9d87800a5761ba88f50612f9dfb9fdc9d47ba1a1f6bcdaf41f51a5faa3174770",
+    "diff": "710875356baf273592ec7c490081799d355834cce8358f30df146247381ad327"
+  },
+  "final_state_matches": true,
+  "screenshots": {
+    "back.png": "9f647c71d8d4fb9f86b8e84d2bc568e6ef0ad51cd41c150ffee61ca1760c7fa9",
+    "characters.png": "fb1cc432d25d0c2f4393834b5597f901e44d99cd8506da029278fec2fb3d331d",
+    "default.png": "010c76e989431d9ebf8a0ba952ca8e4750cf542a6e54f04333dc32732ced5292",
+    "empty_lines.png": "044548ccbc2d91153273f163d585b8c8c9d3a3c62cf0b91b43129e07257490ad",
+    "first.png": "9f647c71d8d4fb9f86b8e84d2bc568e6ef0ad51cd41c150ffee61ca1760c7fa9",
+    "hidden-cleared.png": "294c4465bc783aec04611eca785bc29edeab622b50026d15493c3091eb8fedd2",
+    "hidden-included.png": "c6b6c4dfba0b7c439b48fa9a3b22a95c5213864dfe8a3ff3aa38a1c8d463fefc",
+    "highlight-menu.png": "b1fdf7a547bbb7d201268b2ebcc6d54b0263bb8072a0388e3d23c6391c423445",
+    "history-lines.png": "c53fdd49688326229066f5e0a46c4655f7053c781cde379880c5e1c77f475c04",
+    "history-trim.png": "c53fdd49688326229066f5e0a46c4655f7053c781cde379880c5e1c77f475c04",
+    "history.png": "c53fdd49688326229066f5e0a46c4655f7053c781cde379880c5e1c77f475c04",
+    "ignore-menu.png": "a3c36a996303fd3a90a59fa9a370334abea01ea1bde67a70865ada1b12c4a4f1",
+    "lines.png": "07b801c249b82741a43bcd8981bdc7d1886ac51df572e8e7c9fbf1a6828f3dc7",
+    "mixed-cleared.png": "8a6e09ec4387cb4ccaf229ab5b5745eec6ebcad36c78249352f0bd625d934b83",
+    "mixed-included.png": "34ed8d93cb67616b4fe795ecf8fda84eecaaf232758f902f91e0d6cfa2d91403",
+    "off-before-restart.png": "2494b55fc17eeeeec5efb098b1c63cb5c44fb4a998a6fa288d7f5a61e6650999",
+    "off-next.png": "ca911209faadeb79da21e807eb7835faabe6ed64b248f197c8feab04b472bca7",
+    "off.png": "ca911209faadeb79da21e807eb7835faabe6ed64b248f197c8feab04b472bca7",
+    "restart.png": "fb1cc432d25d0c2f4393834b5597f901e44d99cd8506da029278fec2fb3d331d",
+    "restored.png": "b88b8b592e3cdb05fa11345ac3b2f413307dbdd1aa399b7955b8abef5b85a4f4",
+    "second.png": "e3a901e47d928a7fe6fe9c107da1779b25ca540752470af4e91effb6811679e5",
+    "split.png": "302856a92cd5d7735ddb3fee53ef667f615df5e7c42a8ca94ee49aa97bfba000",
+    "trim.png": "0405ac2a34dd43ff6a59aeee3f7d04e8db719cd1d9e661a4c5cdfb567a9491ca",
+    "unified-off.png": "e8b0e2fb34f645a76c1e99baebe91b3a8e9a9fe8204109dbe029abde57d7848c",
+    "unified.png": "871b769dce37d84bb9b08a9d4db0b6634d64be762c49d0bf361a25719abce291",
+    "whitespaces.png": "356e8aee523f75b654ff0fa0dd81e190889d1b37010eb24ce6f91aae0256b129",
+    "words.png": "044548ccbc2d91153273f163d585b8c8c9d3a3c62cf0b91b43129e07257490ad"
+  }
+}

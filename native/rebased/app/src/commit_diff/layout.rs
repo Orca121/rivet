@@ -31,7 +31,7 @@ pub(super) struct Line {
     pub content: Content,
     pub slice: Range<usize>,
     pub fill: Option<Fill>,
-    pub emphasis: Option<Range<usize>>,
+    pub emphasis: Vec<Range<usize>>,
 }
 
 impl Line {
@@ -41,7 +41,7 @@ impl Line {
             content,
             slice: 0..0,
             fill: None,
-            emphasis: None,
+            emphasis: Vec::new(),
         }
     }
 
@@ -57,6 +57,12 @@ impl Line {
 #[derive(Debug)]
 pub(super) struct Change {
     pub source: Range<usize>,
+    pub sides: [Range<usize>; 2],
+    pub visible: bool,
+}
+
+pub(super) struct Region {
+    pub source: usize,
     pub sides: [Range<usize>; 2],
     pub fill: Fill,
 }
@@ -75,29 +81,14 @@ pub(super) struct Layout {
     pub lines: [Vec<Line>; 2],
     pub widest: [usize; 2],
     pub changes: Vec<Change>,
+    pub regions: Vec<Region>,
+    by_source: Vec<Option<usize>>,
 }
 
 pub(super) fn text(line: &DiffLine) -> &str {
     match line {
         DiffLine::Context(s) | DiffLine::Added(s) | DiffLine::Removed(s) => s,
     }
-}
-
-fn emphasis(a: &str, b: &str) -> [Range<usize>; 2] {
-    let prefix = a
-        .chars()
-        .zip(b.chars())
-        .take_while(|(x, y)| x == y)
-        .map(|(x, _)| x.len_utf8())
-        .sum::<usize>();
-    let suffix = a[prefix..]
-        .chars()
-        .rev()
-        .zip(b[prefix..].chars().rev())
-        .take_while(|(x, y)| x == y)
-        .map(|(x, _)| x.len_utf8())
-        .sum::<usize>();
-    [prefix..a.len() - suffix, prefix..b.len() - suffix]
 }
 
 fn width(ch: char, tab_size: usize) -> usize {
@@ -119,11 +110,13 @@ fn width(ch: char, tab_size: usize) -> usize {
 impl Layout {
     pub(super) fn new(page: Arc<RowPage>, format: Format, opened: &BTreeSet<usize>) -> Self {
         let mut layout = Self {
+            by_source: vec![None; page.len()],
             page,
             format,
             lines: Default::default(),
             widest: [0, 0],
             changes: Vec::new(),
+            regions: Vec::new(),
         };
         let mut i = 0;
         let mut widths = [0; 2];
@@ -167,9 +160,9 @@ impl Layout {
                         }
                         continue;
                     }
-                    layout.add(0, row, None, None, &mut widths);
+                    layout.add(0, row, None, Vec::new(), &mut widths);
                     if !format.options.unified {
-                        layout.add(1, row, None, None, &mut widths);
+                        layout.add(1, row, None, Vec::new(), &mut widths);
                         if format.align {
                             layout.pad(row);
                         }
@@ -192,7 +185,7 @@ impl Layout {
         }
     }
 
-    fn add(&mut self, side: usize, source: usize, fill: Option<Fill>, emphasis: Option<Range<usize>>, widths: &mut [usize; 2]) {
+    fn add(&mut self, side: usize, source: usize, fill: Option<Fill>, emphasis: Vec<Range<usize>>, widths: &mut [usize; 2]) {
         let s = text(&self.page.lines[source]);
         let limit = self.format.columns[side].max(1);
         let lines = &mut self.lines[side];
@@ -248,30 +241,84 @@ impl Layout {
         } else {
             Fill::Modified
         };
-        if self.format.options.unified {
-            for i in source.clone() {
-                let added = matches!(self.page.lines[i], DiffLine::Added(_));
-                self.add(0, i, Some(if added { Fill::Added } else { Fill::Removed }), None, widths);
+        let options = self.format.options;
+        let mut previous = None;
+        let first_region = self.regions.len();
+        let mut additions = Vec::new();
+        let page = Arc::clone(&self.page);
+        for pair in comparison::pairs(&page, &rows, options.ignore) {
+            let [old, new] = pair.sources;
+            let visible = pair.visible && options.highlight != DiffHighlight::Off;
+            let kind = match (old, new) {
+                (None, _) => Fill::Added,
+                (_, None) => Fill::Removed,
+                _ => Fill::Modified,
+            };
+            let split = options.highlight == DiffHighlight::Split && (kind == Fill::Modified || previous != Some(kind));
+            if visible && (previous.is_none() || split) {
+                self.regions.push(Region {
+                    source: old.or(new).unwrap(),
+                    sides: std::array::from_fn(|side| self.lines[side].len()..self.lines[side].len()),
+                    fill: kind,
+                });
             }
-        } else {
-            for i in 0..rows[0].len().max(rows[1].len()) {
-                let pair = rows[0]
-                    .get(i)
-                    .zip(rows[1].get(i))
-                    .map(|(&a, &b)| emphasis(text(&self.page.lines[a]), text(&self.page.lines[b])));
-                for side in 0..2 {
-                    if let Some(&row) = rows[side].get(i) {
-                        let part = pair.as_ref().map(|p| p[side].clone());
-                        self.add(side, row, Some(fill), part, widths);
+            let region = if visible {
+                let i = self.regions.len() - 1;
+                if self.regions[i].fill != kind {
+                    self.regions[i].fill = Fill::Modified;
+                }
+                Some(i)
+            } else {
+                None
+            };
+            let parts = old
+                .zip(new)
+                .filter(|_| visible)
+                .map(|(a, b)| {
+                    comparison::emphasis(
+                        text(&self.page.lines[a]),
+                        text(&self.page.lines[b]),
+                        options.highlight,
+                        options.ignore,
+                    )
+                })
+                .unwrap_or_default();
+            for (side, (id, ranges)) in pair.sources.into_iter().zip(parts).enumerate() {
+                if let Some(row) = id {
+                    self.by_source[row] = region;
+                    if options.unified {
+                        if side == 1 {
+                            additions.push((row, visible.then_some(Fill::Added), ranges));
+                        } else {
+                            self.add(0, row, visible.then_some(Fill::Removed), ranges, widths);
+                        }
+                    } else {
+                        let fill = region.map(|_| if options.highlight == DiffHighlight::Split { kind } else { fill });
+                        self.add(side, row, fill, ranges, widths);
                     }
                 }
+            }
+            if !options.unified {
                 if self.format.align {
                     self.pad(source.start);
                 }
+                if let Some(i) = region {
+                    for side in 0..2 {
+                        self.regions[i].sides[side].end = self.lines[side].len();
+                    }
+                }
             }
+            previous = visible.then_some(kind);
+        }
+        for (row, fill, ranges) in additions {
+            self.add(0, row, fill, ranges, widths);
         }
         let sides = std::array::from_fn(|side| starts[side]..self.lines[side].len());
-        self.changes.push(Change { source, sides, fill });
+        self.changes.push(Change {
+            source,
+            sides,
+            visible: first_region != self.regions.len(),
+        });
     }
 
     pub fn current(&self, source: usize) -> Option<usize> {
@@ -279,13 +326,23 @@ impl Layout {
         self.changes.get(i).filter(|c| c.source.contains(&source)).map(|_| i)
     }
 
+    pub fn region(&self, source: usize) -> Option<usize> {
+        self.by_source.get(source).copied().flatten()
+    }
+
     pub fn step(&self, source: usize, forward: bool) -> Option<usize> {
-        let i = if forward {
-            self.changes.partition_point(|c| c.source.start <= source)
+        let i = if let Some(index) = self.region(source) {
+            if forward {
+                index + 1
+            } else {
+                index.checked_sub(1)?
+            }
+        } else if forward {
+            self.regions.partition_point(|r| r.source <= source)
         } else {
-            self.changes.partition_point(|c| c.source.end <= source).checked_sub(1)?
+            self.regions.partition_point(|r| r.source < source).checked_sub(1)?
         };
-        self.changes.get(i).map(|c| c.source.start)
+        self.regions.get(i).map(|r| r.source)
     }
 
     pub fn locate(&self, side: usize, source: usize) -> usize {
@@ -297,6 +354,9 @@ impl Layout {
         if let Some(i) = self.current(source) {
             let block = &self.changes[i].sides[side];
             if !block.contains(&index) || lines.get(index).is_none_or(|row| row.source != source) {
+                if let Some(region) = self.region(source).filter(|_| !self.format.options.unified) {
+                    return self.regions[region].sides[side].start.min(lines.len().saturating_sub(1));
+                }
                 return block.start.min(lines.len().saturating_sub(1));
             }
         }

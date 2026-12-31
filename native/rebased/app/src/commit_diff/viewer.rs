@@ -7,6 +7,7 @@ pub(crate) struct Viewer {
     pub(super) lists: [UniformListScrollHandle; 2],
     pub(super) wheel: [wheel::Wheel; 2],
     pub(super) writing: Cell<bool>,
+    pub(super) highlights_off: Cell<bool>,
     pub(super) selection: Cell<Option<selection::Selection>>,
     text_focus: [OnceCell<FocusHandle>; 2],
     pub(super) selecting: Cell<Option<usize>>,
@@ -68,7 +69,10 @@ impl Viewer {
         self.layout.borrow().clone()
     }
 
-    pub(super) fn model(&self, page: Arc<RowPage>, options: DiffOptions, align: bool, tab_size: usize, cx: &App) -> Rc<Layout> {
+    pub(super) fn model(&self, page: Arc<RowPage>, mut options: DiffOptions, align: bool, tab_size: usize, cx: &App) -> Rc<Layout> {
+        if self.highlights_off.get() {
+            options.highlight = DiffHighlight::Off;
+        }
         let columns = std::array::from_fn(|side| {
             if !options.wrap {
                 return usize::MAX;
@@ -108,7 +112,7 @@ impl Viewer {
             self.clear_text();
         }
         if !same {
-            self.cursor.set(data.changes.first().map_or(0, |c| c.source.start));
+            self.cursor.set(data.regions.first().map_or(0, |r| r.source));
             self.side.set(usize::from(!options.unified));
             for side in 0..2 {
                 self.scroll(side).set_offset(Default::default());

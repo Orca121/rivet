@@ -71,9 +71,9 @@ fn divider_paint(model: Rc<Layout>, viewer: Rc<Viewer>) -> impl IntoElement {
             let bottom = top + bounds.size.height;
             let y = |side: usize, row: usize| top + offsets[side] + px(pitch * row as f32);
             let start = model
-                .changes
+                .regions
                 .partition_point(|b| y(0, b.sides[0].end) < top && y(1, b.sides[1].end) < top);
-            for block in &model.changes[start..] {
+            for block in &model.regions[start..] {
                 let a = y(0, block.sides[0].start);
                 let b = y(1, block.sides[1].start);
                 if a > bottom && b > bottom {
@@ -115,16 +115,39 @@ fn marks(model: Rc<Layout>, side: usize, left: bool) -> impl IntoElement {
             let rows = model.lines[side].len().max(1);
             let unit = bounds.size.height / rows as f32;
             let mut previous = None;
-            for block in &model.changes {
-                let range = &block.sides[side];
+            let mut paint = |range: Range<usize>, fill: Fill| {
                 let y = (unit * range.start as f32).floor();
                 if previous == Some(y) {
-                    continue;
+                    return;
                 }
                 previous = Some(y);
                 let height = (unit * range.len() as f32).max(px(2.));
                 let area = Bounds::new(point(bounds.origin.x, bounds.origin.y + y), size(bounds.size.width, height));
-                window.paint_quad(gpui::fill(area, rgb(block.fill.color(e))));
+                window.paint_quad(gpui::fill(area, rgb(fill.color(e))));
+            };
+            if model.format.options.unified {
+                for change in &model.changes {
+                    if !change.visible {
+                        continue;
+                    }
+                    let mut first = change.sides[0].start;
+                    let end = change.sides[0].end;
+                    while first < end {
+                        let fill = model.lines[0][first].fill;
+                        let mut last = first + 1;
+                        while last < end && model.lines[0][last].fill == fill {
+                            last += 1;
+                        }
+                        if let Some(color) = fill {
+                            paint(first..last, color);
+                        }
+                        first = last;
+                    }
+                }
+            } else {
+                for region in &model.regions {
+                    paint(region.sides[side].clone(), region.fill);
+                }
             }
         },
     )
@@ -152,11 +175,14 @@ fn checkbox(
         (None, true) => "diff.exclude",
         (None, false) => "diff.include",
     };
-    let tip = if row.is_some() {
+    let mut tip = if row.is_some() {
         doc.toggle_tip.clone()
     } else {
         tr("diff.toggle.file").into()
     };
+    if doc.layout.format.options.ignore != DiffIgnore::None {
+        tip.push_str(&format!("\n{}", tr("diff.toggle.whitespace")));
+    }
     let busy = doc.updating || view.writing.get();
     ui::interactive(("diff-inclusion", row.unwrap_or(usize::MAX)))
         .role(gpui::Role::CheckBox)
@@ -287,7 +313,7 @@ fn gutter(doc: &Document, side: usize, cx: &Context<RootView>) -> AnyElement {
     let first = (offset / pitch).floor().max(0.) as usize;
     let count = (f32::from(scroll.bounds().size.height) / pitch).ceil() as usize + 2;
     let active = doc.view.cursor.get();
-    let current = model.current(active);
+    let current = model.region(active);
     let mut gutter = ui::editor_text(div())
         .relative()
         .h_full()
@@ -298,11 +324,7 @@ fn gutter(doc: &Document, side: usize, cx: &Context<RootView>) -> AnyElement {
     if numbers_visible {
         for (index, row) in rows.iter().enumerate().skip(first).take(count) {
             let numbers = row.numbers(&model.page);
-            let selected = if let Some(i) = current {
-                model.changes[i].sides[side].contains(&index)
-            } else {
-                row.source == active
-            };
+            let selected = row.source == active || current.is_some() && current == model.region(row.source);
             let number = |n: Option<usize>, last: bool| {
                 div()
                     .flex_1()
@@ -413,22 +435,23 @@ fn code_row(
         Content::Blank => {}
         Content::Text => {
             let (text, map) = display_text(data, row);
-            let span = row
+            let spans = row
                 .emphasis
-                .as_ref()
+                .iter()
                 .map(|r| r.start.max(row.slice.start)..r.end.min(row.slice.end))
                 .filter(|r| !r.is_empty())
-                .map(|r| map.display_range(r));
+                .map(|r| map.display_range(r))
+                .collect();
             let selected = view.selection.get().and_then(|s| s.range(side, row)).map(|r| map.display_range(r));
             if data.format.options.unified {
-                let sign = match row.fill {
-                    Some(Fill::Added) => "+",
-                    Some(Fill::Removed) => "−",
+                let sign = match &data.page.lines[source] {
+                    DiffLine::Added(_) => "+",
+                    DiffLine::Removed(_) => "−",
                     _ => " ",
                 };
                 line = line.child(div().w(px(18.)).child(sign));
             }
-            let styled = ui::diff_source(text, language, span, selected);
+            let styled = ui::diff_source(text, language, spans, selected);
             let layout = styled.layout().clone();
             let caret = view
                 .selection
