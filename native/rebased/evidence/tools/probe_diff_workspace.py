@@ -51,6 +51,29 @@ def fixture(root, env):
     return repo, state
 
 
+def fit_client(hwnd, pid, width, height):
+    """Size only the fixture window, accounting for the current non-client frame."""
+    user = ctypes.windll.user32
+    for _ in range(5):
+        if window_for(pid, "Rivet") != hwnd:
+            raise RuntimeError("Lost fixture window before resize")
+        rect, outer = wintypes.RECT(), wintypes.RECT()
+        dpi = user.GetDpiForWindow(hwnd)
+        if not dpi or not user.GetClientRect(hwnd, ctypes.byref(rect)) or not user.GetWindowRect(hwnd, ctypes.byref(outer)):
+            raise RuntimeError("Missing client size or DPI")
+        dx = round(width * dpi / 96) - rect.right
+        dy = round(height * dpi / 96) - rect.bottom
+        print("client", rect.right * 96 / dpi, rect.bottom * 96 / dpi, dpi, flush=True)
+        if dx == dy == 0:
+            return rect, dpi
+        if user.IsZoomed(hwnd):
+            user.ShowWindow(hwnd, 9)
+        elif not user.SetWindowPos(hwnd, 0, 0, 0, outer.right - outer.left + dx, outer.bottom - outer.top + dy, 0x14):
+            raise RuntimeError("Could not resize the fixture window")
+        time.sleep(0.7)
+    raise RuntimeError(f"Expected a {width} by {height} logical viewport")
+
+
 def run(exe, out, root, env, repo, theme, restart=False, exercise=None, bindings=()):
     user = ctypes.windll.user32
     config = root / "settings.txt"
@@ -84,13 +107,7 @@ def run(exe, out, root, env, repo, theme, restart=False, exercise=None, bindings
             raise RuntimeError("Missing Rivet window")
         user.ShowWindow(hwnd, 3)
         time.sleep(1.9)
-        rect = wintypes.RECT()
-        user.GetClientRect(hwnd, ctypes.byref(rect))
-        dpi = user.GetDpiForWindow(hwnd)
-        width, height = rect.right * 96 / dpi, rect.bottom * 96 / dpi
-        print("client", width, height, dpi, flush=True)
-        if (width, height) != (1440, 852):
-            raise RuntimeError("Expected a 1440 by 852 logical viewport")
+        rect, dpi = fit_client(hwnd, proc.pid, 1440, 852)
 
         def frame(path):
             for attempt in range(3):

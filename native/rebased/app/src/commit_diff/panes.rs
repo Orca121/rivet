@@ -109,58 +109,6 @@ fn divider_paint(model: Rc<Layout>, viewer: Rc<Viewer>) -> impl IntoElement {
     .size_full()
 }
 
-fn marks(model: Rc<Layout>, side: usize, left: bool) -> impl IntoElement {
-    let e = ui::diff();
-    canvas(
-        |_, _, _| (),
-        move |bounds, _, window, _| {
-            let rows = model.lines[side].len().max(1);
-            let unit = bounds.size.height / rows as f32;
-            let mut previous = None;
-            let mut paint = |range: Range<usize>, fill: Fill| {
-                let y = (unit * range.start as f32).floor();
-                if previous == Some(y) {
-                    return;
-                }
-                previous = Some(y);
-                let height = (unit * range.len() as f32).max(px(2.));
-                let area = Bounds::new(point(bounds.origin.x, bounds.origin.y + y), size(bounds.size.width, height));
-                window.paint_quad(gpui::fill(area, rgb(fill.color(e))));
-            };
-            if model.format.options.unified {
-                for change in &model.changes {
-                    if !change.visible {
-                        continue;
-                    }
-                    let mut first = change.sides[0].start;
-                    let end = change.sides[0].end;
-                    while first < end {
-                        let fill = model.lines[0][first].fill;
-                        let mut last = first + 1;
-                        while last < end && model.lines[0][last].fill == fill {
-                            last += 1;
-                        }
-                        if let Some(color) = fill {
-                            paint(first..last, color);
-                        }
-                        first = last;
-                    }
-                }
-            } else {
-                for region in &model.regions {
-                    paint(region.sides[side].clone(), region.fill);
-                }
-            }
-        },
-    )
-    .absolute()
-    .top_0()
-    .when(left, |c| c.left_0())
-    .when(!left, |c| c.right_0())
-    .h_full()
-    .w(px(10.))
-}
-
 fn checkbox(
     doc: &Document,
     file: &Arc<WorktreeView>,
@@ -616,7 +564,7 @@ impl RootView {
                         .viewport_from_layout(),
                 ),
             )
-            .child(marks(doc.layout.clone(), side, outer_left))
+            .child(stripe::track(doc, side, outer_left, cx))
             .when(!doc.layout.format.options.wrap, |el| {
                 el.child(
                     div().absolute().top_0().left_0().size_full().child(

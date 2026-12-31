@@ -3,6 +3,7 @@ mod edge;
 mod layout;
 mod panes;
 mod selection;
+mod stripe;
 mod toolbar;
 mod viewer;
 
@@ -305,7 +306,7 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    fn sample(text: &str, opts: DiffOptions, align: bool) -> Layout {
+    pub(super) fn sample(text: &str, opts: DiffOptions, align: bool) -> Layout {
         Layout::new(
             paged_rows(text, 0, 999).into(),
             Format {
