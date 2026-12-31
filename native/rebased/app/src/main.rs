@@ -2915,7 +2915,7 @@ impl RootView {
             }
             return;
         }
-        if self.shell_shortcut(event, window, cx) {
+        if self.diff_find_key(event, window, cx) || self.shell_shortcut(event, window, cx) {
             return;
         }
         if self.editor_key(event, window, cx) {

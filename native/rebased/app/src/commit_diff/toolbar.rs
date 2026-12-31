@@ -25,9 +25,13 @@ fn separator() -> impl IntoElement {
 }
 
 fn disabled(icon: &'static str) -> AnyElement {
+    disabled_at(icon, metrics::LOG_ROW)
+}
+
+pub(super) fn disabled_at(icon: &'static str, size: f32) -> AnyElement {
     div()
         .flex_none()
-        .size(px(metrics::LOG_ROW))
+        .size(px(size))
         .flex()
         .items_center()
         .justify_center()

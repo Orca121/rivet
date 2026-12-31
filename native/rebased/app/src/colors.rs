@@ -76,7 +76,15 @@ pub(super) struct Tokens {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct FindColors {
+    pub fg: Option<u32>,
+    pub bg: u32,
+    pub stripe: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Editor {
+    pub find: FindColors,
     pub bg: u32,
     pub fg: u32,
     pub gutter: u32,
@@ -128,7 +136,23 @@ impl Editor {
                 number: inherit("number", "DEFAULT_NUMBER"),
             }
         };
+        let (background, stripe) = match (red_green, name) {
+            (true, "Dark" | "Islands Dark" | "Darcula" | "Darcula Contrast") => (0x363827, 0x65a878),
+            (true, "Default") => (0xffff00, 0x998f00),
+            (true, "Light") => (0xfcd47e, 0x998f00),
+            (true, "IntelliJ Light") => (0xffe959, 0x998f00),
+            _ => (get("TEXT_SEARCH_RESULT_ATTRIBUTES_BG"), get("TEXT_SEARCH_RESULT_ATTRIBUTES_STRIPE")),
+        };
         Self {
+            find: FindColors {
+                fg: overrides.get(name, "search.match").or_else(|| {
+                    v["TEXT_SEARCH_RESULT_ATTRIBUTES"]
+                        .is_string()
+                        .then(|| get("TEXT_SEARCH_RESULT_ATTRIBUTES"))
+                }),
+                bg: overrides.get(name, "search.background").unwrap_or(background),
+                stripe,
+            },
             bg: get("background"),
             fg: get("foreground"),
             gutter: get("GUTTER_BACKGROUND"),
@@ -252,6 +276,12 @@ pub(super) fn palette(t: &Value, options: &Preferences) -> ui::Palette {
     p.accent = get("Button.default.startBackground");
     p.selection = get("Tree.selectionBackground");
     p.disabled = get("Label.disabledForeground");
+    p.find_error = t["SearchField.errorForeground"]
+        .as_str()
+        .map_or(p.error, |_| get("SearchField.errorForeground"));
+    p.find_status = t["Label.errorForeground"]
+        .as_str()
+        .map_or(p.error, |_| get("Label.errorForeground"));
     if p.bg == 0 {
         p.log = 0;
         p.graph = 0xffffff;
@@ -673,6 +703,27 @@ mod tests {
         select(&mut s, "High contrast");
         s.preferences.color_scheme = "High contrast".into();
         assert_eq!(Style::resolve(&s, false).editor, Editor::from_name("High contrast"));
+    }
+
+    #[test]
+    fn m0_diff_find_colors_follow_the_effective_scheme_and_accessibility_settings() {
+        let mut s = Settings::default();
+        s.preferences.color_scheme = "Islands Dark".into();
+        select(&mut s, "Islands Dark");
+        let dark = Style::resolve(&s, true).diff.find;
+        assert_eq!((dark.fg, dark.bg, dark.stripe), (None, 0x114957, 0x72d6d6));
+        s.preferences.red_green_support = true;
+        let accessible = Style::resolve(&s, true).diff.find;
+        assert_eq!((accessible.bg, accessible.stripe), (0x363827, 0x65a878));
+        s.preferences.red_green_support = false;
+        select(&mut s, "Islands Light");
+        let light = Style::resolve(&s, false).diff.find;
+        assert_eq!((light.fg, light.bg, light.stripe), (Some(0), 0xfcd47e, 0xc47233));
+        assert!(s.preferences.scheme_colors.set("Light", "search.background", 0xaabbcc));
+        assert!(s.preferences.scheme_colors.set("Light", "search.match", 0x332211));
+        let updated = Style::resolve(&s, false);
+        assert_eq!((updated.diff.find.bg, updated.diff.find.fg), (0xaabbcc, Some(0x332211)));
+        assert_eq!(updated.editor.find, dark);
     }
 
     #[test]

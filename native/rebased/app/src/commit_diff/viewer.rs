@@ -3,6 +3,8 @@ use std::cell::{Cell, OnceCell, RefCell};
 
 #[derive(Default)]
 pub(crate) struct Viewer {
+    pub(super) find: RefCell<Option<find::Find>>,
+    pub(super) toolbar_bottom: Cell<gpui::Pixels>,
     pub(super) overflow: Cell<bool>,
     pub(super) menu: RefCell<Option<gpui::Entity<gpui::component::menu::PopupMenu>>>,
     pub(super) lists: [UniformListScrollHandle; 2],

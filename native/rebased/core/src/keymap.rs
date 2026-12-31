@@ -29,6 +29,9 @@ pub const BINDINGS: &[Binding] = &[
     binding("push", "Ctrl+Shift+K"),
     binding("menu.update", "Ctrl+T"),
     binding("log.filter", "Ctrl+L"),
+    binding("diff.find", "Ctrl+F"),
+    binding("diff.find.next", "F3"),
+    binding("diff.find.previous", "Shift+F3"),
     binding("diff.next", "F7"),
     binding("diff.previous", "Shift+F7"),
     binding("diff.file.previous", "Alt+Shift+Left"),
@@ -77,9 +80,14 @@ pub fn chord(control: bool, alt: bool, shift: bool, key: &str) -> Option<String>
     out.push_str(&key);
     match out.as_str() {
         "Alt+F4" | "Alt+F" | "Alt+E" | "Alt+V" | "Alt+G" | "Alt+T" | "Alt+F3" | "F2" | "Ctrl+A" | "Ctrl+C" | "Ctrl+V" | "Ctrl+X"
-        | "Ctrl+Z" | "Ctrl+Y" | "Ctrl+Shift+Z" | "Ctrl+Shift+V" | "Ctrl+Shift+C" | "Ctrl+F" => None,
+        | "Ctrl+Z" | "Ctrl+Y" | "Ctrl+Shift+Z" | "Ctrl+Shift+V" | "Ctrl+Shift+C" => None,
         _ => Some(out),
     }
+}
+
+/// The active editor and Log handle Ctrl+F in their own focus scopes.
+pub fn allowed(id: &str, text: &str) -> bool {
+    text != "Ctrl+F" || id == "diff.find"
 }
 
 fn valid(text: &str) -> bool {
@@ -128,7 +136,7 @@ impl Keymap {
     /// An empty string removes the binding. A conflicting shortcut requires reassignment.
     pub fn assign(&mut self, id: &str, text: &str, reassign: bool) -> bool {
         let Some(binding) = lookup(id) else { return false };
-        if !text.is_empty() && !valid(text) {
+        if !text.is_empty() && (!valid(text) || !allowed(id, text)) {
             return false;
         }
         if let Some(other) = self.conflict(id, text) {
@@ -174,6 +182,7 @@ mod tests {
             "a",
             "A",
             "Ctrl+V",
+            "Ctrl+F",
             "Ctrl+Shift+V",
             "Ctrl+Shift+C",
             "Alt+Left",
@@ -200,6 +209,9 @@ mod tests {
     fn m0_diff_and_merge_use_the_active_keymap() {
         let mut map = Keymap::default();
         for (control, alt, shift, key, action) in [
+            (true, false, false, "f", "diff.find"),
+            (false, false, false, "f3", "diff.find.next"),
+            (false, false, true, "f3", "diff.find.previous"),
             (false, false, false, "f7", "diff.next"),
             (false, false, true, "f7", "diff.previous"),
             (false, true, true, "left", "diff.file.previous"),
@@ -219,6 +231,18 @@ mod tests {
         assert_eq!(chord(true, false, false, "tab"), None);
         assert!(map.assign("diff.previous", "F7", false));
         assert_eq!(map.action("F7"), Some("diff.previous"));
+    }
+
+    #[test]
+    fn m0_find_respects_existing_diff_shortcuts_and_reserved_text_input() {
+        let mut map = Keymap::default();
+        assert!(map.assign("diff.toggle", "F3", true));
+        assert_eq!(map.action("F3"), Some("diff.toggle"));
+        assert_eq!(map.shortcut("diff.find.next"), Some(""));
+        assert!(map.assign("diff.find", "F10", false));
+        assert!(!map.assign("settings", "Ctrl+F", true));
+        assert!(map.assign("diff.find", "Ctrl+F", false));
+        assert_eq!(map.action("Ctrl+F"), Some("diff.find"));
     }
 
     #[test]

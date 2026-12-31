@@ -9,6 +9,9 @@ const GROUPS: &[(&str, &[&str])] = &[
     (
         "diff",
         &[
+            "diff.find",
+            "diff.find.next",
+            "diff.find.previous",
             "diff.next",
             "diff.previous",
             "diff.file.previous",
@@ -186,7 +189,7 @@ impl RootView {
                 "enter" => d.finish_shortcut(true, m.secondary(cx) && !m.alt && !m.shift, window, cx),
                 "control" | "alt" | "shift" | "platform" | "cmd" | "super" | "win" => {}
                 _ => {
-                    capture.chord = keys::chord(m.secondary(cx), m.alt, m.shift, key);
+                    capture.chord = keys::chord(m.secondary(cx), m.alt, m.shift, key).filter(|s| keys::allowed(capture.id, s));
                     capture.invalid = capture.chord.is_none();
                 }
             }

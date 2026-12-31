@@ -1,0 +1,319 @@
+{
+  "theme": "light",
+  "dpi": 192,
+  "client": [
+    2880,
+    1704
+  ],
+  "checks": {
+    "marker_rgb": [
+      196,
+      114,
+      51
+    ],
+    "match_rgb": [
+      252,
+      212,
+      126
+    ],
+    "selected_rgb": [
+      166,
+      210,
+      255
+    ],
+    "markers": {
+      "matches": [
+        0,
+        62
+      ],
+      "back": [
+        0,
+        62
+      ],
+      "selection-off": [
+        0,
+        62
+      ],
+      "stripe-last": [
+        0,
+        62
+      ],
+      "wrapped": [
+        0,
+        62
+      ],
+      "close": [
+        0,
+        0
+      ],
+      "case": [
+        0,
+        0
+      ],
+      "words": [
+        0,
+        0
+      ],
+      "invalid": [
+        0,
+        0
+      ],
+      "in-word": [
+        0,
+        0
+      ],
+      "old": [
+        0,
+        0
+      ],
+      "closed-left": [
+        0,
+        0
+      ],
+      "history-closed": [
+        0,
+        0
+      ],
+      "prefill": [
+        0,
+        1
+      ],
+      "insensitive": [
+        0,
+        1
+      ],
+      "prefix": [
+        0,
+        64
+      ],
+      "regex": [
+        0,
+        2
+      ],
+      "in-range": [
+        0,
+        3
+      ],
+      "old-visible": [
+        64,
+        0
+      ],
+      "unified": [
+        0,
+        1
+      ],
+      "unified-both": [
+        0,
+        64
+      ],
+      "revealed": [
+        1,
+        0
+      ],
+      "long": [
+        0,
+        1
+      ],
+      "horizontal": [
+        0,
+        1
+      ],
+      "soft-wrap": [
+        0,
+        4
+      ],
+      "history": [
+        0,
+        128
+      ]
+    },
+    "selection": {
+      "matches": [
+        1072.5,
+        273.0,
+        1127.0,
+        294.0
+      ],
+      "advance": [
+        1072.5,
+        294.0,
+        1127.0,
+        315.0
+      ],
+      "arrow-up": [
+        1072.5,
+        273.0,
+        1127.0,
+        294.0
+      ],
+      "back": [
+        1072.5,
+        273.0,
+        1127.0,
+        294.0
+      ],
+      "button-back": [
+        1072.5,
+        273.0,
+        1127.0,
+        294.0
+      ],
+      "selection-off": [
+        1072.5,
+        273.0,
+        1127.0,
+        294.0
+      ],
+      "arrow-down": [
+        1072.5,
+        294.0,
+        1127.0,
+        315.0
+      ],
+      "button-next": [
+        1072.5,
+        294.0,
+        1127.0,
+        315.0
+      ],
+      "again": [
+        1072.5,
+        255.0,
+        1127.0,
+        276.0
+      ],
+      "close": [
+        1072.5,
+        234.0,
+        1127.0,
+        255.0
+      ],
+      "stripe-last": [
+        1072.5,
+        759.0,
+        1127.0,
+        780.0
+      ],
+      "wrapped": [
+        1072.5,
+        190.0,
+        1127.0,
+        210.0
+      ],
+      "in-range": [
+        1072.5,
+        210.0,
+        1127.0,
+        231.0
+      ],
+      "unified": [
+        622.5,
+        273.0,
+        669.5,
+        294.0
+      ],
+      "revealed": [
+        422.0,
+        801.0,
+        492.0,
+        822.0
+      ],
+      "horizontal": [
+        1328.5,
+        252.0,
+        1383.0,
+        273.0
+      ],
+      "long": [
+        1127.0,
+        252.0,
+        1182.0,
+        273.0
+      ],
+      "soft-wrap": [
+        1166.0,
+        273.0,
+        1221.0,
+        294.0
+      ],
+      "history-again": [
+        1072.5,
+        213.0,
+        1127.0,
+        234.0
+      ],
+      "history-closed": [
+        1072.5,
+        192.0,
+        1127.0,
+        213.0
+      ]
+    },
+    "errors": {
+      "case": 157,
+      "words": 162,
+      "invalid": 275,
+      "old": 162,
+      "in-word": 162
+    }
+  },
+  "binary": "f7eab0d591225f2203b6fb1b0ef8f08a249283d35a822823e3641e521b188ec7",
+  "fixture": {
+    "git": "git version 2.56.1.windows.1",
+    "head": "c7594d276c2e9b5b562706a016bced558e0d72a9",
+    "files": {
+      "display.ini": "b672fc0d0c5b67a8fa345c10f075b17bc906a150bc7153c2b0be429551efb244",
+      "toolbar.ini": "4ddd3a020b69af0cc17e12a9a66fe735f8452c8b56037a152fe843dd55cb6cf2"
+    },
+    "index": "9d87800a5761ba88f50612f9dfb9fdc9d47ba1a1f6bcdaf41f51a5faa3174770",
+    "diff": "fcef8a1ba0b5ed364e638a5662cdca96d1544abc5a95755aa23bd4863eb9e389"
+  },
+  "final_state_matches": true,
+  "screenshots": {
+    "advance.png": "9f91e9a29d4f8abd8c6fa54810f1e6a20f6428f50e716ab54c804d6453bd326d",
+    "again.png": "9a2069f12a1999bc73b61ae171b711ac75595903ca6a5cf699ea00b5e6dbd05e",
+    "arrow-down.png": "9f91e9a29d4f8abd8c6fa54810f1e6a20f6428f50e716ab54c804d6453bd326d",
+    "arrow-up.png": "ea4f2399b9d1535c95a7c56af3fbfd83f4a742d4da369e92c8f5f5e407d20e5a",
+    "back.png": "ea4f2399b9d1535c95a7c56af3fbfd83f4a742d4da369e92c8f5f5e407d20e5a",
+    "before.png": "b7d201aef40b83bbe72e0afabce9b59d27b0eeb73a0f5728221397772fa7c624",
+    "button-back.png": "ac866728f5b5cb66fb22e15fca07eb9fa7c19c2b8d3b010b5c0413a3adc0e09f",
+    "button-next.png": "409ad2ad09a297c62bfc7a3f123c2c52cb6f0896cb00e1298d587f18395dd36f",
+    "case.png": "388967ad2e316604a1825a33ac1ac2306533a9b1e4a80249141e3b001704c0d5",
+    "close.png": "bf80782f78d5c61eabe474addbcbd1dfa1abeaa0288c88776e8183b9dee2b131",
+    "closed-left.png": "66745cbdb5a4e61d629d347a6cb4b3afd1865f6816abc18aa45ab6a0c50f0a2c",
+    "commit.png": "517751afae62d76c356c31f0395addd08e3cd541f99b242a06b0a84ba9fb8cc2",
+    "folded.png": "90cc1fb995bd393e3302e45ff85fe5a4d4282c661f0cd607ca5f236adb75e6f4",
+    "history-again.png": "5017432dbe49acb04698fe6de99107359308014b932534496e5a04d040ce343c",
+    "history-closed.png": "c2f68ee911c008840737bb69a42c8ba4c2b772d20a18f8133881ce01fe481fd5",
+    "history.png": "9b837182cb090b753176180a2544615ad11043c35aca4d3a73b4445c9917cdb7",
+    "horizontal.png": "94c9b6cfc6e383048d62ff4bc31da2f17216831f3016f641570119d293a3bc85",
+    "in-range.png": "7d712300a9d13a3880092a5df156f477301a091379fad1319466f57ba9c24c9a",
+    "in-word.png": "2f5392f1b549b576910e94dc3dca616d286acc925e45afaab8e5a4c725c51483",
+    "insensitive.png": "c782bfdfa184d6dcdb00fee0001b62203eb3b564c4821b575fd9eec8f8d43410",
+    "invalid.png": "bda6030998a67b3137044c3a8feaba2f7799750dbb96d74ea81bcea86fc719d3",
+    "long.png": "32a80af0d29795b7212f200ade9085cec43631cc96cc4e356f8d08080f0fc74b",
+    "matches.png": "ea4f2399b9d1535c95a7c56af3fbfd83f4a742d4da369e92c8f5f5e407d20e5a",
+    "menu.png": "76ad6ffc161b8fc47bb9721026b5bcfbd271acf83def74b0f7c50e14cf0f2d7c",
+    "narrow.png": "8fc2f2bbc791012f1b58c14a5379aace6865e4f9de07f2e1bcbff2ce35fefed0",
+    "old-visible.png": "9a8ff88b14e8cbc04f11f978e58c83f379e6cceb25a93b66d0c661b3009a90d4",
+    "old.png": "e07b6caa8c2e15bea58f7219e011d200359e49a6369d2f76061468b6a08d0705",
+    "open.png": "2fe5092e01efce6a60ec47b9f4ff50f6e09e9f4fd4a3d0f31e9617ff2638afdb",
+    "overflow-closed.png": "8ce4e981d53f3b2ab180efc9e0af12ed8282d2ae23671cf374f772eda390311e",
+    "overflow.png": "2bea852af6f830b4f5314146cf9e7b51f8ee08df1a64ff05f9dbb019666113c5",
+    "prefill.png": "c9d56c529691c45fa693fd3d762184811bb15b71a3fe7da416f214cebd07c9fc",
+    "prefix.png": "4bd928d0b1d8d1c35ebd8d2ec6d556b29fb548f8796ac626b7e9e880cd5e65db",
+    "range.png": "6df782d658cf9c6a2266305e4ebbdf1e649031a4f3fedf929720c8c47e921533",
+    "regex.png": "3689451a88304ca0ec7a6074b0d88b3a94a32c94ff3fe6214298784d1533f37d",
+    "revealed.png": "835b80ffe16712e11957368f5f2bcfa62ed74f7a621d72e842f7169272044b04",
+    "selection-off.png": "ddbe306e6dda5a41285dbae65b657079d4fa3c41b3809e9ba2e7d4fac636629b",
+    "soft-wrap.png": "c925e04d06e9eaa0bf193c6433b5e4b1bff0f0ea1f2ecac4274888014627bb8d",
+    "stripe-last.png": "5fbc6128e21fcf6162ce31ce66fea9128381640289ed016d0f0e248b1b5dc731",
+    "tiny.png": "4e5eb447ce6f5f1e4e930126921430cf4ab21da81bf9a641a76f46331a017ef2",
+    "toolbar.png": "7f257027e62a2dfc740e522ff89a2f060df3190a008f1f84b3104862c6d69c9e",
+    "unified-both.png": "f258959466e2bb732ed0f4b4aa942fcd3676d7eafe2e86f7a7adfada576d6fb2",
+    "unified.png": "df3d404db0d862bb66c5b55d6c0e33a66ffdacdbf7d3ed8e658ed44877c956b2",
+    "word.png": "b95dafb230992a3fc4b56cadcd2d5420bb4883ddae3a5ed4fac8c5d94ca288f8",
+    "words.png": "35fdcb63b032aed9c9bf6b1736036b1289d0398823bb29d537aeedf7696361f8",
+    "wrapped.png": "fc75ca3ede51aa6f389c00b15b654b8e35fbfcf75fd1746514b214fb28d529d2"
+  }
+}

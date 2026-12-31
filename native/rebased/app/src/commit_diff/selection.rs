@@ -5,19 +5,19 @@ use layout::Line;
 use std::ops::Range;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
-struct Position {
-    source: usize,
-    byte: usize,
+pub(super) struct Position {
+    pub(super) source: usize,
+    pub(super) byte: usize,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) struct Selection {
-    side: usize,
-    anchor: Position,
-    head: Position,
+    pub(super) side: usize,
+    pub(super) anchor: Position,
+    pub(super) head: Position,
 }
 
-fn belongs(page: &RowPage, unified: bool, side: usize, source: usize) -> bool {
+pub(super) fn belongs(page: &RowPage, unified: bool, side: usize, source: usize) -> bool {
     let (left, right) = page.coordinates[source];
     (left.is_some() && (unified || side == 0)) || (right.is_some() && (unified || side == 1))
 }
@@ -62,8 +62,12 @@ impl Selection {
         })
     }
 
-    fn endpoints(self) -> (Position, Position) {
+    pub(super) fn endpoints(self) -> (Position, Position) {
         (self.anchor.min(self.head), self.anchor.max(self.head))
+    }
+
+    pub(super) fn first_row(self, data: &Layout) -> usize {
+        navigation::visual_index(data, self.side, self.endpoints().0)
     }
 
     pub(super) fn range(self, side: usize, row: &Line) -> Option<Range<usize>> {
@@ -90,7 +94,7 @@ impl Selection {
         }
     }
 
-    fn copy(self, data: &Layout) -> String {
+    pub(super) fn copy(self, data: &Layout) -> String {
         let (start, end) = self.endpoints();
         let mut text = String::new();
         let mut first = true;
@@ -177,6 +181,13 @@ impl Viewer {
         self.selection.set(Some(selection));
     }
 
+    pub(super) fn reveal_match(&self, data: &Layout, hit: Selection) {
+        let index = navigation::visual_index(data, hit.side, hit.head);
+        self.set_selection(hit, index);
+        self.reveal_caret.set(true);
+        self.lists[hit.side].scroll_to_item(index, ScrollStrategy::Nearest);
+    }
+
     pub(super) fn select_text(&self, side: usize, index: usize, byte: usize, press: Option<&MouseDownEvent>) {
         let Some(data) = self.current() else { return };
         let row = &data.lines[side][index];
@@ -226,10 +237,6 @@ impl RootView {
         let Some(view) = self.active_diff() else { return false };
         if ui::popup_open(window) {
             return false;
-        }
-        if event.keystroke.key == "escape" && view.overflow.replace(false) {
-            cx.notify();
-            return true;
         }
         if !(self.focus_handle.is_focused(window) || view.text_focused(window, cx)) {
             return false;

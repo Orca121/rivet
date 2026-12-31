@@ -115,6 +115,8 @@ pub struct Palette {
     pub hover: u32,
     /// Error and deleted line foreground.
     pub error: u32,
+    pub find_error: u32,
+    pub find_status: u32,
     /// Success and added line foreground.
     pub success: u32,
     /// Added line background.
@@ -126,6 +128,8 @@ pub struct Palette {
 impl Palette {
     /// The IntelliJ New UI dark palette.
     pub const DARK: Self = Self {
+        find_error: 0xf57e84,
+        find_status: 0xf57e84,
         log: 0x1d2336,
         graph: 0x3d8a99,
         icon: 0xbcbec4,
@@ -155,6 +159,8 @@ impl Palette {
 
     /// The IntelliJ New UI light palette.
     pub const LIGHT: Self = Self {
+        find_error: 0xc54e58,
+        find_status: 0xc54e58,
         log: 0xf3f6ff,
         graph: 0x278193,
         icon: 0x6c707e,
@@ -300,6 +306,18 @@ pub fn diff_syntax(text: &str, language: &crate::colors::Syntax) -> Vec<(std::op
     })
 }
 
+fn outside_selection(
+    range: std::ops::Range<usize>,
+    selected: Option<&std::ops::Range<usize>>,
+) -> impl Iterator<Item = std::ops::Range<usize>> {
+    let parts = if let Some(s) = selected {
+        [range.start..range.end.min(s.start), range.start.max(s.end)..range.end]
+    } else {
+        [range, 0..0]
+    };
+    parts.into_iter().filter(|range| !range.is_empty())
+}
+
 fn diff_highlights(
     syntax: impl Iterator<Item = (std::ops::Range<usize>, gpui::HighlightStyle)>,
     emphasis: Vec<std::ops::Range<usize>>,
@@ -314,16 +332,57 @@ fn diff_highlights(
     let selection = selected.clone().map(|r| (r, background(editor.selection)));
     let changes = emphasis
         .into_iter()
-        .flat_map(move |range| {
-            if let Some(s) = &selected {
-                [range.start..range.end.min(s.start), range.start.max(s.end)..range.end]
-            } else {
-                [range, 0..0]
-            }
-        })
-        .filter(|range| !range.is_empty())
+        .flat_map(move |range| outside_selection(range, selected.as_ref()))
         .map(move |range| (range, highlight));
     gpui::combine_highlights(syntax, changes.chain(selection))
+}
+
+fn with_find_matches(
+    styles: impl Iterator<Item = (std::ops::Range<usize>, gpui::HighlightStyle)>,
+    matches: Vec<std::ops::Range<usize>>,
+    selected: Option<&std::ops::Range<usize>>,
+    colors: crate::colors::FindColors,
+) -> Vec<(std::ops::Range<usize>, gpui::HighlightStyle)> {
+    let mut styles = styles.peekable();
+    let mut runs = Vec::new();
+    let highlight = |mut style: gpui::HighlightStyle| {
+        if let Some(fg) = colors.fg {
+            style.color = Some(rgb(fg).into());
+        }
+        style.background_color = Some(rgb(colors.bg).into());
+        style
+    };
+    for mut hit in matches.into_iter().flat_map(|r| outside_selection(r, selected)) {
+        while let Some((span, style)) = styles.peek_mut() {
+            if span.start >= hit.end {
+                break;
+            }
+            if span.end <= hit.start {
+                runs.push(styles.next().unwrap());
+                continue;
+            }
+            if span.start < hit.start {
+                runs.push((span.start..hit.start, *style));
+            } else if hit.start < span.start {
+                runs.push((hit.start..span.start, highlight(Default::default())));
+            }
+            let end = hit.end.min(span.end);
+            runs.push((hit.start.max(span.start)..end, highlight(*style)));
+            span.start = end;
+            hit.start = end;
+            if span.start >= span.end {
+                styles.next();
+            }
+            if hit.is_empty() {
+                break;
+            }
+        }
+        if !hit.is_empty() {
+            runs.push((hit, highlight(Default::default())));
+        }
+    }
+    runs.extend(styles);
+    runs
 }
 
 pub fn diff_source(
@@ -331,8 +390,16 @@ pub fn diff_source(
     syntax: impl Iterator<Item = (std::ops::Range<usize>, gpui::HighlightStyle)>,
     emphasis: Vec<std::ops::Range<usize>>,
     selected: Option<std::ops::Range<usize>>,
+    matches: Vec<std::ops::Range<usize>>,
 ) -> gpui::StyledText {
-    gpui::StyledText::new(text).with_highlights(diff_highlights(syntax, emphasis, selected, diff()))
+    let styled = gpui::StyledText::new(text);
+    let editor = diff();
+    let runs = diff_highlights(syntax, emphasis, selected.clone(), editor);
+    if matches.is_empty() {
+        styled.with_highlights(runs)
+    } else {
+        styled.with_highlights(with_find_matches(runs, matches, selected.as_ref(), editor.find))
+    }
 }
 
 pub fn source(text: String, language: &crate::colors::Syntax) -> gpui::StyledText {
@@ -986,6 +1053,36 @@ mod tests {
             ("surface", dark.panel),
         ] {
             assert_eq!(tokens[key], format!("#{value:06X}"), "{key}");
+        }
+    }
+
+    #[test]
+    fn m0_find_highlights_leave_the_selection_and_unmatched_syntax_intact() {
+        for name in ["Islands Dark", "Light"] {
+            let e = crate::colors::Editor::from_name(name);
+            let syntax = gpui::HighlightStyle {
+                color: Some(rgb(e.keyword).into()),
+                ..Default::default()
+            };
+            let runs = diff_highlights([(0..5, syntax), (7..15, syntax)].into_iter(), vec![2..9], Some(4..6), e);
+            let result = with_find_matches(runs, vec![1..3, 3..8, 12..14], Some(&(4..6)), e.find);
+            assert!(result.windows(2).all(|w| w[0].0.end <= w[1].0.start));
+            for i in 0..15 {
+                let style = result.iter().find(|(r, _)| r.contains(&i)).unwrap().1;
+                let expected = match i {
+                    4..6 => Some(e.selection),
+                    1..8 | 12..14 => Some(e.find.bg),
+                    8 => Some(e.changed),
+                    _ => None,
+                };
+                assert_eq!(style.background_color, expected.map(|c| rgb(c).into()), "{name} byte {i}");
+                if matches!(i, 1 | 2 | 3 | 7 | 12 | 13) {
+                    assert_eq!(style.color, e.find.fg.map(|c| rgb(c).into()).or(syntax.color));
+                }
+                if matches!(i, 0 | 4 | 8 | 14) {
+                    assert_eq!(style.color, syntax.color);
+                }
+            }
         }
     }
 

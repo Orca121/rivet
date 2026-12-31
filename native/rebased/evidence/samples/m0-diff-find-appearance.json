@@ -1,0 +1,72 @@
+{
+  "version": "1.1.24",
+  "build": "263.7307.SNAPSHOT",
+  "schemes": {
+    "Darcula": {
+      "TEXT_SEARCH_RESULT_ATTRIBUTES_BG": "32593D",
+      "TEXT_SEARCH_RESULT_ATTRIBUTES_STRIPE": "61936F"
+    },
+    "Darcula Contrast": {
+      "TEXT_SEARCH_RESULT_ATTRIBUTES_BG": "32593D",
+      "TEXT_SEARCH_RESULT_ATTRIBUTES_STRIPE": "61936F"
+    },
+    "Dark": {
+      "TEXT_SEARCH_RESULT_ATTRIBUTES_BG": "114957",
+      "TEXT_SEARCH_RESULT_ATTRIBUTES_STRIPE": "72D6D6"
+    },
+    "Default": {
+      "TEXT_SEARCH_RESULT_ATTRIBUTES": "000000",
+      "TEXT_SEARCH_RESULT_ATTRIBUTES_BG": "FFFF00",
+      "TEXT_SEARCH_RESULT_ATTRIBUTES_STRIPE": "71B362"
+    },
+    "High contrast": {
+      "TEXT_SEARCH_RESULT_ATTRIBUTES_BG": "001133",
+      "TEXT_SEARCH_RESULT_ATTRIBUTES_STRIPE": "1AB6FF"
+    },
+    "IntelliJ Light": {
+      "TEXT_SEARCH_RESULT_ATTRIBUTES": "000000",
+      "TEXT_SEARCH_RESULT_ATTRIBUTES_BG": "FFE959",
+      "TEXT_SEARCH_RESULT_ATTRIBUTES_STRIPE": "99661F"
+    },
+    "Islands Dark": {
+      "TEXT_SEARCH_RESULT_ATTRIBUTES_BG": "114957",
+      "TEXT_SEARCH_RESULT_ATTRIBUTES_STRIPE": "72D6D6"
+    },
+    "Light": {
+      "TEXT_SEARCH_RESULT_ATTRIBUTES": "000000",
+      "TEXT_SEARCH_RESULT_ATTRIBUTES_BG": "FCD47E",
+      "TEXT_SEARCH_RESULT_ATTRIBUTES_STRIPE": "C47233"
+    }
+  },
+  "themes": {
+    "Islands Dark": {
+      "Label.errorForeground": "F57E84",
+      "SearchField.errorForeground": "F57E84"
+    },
+    "Islands Light": {
+      "Label.errorForeground": "C54E58",
+      "SearchField.errorForeground": "C54E58"
+    },
+    "Islands Darcula": {
+      "Label.errorForeground": "DB5C5C",
+      "SearchField.errorForeground": "DB5C5C"
+    },
+    "JetBrainsHighContrastTheme": {
+      "Label.errorForeground": "FA3232",
+      "SearchField.errorForeground": "FA3232"
+    },
+    "ExperimentalDark": {
+      "Label.errorForeground": "DB5C5C",
+      "SearchField.errorForeground": "DB5C5C"
+    },
+    "ExperimentalLight": {
+      "Label.errorForeground": "DB3B4B",
+      "SearchField.errorForeground": "DB3B4B"
+    },
+    "ExperimentalLightWithLightHeader": {
+      "Label.errorForeground": "DB3B4B",
+      "SearchField.errorForeground": "DB3B4B"
+    },
+    "Darcula": {}
+  }
+}

@@ -503,12 +503,14 @@ impl CodeRows<'_> {
                     };
                     line = line.child(div().w(px(SIGN_WIDTH)).child(sign));
                 }
-                let styled = ui::diff_source(text, syntax, spans, selected);
+                let matches = view.find_ranges(side, row, &map);
+                let outline = view.current_match().and_then(|s| s.range(side, row)).map(|r| map.display_range(r));
+                let styled = ui::diff_source(text, syntax, spans, selected, matches);
                 let layout = styled.layout().clone();
                 let caret = view
                     .selection
                     .get()
-                    .filter(|_| active)
+                    .filter(|_| active || view.reveal_caret.get())
                     .and_then(|s| s.caret(side, row, &map, layout::text(&data.page.lines[source]).len()));
                 let caret_layout = layout.clone();
                 let hit = Rc::new(move |at| map.hit(&layout, at));
@@ -521,7 +523,7 @@ impl CodeRows<'_> {
                     .cursor_text()
                     .relative()
                     .child(div().flex_none().child(styled))
-                    .when(caret.is_some() || target.is_some(), |line| {
+                    .when(caret.is_some() || target.is_some() || outline.is_some(), |line| {
                         line.child(
                             canvas(
                                 |_, _, _| (),
@@ -530,6 +532,21 @@ impl CodeRows<'_> {
                                         let byte = inside(at);
                                         let view = after.clone();
                                         window.on_next_frame(move |window, _| view.extend_edge(side, index, at, byte, window));
+                                    }
+                                    if let Some(range) = outline {
+                                        if let (Some(start), Some(end)) = (
+                                            caret_layout.position_for_index(range.start),
+                                            caret_layout.position_for_index(range.end),
+                                        ) {
+                                            let width = (end.x - start.x).abs() + px(2.);
+                                            let area = Bounds::new(
+                                                point(start.x.min(end.x) - px(1.), bounds.top()),
+                                                size(width, bounds.size.height),
+                                            );
+                                            window.paint_quad(
+                                                gpui::outline(area, rgb(e.caret), gpui::BorderStyle::Solid).corner_radii(px(3.)),
+                                            );
+                                        }
                                     }
                                     let Some(at) = caret else { return };
                                     let x = caret_layout.position_for_index(at).unwrap_or(caret_layout.bounds().origin).x;
@@ -544,7 +561,9 @@ impl CodeRows<'_> {
                                         point(x, bounds.top() + px(1.)),
                                         size(px(1.), (bounds.size.height - px(2.)).max(px(1.))),
                                     );
-                                    window.paint_quad(gpui::fill(area, rgb(e.fg)));
+                                    if active {
+                                        window.paint_quad(gpui::fill(area, rgb(e.fg)));
+                                    }
                                 },
                             )
                             .absolute()
@@ -680,6 +699,8 @@ impl RootView {
             .context_menu(move |menu, _, _| {
                 let copy = menu_view.clone();
                 let all = menu_view.clone();
+                let find = menu_view.clone();
+                let search = owner.clone();
                 let owner = owner.clone();
                 menu.item(Item::new(tr("diff.copy")).on_click(move |_, _, cx| {
                     if let Some(text) = copy.copy_text(side) {
@@ -691,6 +712,14 @@ impl RootView {
                         this.activate_diff(source, window, cx);
                         all.select_all_text(side);
                         cx.notify();
+                    });
+                }))
+                .separator()
+                .item(Item::new(tr("diff.find")).on_click(move |_, window, cx| {
+                    let _ = search.update(cx, |this, cx| {
+                        this.activate_diff(source, window, cx);
+                        find.side.set(side);
+                        find.open_find(window, cx);
                     });
                 }))
             });

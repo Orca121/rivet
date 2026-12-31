@@ -90,7 +90,7 @@ impl Entry {
     fn icon(&self) -> Option<&'static str> {
         Some(match self.key {
             "settings" => "icons/settings.svg",
-            "search" | "menu.find" => "icons/search.svg",
+            "search" | "menu.find" | "diff.find" => "icons/search.svg",
             "git" | "log" => "icons/vcs.svg",
             "project" => "icons/project.svg",
             "commit" | "commit.editor" => "icons/commit.svg",
@@ -224,6 +224,7 @@ impl RootView {
                 entries.push(item("exit", "Alt+F4", C::Exit).divider());
             }
             Group::Edit => {
+                let diff = self.active_diff().is_some();
                 for (key, shortcut) in [
                     ("menu.undo", "Ctrl+Z"),
                     ("menu.redo", "Ctrl+Shift+Z"),
@@ -231,10 +232,15 @@ impl RootView {
                     ("menu.copy", "Ctrl+C"),
                     ("menu.paste", "Ctrl+V"),
                     ("menu.select", "Ctrl+A"),
-                    ("menu.find", "Ctrl+F"),
+                    if diff { ("diff.find", "") } else { ("menu.find", "Ctrl+F") },
                 ] {
-                    let mut entry = item(key, shortcut, C::Edit(key)).enabled(editable || self.conflict_editor.is_some());
-                    entry.divider = matches!(key, "menu.cut" | "menu.find");
+                    let enabled = if diff {
+                        matches!(key, "diff.find" | "menu.copy" | "menu.select")
+                    } else {
+                        editable || self.conflict_editor.is_some()
+                    };
+                    let mut entry = item(key, shortcut, C::Edit(key)).enabled(enabled);
+                    entry.divider = matches!(key, "menu.cut" | "menu.find" | "diff.find");
                     entries.push(entry);
                 }
                 entries.push(visit(&("search", Surface::Search)));
@@ -331,6 +337,9 @@ impl RootView {
                 }
             }
             MenuCommand::Edit(key) => {
+                if self.diff_edit(key, window, cx) {
+                    return;
+                }
                 if self.focus_merge_result(window, cx) || self.focus_project_editor(window, cx) {
                     let action: Box<dyn gpui::Action> = match key {
                         "menu.undo" => Box::new(input::Undo),

@@ -19,15 +19,12 @@ fn word_boundary(text: &str, byte: usize, forward: bool) -> usize {
     }
 }
 
-fn visual_index(data: &Layout, side: usize, head: Position) -> usize {
-    let mut index = data.locate(side, head.source);
-    while data.lines[side]
-        .get(index + 1)
-        .is_some_and(|row| row.content == Content::Text && row.source == head.source && row.slice.start <= head.byte)
-    {
-        index += 1;
-    }
-    index
+pub(super) fn visual_index(data: &Layout, side: usize, head: Position) -> usize {
+    let index = data.locate(side, head.source);
+    let Some(rest) = data.lines[side].get(index + 1..) else {
+        return index;
+    };
+    index + rest.partition_point(|row| row.content == Content::Text && row.source == head.source && row.slice.start <= head.byte)
 }
 
 fn nearest_text(rows: &[Line], start: usize, forward: bool) -> Option<usize> {

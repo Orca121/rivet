@@ -45,11 +45,15 @@ public final class Appearance implements ApplicationStarter {
           put(palette, name, scheme.getColor(ColorKey.find(name)));
         }
         for (var name : List.of("DEFAULT_KEYWORD", "DEFAULT_LINE_COMMENT", "DEFAULT_STRING", "DEFAULT_NUMBER",
-                                "DEFAULT_FUNCTION_DECLARATION", "DIFF_INSERTED", "DIFF_DELETED", "DIFF_MODIFIED", "DIFF_CONFLICT")) {
+                                "DEFAULT_FUNCTION_DECLARATION", "TEXT_SEARCH_RESULT_ATTRIBUTES",
+                                "DIFF_INSERTED", "DIFF_DELETED", "DIFF_MODIFIED", "DIFF_CONFLICT")) {
           var attrs = scheme.getAttributes(TextAttributesKey.find(name));
           if (attrs != null) {
             put(palette, name, attrs.getForegroundColor());
             put(palette, name + "_BG", attrs.getBackgroundColor());
+            if (name.equals("TEXT_SEARCH_RESULT_ATTRIBUTES")) {
+              put(palette, name + "_STRIPE", attrs.getErrorStripeColor());
+            }
           }
         }
         schemes.put(scheme.getName(), palette);
@@ -76,6 +80,7 @@ public final class Appearance implements ApplicationStarter {
           laf.setCurrentLookAndFeel(theme, true);
           for (var key : List.of("Panel.background", "Tree.background", "Tree.foreground",
               "Tree.selectionBackground", "Tree.selectionInactiveBackground", "Tree.selectionForeground",
+              "SearchField.errorForeground", "Label.errorForeground",
               "Label.foreground", "Label.disabledForeground", "Label.infoForeground", "EditorPane.background",
               "Separator.foreground", "MainToolbar.background", "ToolWindow.Header.background",
               "Button.background", "Button.default.startBackground", "Component.borderColor",

@@ -1,5 +1,6 @@
 mod comparison;
 mod edge;
+mod find;
 mod layout;
 mod overflow;
 mod panes;
@@ -70,7 +71,7 @@ impl RootView {
         }
     }
 
-    fn activate_diff(&mut self, source: Source, window: &mut Window, cx: &mut Context<Self>) {
+    fn select_diff(&mut self, source: Source) {
         match source {
             Source::Change(right) => {
                 if let Some(index) = self.project.front_index(right) {
@@ -83,6 +84,10 @@ impl RootView {
             }
         }
         self.log_focused = false;
+    }
+
+    fn activate_diff(&mut self, source: Source, window: &mut Window, cx: &mut Context<Self>) {
+        self.select_diff(source);
         window.focus(&self.focus_handle, cx);
         cx.notify();
     }
@@ -224,11 +229,18 @@ impl RootView {
     fn diff_panel(&self, doc: Document, cx: &mut Context<Self>) -> AnyElement {
         let source = doc.source;
         let toolbar = self.diff_toolbar(&doc, cx);
+        let find = self.diff_find_bar(&doc, cx);
+        let anchor = doc.view.clone();
         let empty = doc.layout.page.is_empty();
         let view = doc.view.clone();
         let problem = view.problem.borrow().clone();
         let body = self.diff_body(doc, cx);
         div()
+            .on_children_prepainted(move |children, _, _| {
+                if let Some(bar) = children.first() {
+                    anchor.toolbar_bottom.set(bar.bottom());
+                }
+            })
             .id(source.id())
             .flex()
             .flex_col()
@@ -244,6 +256,7 @@ impl RootView {
                 cx.listener(move |this, _, window, cx| this.activate_diff(source, window, cx)),
             )
             .child(toolbar)
+            .children(find)
             .when_some(problem, |panel, text| {
                 panel.child(
                     div()

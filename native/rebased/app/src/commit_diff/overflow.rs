@@ -99,6 +99,7 @@ pub(super) fn trigger(view: &Rc<Viewer>, cx: &Context<RootView>) -> impl IntoEle
 
 pub(super) fn popup(view: &Rc<Viewer>, content: gpui::Div, cx: &Context<RootView>) -> AnyElement {
     let body = view.bounds.get();
+    let bottom = view.toolbar_bottom.get();
     let outside = view.clone();
     let moving = view.clone();
     let action = view.clone();
@@ -128,7 +129,7 @@ pub(super) fn popup(view: &Rc<Viewer>, content: gpui::Div, cx: &Context<RootView
                             return;
                         }
                         let toolbar = Bounds::new(
-                            point(body.left(), body.top() - px(metrics::ACTION_BAR)),
+                            point(body.left(), bottom - px(metrics::ACTION_BAR)),
                             size(body.size.width, px(metrics::ACTION_BAR)),
                         );
                         if !bounds.contains(&event.position) && !toolbar.contains(&event.position) && moving.overflow.replace(false) {
@@ -144,7 +145,7 @@ pub(super) fn popup(view: &Rc<Viewer>, content: gpui::Div, cx: &Context<RootView
         );
     gpui::deferred(
         gpui::anchored()
-            .position(point(body.left() + px(6.), body.top()))
+            .position(point(body.left() + px(6.), bottom))
             .snap_to_window()
             .child(row),
     )

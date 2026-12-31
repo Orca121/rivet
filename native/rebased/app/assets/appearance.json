@@ -12,7 +12,9 @@
       "MainToolbar.background": "26282C",
       "Component.borderColor": "40434A",
       "Label.disabledForeground": "4C4F56",
-      "Button.default.startBackground": "3871E1"
+      "Button.default.startBackground": "3871E1",
+      "Label.errorForeground": "F57E84",
+      "SearchField.errorForeground": "F57E84"
     },
     {
       "id": "Islands Light",
@@ -26,7 +28,9 @@
       "MainToolbar.background": "E9EAEE",
       "Component.borderColor": "D1D3D9",
       "Label.disabledForeground": "9FA2A8",
-      "Button.default.startBackground": "3871E1"
+      "Button.default.startBackground": "3871E1",
+      "Label.errorForeground": "C54E58",
+      "SearchField.errorForeground": "C54E58"
     },
     {
       "id": "Islands Darcula",
@@ -40,7 +44,9 @@
       "MainToolbar.background": "3C3F41",
       "Component.borderColor": "5C5C5C",
       "Label.disabledForeground": "5A5D63",
-      "Button.default.startBackground": "365880"
+      "Button.default.startBackground": "365880",
+      "Label.errorForeground": "DB5C5C",
+      "SearchField.errorForeground": "DB5C5C"
     },
     {
       "id": "JetBrainsHighContrastTheme",
@@ -54,7 +60,9 @@
       "MainToolbar.background": "000000",
       "Component.borderColor": "C4C4C4",
       "Label.disabledForeground": "E0861F",
-      "Button.default.startBackground": "1AEBFF"
+      "Button.default.startBackground": "1AEBFF",
+      "Label.errorForeground": "FA3232",
+      "SearchField.errorForeground": "FA3232"
     },
     {
       "id": "ExperimentalDark",
@@ -68,7 +76,9 @@
       "MainToolbar.background": "2B2D30",
       "Component.borderColor": "4E5157",
       "Label.disabledForeground": "5A5D63",
-      "Button.default.startBackground": "3574F0"
+      "Button.default.startBackground": "3574F0",
+      "Label.errorForeground": "DB5C5C",
+      "SearchField.errorForeground": "DB5C5C"
     },
     {
       "id": "ExperimentalLight",
@@ -82,7 +92,9 @@
       "MainToolbar.background": "27282E",
       "Component.borderColor": "C9CCD6",
       "Label.disabledForeground": "A8ADBD",
-      "Button.default.startBackground": "3574F0"
+      "Button.default.startBackground": "3574F0",
+      "Label.errorForeground": "DB3B4B",
+      "SearchField.errorForeground": "DB3B4B"
     },
     {
       "id": "ExperimentalLightWithLightHeader",
@@ -96,7 +108,9 @@
       "MainToolbar.background": "F7F8FA",
       "Component.borderColor": "C9CCD6",
       "Label.disabledForeground": "A8ADBD",
-      "Button.default.startBackground": "3574F0"
+      "Button.default.startBackground": "3574F0",
+      "Label.errorForeground": "DB3B4B",
+      "SearchField.errorForeground": "DB3B4B"
     },
     {
       "id": "Darcula",
@@ -129,6 +143,8 @@
       "LINE_NUMBERS_COLOR": "606366",
       "LINE_NUMBER_ON_CARET_ROW_COLOR": "A4A3A3",
       "SELECTION_BACKGROUND": "214283",
+      "TEXT_SEARCH_RESULT_ATTRIBUTES_BG": "32593D",
+      "TEXT_SEARCH_RESULT_ATTRIBUTES_STRIPE": "61936F",
       "background": "2B2B2B",
       "font": "JetBrains Mono",
       "foreground": "A9B7C6",
@@ -151,6 +167,8 @@
       "LINE_NUMBERS_COLOR": "4E5157",
       "LINE_NUMBER_ON_CARET_ROW_COLOR": "9DA0A8",
       "SELECTION_BACKGROUND": "214283",
+      "TEXT_SEARCH_RESULT_ATTRIBUTES_BG": "32593D",
+      "TEXT_SEARCH_RESULT_ATTRIBUTES_STRIPE": "61936F",
       "background": "1E1F22",
       "font": "JetBrains Mono",
       "foreground": "A9B7C6",
@@ -173,6 +191,8 @@
       "LINE_NUMBERS_COLOR": "4B5059",
       "LINE_NUMBER_ON_CARET_ROW_COLOR": "A1A3AB",
       "SELECTION_BACKGROUND": "214283",
+      "TEXT_SEARCH_RESULT_ATTRIBUTES_BG": "114957",
+      "TEXT_SEARCH_RESULT_ATTRIBUTES_STRIPE": "72D6D6",
       "background": "1E1F22",
       "font": "JetBrains Mono",
       "foreground": "BCBEC4",
@@ -195,6 +215,9 @@
       "LINE_NUMBERS_COLOR": "999999",
       "SELECTION_BACKGROUND": "5974AB",
       "SELECTION_FOREGROUND": "FFFFFF",
+      "TEXT_SEARCH_RESULT_ATTRIBUTES": "000000",
+      "TEXT_SEARCH_RESULT_ATTRIBUTES_BG": "FFFF00",
+      "TEXT_SEARCH_RESULT_ATTRIBUTES_STRIPE": "71B362",
       "background": "FFFFFF",
       "font": "JetBrains Mono",
       "foreground": "000000",
@@ -217,6 +240,8 @@
       "LINE_NUMBERS_COLOR": "999999",
       "LINE_NUMBER_ON_CARET_ROW_COLOR": "FFFFFF",
       "SELECTION_BACKGROUND": "006280",
+      "TEXT_SEARCH_RESULT_ATTRIBUTES_BG": "001133",
+      "TEXT_SEARCH_RESULT_ATTRIBUTES_STRIPE": "1AB6FF",
       "background": "000000",
       "font": "JetBrains Mono",
       "foreground": "EBEBEB",
@@ -238,6 +263,9 @@
       "GUTTER_BACKGROUND": "F2F2F2",
       "LINE_NUMBERS_COLOR": "ADADAD",
       "SELECTION_BACKGROUND": "A6D2FF",
+      "TEXT_SEARCH_RESULT_ATTRIBUTES": "000000",
+      "TEXT_SEARCH_RESULT_ATTRIBUTES_BG": "FFE959",
+      "TEXT_SEARCH_RESULT_ATTRIBUTES_STRIPE": "99661F",
       "background": "FFFFFF",
       "font": "JetBrains Mono",
       "foreground": "080808",
@@ -260,6 +288,8 @@
       "LINE_NUMBERS_COLOR": "4B5059",
       "LINE_NUMBER_ON_CARET_ROW_COLOR": "A1A3AB",
       "SELECTION_BACKGROUND": "214283",
+      "TEXT_SEARCH_RESULT_ATTRIBUTES_BG": "114957",
+      "TEXT_SEARCH_RESULT_ATTRIBUTES_STRIPE": "72D6D6",
       "background": "191A1C",
       "font": "JetBrains Mono",
       "foreground": "BCBEC4",
@@ -282,6 +312,9 @@
       "LINE_NUMBERS_COLOR": "AEB3C2",
       "LINE_NUMBER_ON_CARET_ROW_COLOR": "767A8A",
       "SELECTION_BACKGROUND": "A6D2FF",
+      "TEXT_SEARCH_RESULT_ATTRIBUTES": "000000",
+      "TEXT_SEARCH_RESULT_ATTRIBUTES_BG": "FCD47E",
+      "TEXT_SEARCH_RESULT_ATTRIBUTES_STRIPE": "C47233",
       "background": "FFFFFF",
       "font": "JetBrains Mono",
       "foreground": "080808",
