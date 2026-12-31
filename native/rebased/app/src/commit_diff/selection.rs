@@ -1,4 +1,5 @@
 //! Text selections use source bytes, independent of visual wrapping and whitespace markers.
+mod navigation;
 use super::*;
 use layout::Line;
 use std::ops::Range;
@@ -82,11 +83,7 @@ impl Selection {
 
     pub(super) fn caret(self, side: usize, row: &Line, map: &DisplayMap, line_len: usize) -> Option<usize> {
         let at = self.head.byte;
-        if self.side == side
-            && self.head.source == row.source
-            && self.head == self.anchor
-            && (row.slice.contains(&at) || (at == line_len && row.slice.end == at))
-        {
+        if self.side == side && self.head.source == row.source && (row.slice.contains(&at) || (at == line_len && row.slice.end == at)) {
             Some(map.display(at))
         } else {
             None
@@ -222,76 +219,6 @@ impl Viewer {
         let source = self.active_line(&data, side)?;
         Some(layout::text(&data.page.lines[source]).to_owned())
     }
-
-    fn adjust_selection(&self, key: &str, extend: bool, document: bool) -> bool {
-        let Some(data) = self.current() else { return false };
-        let side = self.side.get();
-        let previous = self.selection.get().filter(|s| s.side == side);
-        let Some(mut head) = previous
-            .map(|s| s.head)
-            .or_else(|| self.active_line(&data, side).map(|source| Position { source, byte: 0 }))
-        else {
-            return false;
-        };
-        let anchor = previous.map_or(head, |s| s.anchor);
-        let page = &data.page;
-        let raw = layout::text(&page.lines[head.source]);
-        let next = |forward: bool| {
-            let include = |&i: &usize| belongs(page, data.format.options.unified, side, i);
-            if forward {
-                (head.source + 1..page.len()).find(include)
-            } else {
-                (0..head.source).rfind(include)
-            }
-        };
-        if !extend && head != anchor && matches!(key, "left" | "right") {
-            head = if key == "left" { anchor.min(head) } else { anchor.max(head) };
-        } else {
-            match key {
-                "home" | "end" if document => {
-                    let Some(range) = Selection::all(&data, side) else { return false };
-                    head = if key == "home" { range.anchor } else { range.head };
-                }
-                "home" => head.byte = 0,
-                "end" => head.byte = raw.len(),
-                "left" if head.byte > 0 => head.byte = raw.floor_char_boundary(head.byte - 1),
-                "right" if head.byte < raw.len() => head.byte += raw[head.byte..].chars().next().unwrap().len_utf8(),
-                "left" | "right" => {
-                    if let Some(source) = next(key == "right") {
-                        let range = whole_line(page, source);
-                        head = if key == "left" { range.1 } else { range.0 };
-                    }
-                }
-                "up" | "down" => {
-                    if let Some(source) = next(key == "down") {
-                        let column = raw[..head.byte].chars().count();
-                        let line = layout::text(&page.lines[source]);
-                        head = Position {
-                            source,
-                            byte: line.char_indices().nth(column).map_or(line.len(), |(i, _)| i),
-                        };
-                    }
-                }
-                _ => return false,
-            }
-        }
-        let mut index = data.locate(side, head.source);
-        let rows = &data.lines[side];
-        while rows
-            .get(index + 1)
-            .is_some_and(|row| row.content == Content::Text && row.source == head.source && row.slice.start <= head.byte)
-        {
-            index += 1;
-        }
-        let selection = Selection {
-            side,
-            anchor: if extend { anchor } else { head },
-            head,
-        };
-        self.set_selection(selection, index);
-        self.lists[side].scroll_to_item(index, ScrollStrategy::Center);
-        true
-    }
 }
 
 impl RootView {
@@ -314,10 +241,19 @@ impl RootView {
                     cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
                 }
             }
-            "escape" if view.selection.get().is_some_and(|s| s.head != s.anchor) => view.selection.set(None),
-            "left" | "right" | "up" | "down" | "home" | "end"
-                if (mods.shift || matches!(key, "left" | "right") || view.selection.get().is_some() && matches!(key, "up" | "down"))
-                    && (!primary || matches!(key, "home" | "end")) =>
+            "escape" if view.selection.get().is_some_and(|s| s.head != s.anchor) => {
+                if let Some(mut selection) = view.selection.get() {
+                    selection.anchor = selection.head;
+                    view.selection.set(Some(selection));
+                    view.select_change(selection.head.source);
+                }
+            }
+            "left" | "right" | "up" | "down" | "home" | "end" | "pageup" | "pagedown"
+                if (mods.shift
+                    || matches!(key, "left" | "right")
+                    || view.selection.get().is_some()
+                    || primary && matches!(key, "home" | "end"))
+                    && (!primary || matches!(key, "home" | "end" | "left" | "right")) =>
             {
                 if !view.adjust_selection(key, mods.shift, primary) {
                     return false;

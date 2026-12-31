@@ -1,4 +1,5 @@
 mod comparison;
+mod edge;
 mod layout;
 mod panes;
 mod selection;

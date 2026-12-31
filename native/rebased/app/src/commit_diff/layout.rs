@@ -91,7 +91,7 @@ pub(super) fn text(line: &DiffLine) -> &str {
     }
 }
 
-fn width(ch: char, tab_size: usize) -> usize {
+pub(super) fn width(ch: char, tab_size: usize) -> usize {
     match ch {
         '\t' => tab_size,
         '\u{0300}'..='\u{036f}' | '\u{200b}'..='\u{200f}' | '\u{fe00}'..='\u{fe0f}' => 0,

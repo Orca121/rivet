@@ -9,6 +9,9 @@ pub(crate) struct Viewer {
     pub(super) writing: Cell<bool>,
     pub(super) highlights_off: Cell<bool>,
     pub(super) selection: Cell<Option<selection::Selection>>,
+    pub(super) goal_column: Cell<Option<usize>>,
+    pub(super) reveal_caret: Cell<bool>,
+    pub(super) edge: Cell<Option<edge::Edge>>,
     text_focus: [OnceCell<FocusHandle>; 2],
     pub(super) selecting: Cell<Option<usize>>,
     pub(super) problem: RefCell<Option<String>>,
@@ -63,6 +66,14 @@ impl Viewer {
         let ratio = split_for(f32::from(x - bounds.origin.x) / width.max(1.), width);
         self.split.set(Some(ratio));
         ratio
+    }
+
+    #[cfg(test)]
+    pub(super) fn with_layout(data: Layout) -> Self {
+        Self {
+            layout: RefCell::new(Some(Rc::new(data))),
+            ..Self::default()
+        }
     }
 
     pub(super) fn current(&self) -> Option<Rc<Layout>> {
@@ -198,7 +209,9 @@ impl Viewer {
 
     pub(super) fn clear_text(&self) {
         self.selection.set(None);
-        self.selecting.set(None);
+        self.goal_column.set(None);
+        self.reveal_caret.set(false);
+        self.end_drag();
     }
 
     pub(super) fn select_row(&self, side: usize, index: usize, source: usize) {
@@ -334,8 +347,7 @@ mod tests {
         assert_eq!(data.transfer(1, 2.75), 2.75);
         assert_eq!(data.lines[0][1].content, Content::Blank);
         assert_eq!(data.lines[0][3].content, Content::Blank);
-        let view = Viewer::default();
-        *view.layout.borrow_mut() = Some(Rc::new(data));
+        let view = Viewer::with_layout(data);
         for (side, targets) in [(0, vec![2, 4]), (1, vec![1, 2, 3, 4])] {
             view.select_row(side, 0, 1);
             for &i in &targets {

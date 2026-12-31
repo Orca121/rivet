@@ -7,6 +7,8 @@ use std::ops::Range;
 use ui::ContextMenuExt;
 
 const DIVIDER: f32 = 24.;
+pub(super) const TEXT_PADDING: f32 = 7.;
+pub(super) const SIGN_WIDTH: f32 = 18.;
 
 fn backdrop(fill: Option<Fill>, e: colors::Editor) -> u32 {
     let Some(fill) = fill else { return e.bg };
@@ -383,125 +385,150 @@ fn gutter(doc: &Document, side: usize, cx: &Context<RootView>) -> AnyElement {
     gutter.into_any_element()
 }
 
-fn code_row(
-    data: &Layout,
-    index: usize,
+struct CodeRows<'a> {
+    data: &'a Layout,
     side: usize,
-    view: &Rc<Viewer>,
-    syntax: &[(Range<usize>, gpui::HighlightStyle)],
+    view: &'a Rc<Viewer>,
     active: bool,
-    cx: &Context<RootView>,
-) -> AnyElement {
-    let row = &data.lines[side][index];
-    let e = ui::diff();
-    let source = row.source;
-    let mut line = ui::editor_text(div())
-        .id(("diff-content-row", index))
-        .flex()
-        .items_center()
-        .h(px(ui::editor_height()))
-        .min_w_full()
-        .px(px(7.))
-        .whitespace_nowrap()
-        .bg(rgb(backdrop(row.fill, e)))
-        .text_color(rgb(e.fg));
-    match row.content {
-        Content::File => {
-            let name = data
-                .page
-                .file_at(row.source)
-                .map(|p| p.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            line = line.bg(rgb(ui::panel())).text_color(rgb(ui::muted())).child(name);
-        }
-        Content::Fold(count) => {
-            let hidden = if count > 0 {
-                format!("… {count} {} …", tr("diff.hidden"))
-            } else {
-                "…".to_owned()
-            };
-            line = line.bg(rgb(e.gutter)).text_color(rgb(e.active_number)).child(hidden);
-            if data.page.coordinates[source] != (None, None) {
-                let view = view.clone();
+    target: Option<(usize, gpui::Point<gpui::Pixels>)>,
+}
+
+impl CodeRows<'_> {
+    fn render(&self, index: usize, syntax: &[(Range<usize>, gpui::HighlightStyle)], cx: &Context<RootView>) -> AnyElement {
+        let Self {
+            data,
+            side,
+            view,
+            active,
+            target,
+        } = *self;
+        let target = target.filter(|(idx, _)| *idx == index).map(|(_, point)| point);
+        let row = &data.lines[side][index];
+        let e = ui::diff();
+        let source = row.source;
+        let mut line = ui::editor_text(div())
+            .id(("diff-content-row", index))
+            .flex()
+            .items_center()
+            .h(px(ui::editor_height()))
+            .min_w_full()
+            .px(px(TEXT_PADDING))
+            .whitespace_nowrap()
+            .bg(rgb(backdrop(row.fill, e)))
+            .text_color(rgb(e.fg));
+        match row.content {
+            Content::File => {
+                let name = data
+                    .page
+                    .file_at(row.source)
+                    .map(|p| p.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                line = line.bg(rgb(ui::panel())).text_color(rgb(ui::muted())).child(name);
+            }
+            Content::Fold(count) => {
+                let hidden = if count > 0 {
+                    format!("… {count} {} …", tr("diff.hidden"))
+                } else {
+                    "…".to_owned()
+                };
+                line = line.bg(rgb(e.gutter)).text_color(rgb(e.active_number)).child(hidden);
+                if data.page.coordinates[source] != (None, None) {
+                    let view = view.clone();
+                    line = line
+                        .cursor_pointer()
+                        .hover(|line| line.bg(rgb(ui::hover())))
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            view.expand(source);
+                            cx.notify();
+                        }));
+                }
+            }
+            Content::Blank => {}
+            Content::Text => {
+                let (text, map) = display_text(data, row);
+                let syntax = syntax
+                    .iter()
+                    .filter_map(|(r, style)| map.visible_range(row, r).map(|bytes| (bytes, *style)));
+                let spans = row.emphasis.iter().filter_map(|r| map.visible_range(row, r)).collect();
+                let selected = view.selection.get().and_then(|s| s.range(side, row)).map(|r| map.display_range(r));
+                if data.format.options.unified {
+                    let sign = match &data.page.lines[source] {
+                        DiffLine::Added(_) => "+",
+                        DiffLine::Removed(_) => "−",
+                        _ => " ",
+                    };
+                    line = line.child(div().w(px(SIGN_WIDTH)).child(sign));
+                }
+                let styled = ui::diff_source(text, syntax, spans, selected);
+                let layout = styled.layout().clone();
+                let caret = view
+                    .selection
+                    .get()
+                    .filter(|_| active)
+                    .and_then(|s| s.caret(side, row, &map, layout::text(&data.page.lines[source]).len()));
+                let caret_layout = layout.clone();
+                let hit = Rc::new(move |at| map.hit(&layout, at));
+                let after = view.clone();
+                let inside = hit.clone();
+                let down = view.clone();
+                let start = hit.clone();
+                let drag = view.clone();
                 line = line
-                    .cursor_pointer()
-                    .hover(|line| line.bg(rgb(ui::hover())))
-                    .on_click(cx.listener(move |_, _, _, cx| {
-                        view.expand(source);
-                        cx.notify();
+                    .cursor_text()
+                    .relative()
+                    .child(div().flex_none().child(styled))
+                    .when(caret.is_some() || target.is_some(), |line| {
+                        line.child(
+                            canvas(
+                                |_, _, _| (),
+                                move |bounds, _, window, _| {
+                                    if let Some(at) = target {
+                                        let byte = inside(at);
+                                        let view = after.clone();
+                                        window.on_next_frame(move |window, _| view.extend_edge(side, index, at, byte, window));
+                                    }
+                                    let Some(at) = caret else { return };
+                                    let x = caret_layout.position_for_index(at).unwrap_or(caret_layout.bounds().origin).x;
+                                    if after.reveal_caret.get() {
+                                        window.on_next_frame(move |window, _| {
+                                            if after.side.get() == side {
+                                                after.reveal_x(side, x, window);
+                                            }
+                                        });
+                                    }
+                                    let area = Bounds::new(
+                                        point(x, bounds.top() + px(1.)),
+                                        size(px(1.), (bounds.size.height - px(2.)).max(px(1.))),
+                                    );
+                                    window.paint_quad(gpui::fill(area, rgb(e.fg)));
+                                },
+                            )
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .size_full(),
+                        )
+                    })
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |_, ev: &MouseDownEvent, window, cx| {
+                            window.focus(down.text_focus(side, cx), cx);
+                            window.prevent_default();
+                            cx.stop_propagation();
+                            down.select_text(side, index, start(ev.position), Some(ev));
+                            cx.notify();
+                        }),
+                    )
+                    .on_mouse_move(cx.listener(move |_, ev: &gpui::MouseMoveEvent, _, cx| {
+                        if drag.selecting.get() == Some(side) && ev.pressed_button == Some(MouseButton::Left) {
+                            drag.select_text(side, index, hit(ev.position), None);
+                            cx.notify();
+                        }
                     }));
             }
         }
-        Content::Blank => {}
-        Content::Text => {
-            let (text, map) = display_text(data, row);
-            let syntax = syntax
-                .iter()
-                .filter_map(|(r, style)| map.visible_range(row, r).map(|bytes| (bytes, *style)));
-            let spans = row.emphasis.iter().filter_map(|r| map.visible_range(row, r)).collect();
-            let selected = view.selection.get().and_then(|s| s.range(side, row)).map(|r| map.display_range(r));
-            if data.format.options.unified {
-                let sign = match &data.page.lines[source] {
-                    DiffLine::Added(_) => "+",
-                    DiffLine::Removed(_) => "−",
-                    _ => " ",
-                };
-                line = line.child(div().w(px(18.)).child(sign));
-            }
-            let styled = ui::diff_source(text, syntax, spans, selected);
-            let layout = styled.layout().clone();
-            let caret = view
-                .selection
-                .get()
-                .filter(|_| active)
-                .and_then(|s| s.caret(side, row, &map, layout::text(&data.page.lines[source]).len()));
-            let caret_layout = layout.clone();
-            let hit = Rc::new(move |at| map.hit(&layout, at));
-            let down = view.clone();
-            let start = hit.clone();
-            let drag = view.clone();
-            line = line
-                .cursor_text()
-                .relative()
-                .child(div().flex_none().child(styled))
-                .when_some(caret, |line, at| {
-                    line.child(
-                        canvas(
-                            |_, _, _| (),
-                            move |bounds, _, window, _| {
-                                let x = caret_layout.position_for_index(at).unwrap_or(caret_layout.bounds().origin).x;
-                                let area = Bounds::new(
-                                    point(x, bounds.top() + px(1.)),
-                                    size(px(1.), (bounds.size.height - px(2.)).max(px(1.))),
-                                );
-                                window.paint_quad(gpui::fill(area, rgb(e.fg)));
-                            },
-                        )
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .size_full(),
-                    )
-                })
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |_, ev: &MouseDownEvent, window, cx| {
-                        window.focus(down.text_focus(side, cx), cx);
-                        window.prevent_default();
-                        cx.stop_propagation();
-                        down.select_text(side, index, start(ev.position), Some(ev));
-                        cx.notify();
-                    }),
-                )
-                .on_mouse_move(cx.listener(move |_, ev: &gpui::MouseMoveEvent, _, cx| {
-                    if drag.selecting.get() == Some(side) && ev.pressed_button == Some(MouseButton::Left) {
-                        drag.select_text(side, index, hit(ev.position), None);
-                        cx.notify();
-                    }
-                }));
-        }
+        line.into_any_element()
     }
-    line.into_any_element()
 }
 
 impl RootView {
@@ -518,6 +545,13 @@ impl RootView {
             cx.processor(move |this, range: Range<usize>, window, cx| {
                 let active = (this.focus_handle.is_focused(window) || view.text_focused(window, cx))
                     && this.active_diff().is_some_and(|v| Rc::ptr_eq(v, &view));
+                let rows = CodeRows {
+                    data: &data,
+                    side,
+                    view: &view,
+                    active,
+                    target: view.drag_target(side, &data),
+                };
                 let mut previous = None;
                 let mut syntax = Vec::new();
                 range
@@ -534,7 +568,7 @@ impl RootView {
                             syntax = ui::diff_syntax(layout::text(&data.page.lines[row.source]), language);
                             previous = Some(row.source);
                         }
-                        code_row(&data, idx, side, &view, &syntax, active, cx)
+                        rows.render(idx, &syntax, cx)
                     })
                     .collect::<Vec<_>>()
             }),
@@ -557,8 +591,8 @@ impl RootView {
         let code = div()
             .id(("diff-text", side))
             .track_focus(doc.view.text_focus(side, cx))
-            .on_mouse_up(MouseButton::Left, move |_, _, _| up.selecting.set(None))
-            .on_mouse_up_out(MouseButton::Left, move |_, _, _| outside.selecting.set(None))
+            .on_mouse_up(MouseButton::Left, move |_, _, _| up.end_drag())
+            .on_mouse_up_out(MouseButton::Left, move |_, _, _| outside.end_drag())
             .relative()
             .flex_1()
             .min_w_0()
@@ -612,6 +646,7 @@ impl RootView {
             });
         let view = doc.view.clone();
         let display = div()
+            .relative()
             .flex()
             .flex_1()
             .min_h_0()
@@ -626,7 +661,30 @@ impl RootView {
                 }
             }))
             .child(gutter)
-            .child(code);
+            .child(code)
+            .when(doc.view.selecting.get() == Some(side), |display| {
+                let view = doc.view.clone();
+                display.child(
+                    canvas(
+                        |_, _, _| (),
+                        move |_, _, window, _| {
+                            if view.edge.get().is_some() {
+                                let next = view.clone();
+                                window.on_next_frame(move |window, _| next.scroll_edge(side, window));
+                            }
+                            window.on_mouse_event(move |event: &gpui::MouseMoveEvent, phase, window, _| {
+                                if phase.capture() {
+                                    view.track_edge(event, window);
+                                }
+                            });
+                        },
+                    )
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full(),
+                )
+            });
         div()
             .id(("diff-pane", side))
             .flex()

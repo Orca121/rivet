@@ -1,0 +1,94 @@
+{
+  "theme": "light",
+  "dpi": 192,
+  "client": [
+    2880,
+    1704
+  ],
+  "checks": {
+    "selected_pixels": {
+      "initial": [
+        0
+      ],
+      "below": [
+        320083,
+        0
+      ],
+      "above": [
+        317004
+      ],
+      "right": [
+        27529
+      ],
+      "left": [
+        27608
+      ],
+      "home": [
+        0
+      ],
+      "unified-below": [
+        311402
+      ]
+    },
+    "changed_pixels": {
+      "initial_partial_920": 21115,
+      "partial_released_420": 0,
+      "released_below_920": 19755,
+      "initial_below_423": 39511,
+      "initial_above_423": 0,
+      "initial_above_919": 0,
+      "long_right_980": 4184,
+      "long_left_980": 0,
+      "long_end_980": 4184,
+      "long_home_980": 0,
+      "long_end_423": 0,
+      "wrap_down_976": 152,
+      "wrap_up_976": 0,
+      "up_page_920": 23505,
+      "up_page-back_976": 0,
+      "unified_unified-below_411": 39418
+    },
+    "selection_color": [
+      166,
+      210,
+      255
+    ],
+    "caret_bounds": [
+      53,
+      126,
+      55,
+      206
+    ]
+  },
+  "binary": "e1102501bab3ae2c3a1f0652da87774dfd52489a0c0dad69a7387704e92fdb73",
+  "fixture": {
+    "git": "git version 2.56.1.windows.1",
+    "head": "c7594d276c2e9b5b562706a016bced558e0d72a9",
+    "files": {
+      "display.ini": "b672fc0d0c5b67a8fa345c10f075b17bc906a150bc7153c2b0be429551efb244",
+      "toolbar.ini": "4ddd3a020b69af0cc17e12a9a66fe735f8452c8b56037a152fe843dd55cb6cf2"
+    },
+    "index": "9d87800a5761ba88f50612f9dfb9fdc9d47ba1a1f6bcdaf41f51a5faa3174770",
+    "diff": "fcef8a1ba0b5ed364e638a5662cdca96d1544abc5a95755aa23bd4863eb9e389"
+  },
+  "final_state_matches": true,
+  "screenshots": {
+    "above.png": "ec51edbe2104baea09d8a92ee0786f44c90324d33d32e4b6d15895e4fe93ed57",
+    "below.png": "4c1f14bf592135a1eba5d8064e9f508972dc7ee4aa61f468ba5655fa071bbfd3",
+    "down.png": "3822ef274454ce2711bf7af3a92bdbc56c60f7b2f5b0e8a10365751ce1c28c57",
+    "end.png": "cb403bc8628445cb10a28b35899e825a6c80120842e5f33b13f6a18e0707d2b4",
+    "home.png": "918bf767a717d0f6cbfa963bf8d94cd25bb4f9840b8acdea3f88fe9a3b441b46",
+    "initial.png": "41b5b63f76cda7ef180790bc328abb571eaf56c7173d3d043664528ba88cbac7",
+    "left.png": "42cffaf3cd46314d6e3b1530ade7314a620899d5f399c3bbd97f67bdbdcef1fc",
+    "long.png": "6c4abeab8722016f6421ee6276a7e7596a08bbe593c835dc747426db913c2d4f",
+    "page-back.png": "39119fe4c928346a6d037778cc0f573d4142bc0061fb711e58f33b11338003f4",
+    "page.png": "ff0907f2d38405d409c4cff6f4ea3b2122aa13f523de62d01924907a25d02e60",
+    "partial.png": "ae0029c7e2c4015bad7d3eb495e32be1b3f10f25996f6d4f840f97cf7845457f",
+    "released.png": "ae0029c7e2c4015bad7d3eb495e32be1b3f10f25996f6d4f840f97cf7845457f",
+    "right.png": "c3263eb65e1722794177017c4f330f3e82b18882878c09d0a4de9bfb51b37079",
+    "unified-below.png": "d110d5945cfa7034fa46ea51c15a75614b24e7f4edea9a6a1550d832916261f7",
+    "unified.png": "f0555ced58e5a0510126143df9c6176ca6f2a1c092f6e6db02486071a447f97d",
+    "up.png": "39119fe4c928346a6d037778cc0f573d4142bc0061fb711e58f33b11338003f4",
+    "wrap.png": "39119fe4c928346a6d037778cc0f573d4142bc0061fb711e58f33b11338003f4"
+  }
+}
