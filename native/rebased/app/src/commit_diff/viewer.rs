@@ -3,6 +3,7 @@ use std::cell::{Cell, OnceCell, RefCell};
 
 #[derive(Default)]
 pub(crate) struct Viewer {
+    pub(super) overflow: Cell<bool>,
     pub(super) menu: RefCell<Option<gpui::Entity<gpui::component::menu::PopupMenu>>>,
     pub(super) lists: [UniformListScrollHandle; 2],
     pub(super) wheel: [wheel::Wheel; 2],
@@ -92,7 +93,8 @@ impl Viewer {
             if available <= 0. {
                 return usize::MAX;
             }
-            let padding = if options.unified { 34. } else { 16. };
+            let sign = if options.unified { panes::SIGN_WIDTH } else { 0. };
+            let padding = 2. * panes::text_padding(available, options.unified, ui::editor_size()) + sign + 2.;
             let system = cx.text_system();
             let font = system.resolve_font(&gpui::font(ui::editor_font()));
             let advance = f32::from(system.layout_width(font, px(ui::editor_size()), '0')).max(1.);
@@ -123,6 +125,7 @@ impl Viewer {
             self.clear_text();
         }
         if !same {
+            self.overflow.set(false);
             self.cursor.set(data.regions.first().map_or(0, |r| r.source));
             self.side.set(usize::from(!options.unified));
             for side in 0..2 {

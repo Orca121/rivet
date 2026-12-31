@@ -1,0 +1,89 @@
+{
+  "theme": "dark",
+  "dpi": 192,
+  "client": [
+    2880,
+    1704
+  ],
+  "checks": {
+    "widths": [
+      1024,
+      922,
+      860,
+      794,
+      710,
+      630,
+      545
+    ],
+    "changed_pixels": {
+      "full_w1024_414": 0,
+      "w545_tiny-included_475": 780,
+      "w545_tiny-excluded_475": 0,
+      "w545_tiny-open_206": 20860,
+      "w545_tiny-closed_206": 0,
+      "w545_tiny-settings_304": 157867,
+      "w794_hover_414": 4949,
+      "hover_open_414": 0,
+      "w794_outside_414": 0,
+      "open_files_540": 19596,
+      "open_dismiss-files_414": 0,
+      "w794_next_493": 1533,
+      "w794_back_411": 0,
+      "w630_narrow-open_290": 18481,
+      "w630_unified_412": 41257,
+      "w630_split_412": 0,
+      "narrow-open_resizing_292": 0,
+      "full_restored_411": 0,
+      "full_restored_410": 0
+    },
+    "arrow_bounds": [
+      15,
+      12,
+      25,
+      28
+    ],
+    "index": {
+      "tiny-included": "b672fc0d0c5b67a8fa345c10f075b17bc906a150bc7153c2b0be429551efb244",
+      "tiny-excluded": "5158e41137d3d83f5d0556673f72567ee1e5180f782ad2aca88767db4b9a2d11"
+    }
+  },
+  "binary": "b582eaae38a69ef304f7d4df81fca4888d8444b9956908a5f5a64648adc0a70e",
+  "fixture": {
+    "git": "git version 2.56.1.windows.1",
+    "head": "c7594d276c2e9b5b562706a016bced558e0d72a9",
+    "files": {
+      "display.ini": "b672fc0d0c5b67a8fa345c10f075b17bc906a150bc7153c2b0be429551efb244",
+      "toolbar.ini": "4ddd3a020b69af0cc17e12a9a66fe735f8452c8b56037a152fe843dd55cb6cf2"
+    },
+    "index": "9d87800a5761ba88f50612f9dfb9fdc9d47ba1a1f6bcdaf41f51a5faa3174770",
+    "diff": "fcef8a1ba0b5ed364e638a5662cdca96d1544abc5a95755aa23bd4863eb9e389"
+  },
+  "final_state_matches": true,
+  "screenshots": {
+    "back.png": "8473ce41ecc6034cd5db279bc5d869f4d11c845f56b2e0d1559ead998df466f1",
+    "dismiss-files.png": "abcca9085d3a78dcf3abe33ff5cb050c044ac3381db5a399e1b80207c0fc28bd",
+    "files.png": "69cb7e15c88f021f0005ae6afcfc4b36bea436f090c87a7f687e59107f7692e4",
+    "full.png": "7f94b697f4361eabfaa7490037e637da2f9ecfa2ffce1a13d5a036db8e87fd23",
+    "hover.png": "8f5861281db949dbed25ed95c8922b3659ea4a899a43c42eafe5b7eeb56644fa",
+    "narrow-open.png": "6d0c1f3851ba74829f2885659cdc1ae3d37847803b84a206ee32379de607284f",
+    "next.png": "e76a3ee9bb5d67f05786ae3b41e582e78b6b5378454b47594cb552c7f475df52",
+    "open.png": "8f5861281db949dbed25ed95c8922b3659ea4a899a43c42eafe5b7eeb56644fa",
+    "outside.png": "4026eb1237f89a25793f7b595a1c989be65cccc0e3c0fd572f62356b336ee5ab",
+    "resizing.png": "6d0c1f3851ba74829f2885659cdc1ae3d37847803b84a206ee32379de607284f",
+    "restored.png": "6948b20f483f5c26a2da45b1177d17aad1025bc61e2529d9e1bb30e727a40f44",
+    "split.png": "f5289fdc830360573592197f570a1fa8aa095bd70a74607653b1a715dca31efb",
+    "tiny-closed.png": "12fe4989251024c4792ab46872cbbfabf20b06e0214d234ac6d68b03939f2b08",
+    "tiny-excluded.png": "12fe4989251024c4792ab46872cbbfabf20b06e0214d234ac6d68b03939f2b08",
+    "tiny-included.png": "3ac7b8195cb9b6651dbc44750a6cabf13f48368d198d9433927138bff3ac2d89",
+    "tiny-open.png": "4452ea88dcba1782c058415efa4326767f13f3966c4930e77816a92403f87606",
+    "tiny-settings.png": "cd2e88376239e0a0ca691b3dd6db4f18245328a6058e7e2eebfd47ba8fb65dbc",
+    "unified.png": "529b2132399ab74eb6b5f0e57a817d135dee61ed01810f45ff7e5780534fb53b",
+    "w1024.png": "d20e1e6b377b41fa3c9a18a311403afba8cd22149282bd6fc868979bf4fbe25b",
+    "w545.png": "12fe4989251024c4792ab46872cbbfabf20b06e0214d234ac6d68b03939f2b08",
+    "w630.png": "e4ebc2c0176156e6f3c9a637224aab79ab4919d9d97f90f8b4364f8f89506f2e",
+    "w710.png": "5e8c73d5e05dda73a4baf7fdcf065eb60b93b45ddb1d5c12e9d2a17c3349a20d",
+    "w794.png": "4026eb1237f89a25793f7b595a1c989be65cccc0e3c0fd572f62356b336ee5ab",
+    "w860.png": "6c5b758c0b0da1c4a8f163a71696fb0796f8e2a547e0626757e42673fc6f8ec9",
+    "w922.png": "9149092688301a7aaf28e9e57f7b71ffcd7f08359503b95dea1bf47781579b19"
+  }
+}

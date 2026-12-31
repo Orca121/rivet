@@ -161,6 +161,7 @@ def run(exe, out, root, env, repo, theme, restart=False, exercise=None, bindings
                 if painted((1365, 97, 1384, 114)) and painted((425, 175, 588, 215)):
                     break
             if time.monotonic() > deadline:
+                first.replace(out / ("restart-timeout.png" if restart else "startup-timeout.png"))
                 raise RuntimeError("The Diff toolbar and source text did not appear")
         if exercise:
             checks = exercise(repo, env, hwnd, record, wheel, option)

@@ -7,8 +7,13 @@ use std::ops::Range;
 use ui::ContextMenuExt;
 
 const DIVIDER: f32 = 24.;
-pub(super) const TEXT_PADDING: f32 = 7.;
+const TEXT_PADDING: f32 = 7.;
 pub(super) const SIGN_WIDTH: f32 = 18.;
+
+pub(super) fn text_padding(width: f32, unified: bool, font: f32) -> f32 {
+    let space = width - if unified { SIGN_WIDTH } else { 0. };
+    ((space - font * 0.63) / 2.).floor().clamp(0., TEXT_PADDING)
+}
 
 fn backdrop(fill: Option<Fill>, e: colors::Editor) -> u32 {
     let Some(fill) = fill else { return e.bg };
@@ -164,22 +169,57 @@ fn checkbox(
         }))
 }
 
-fn gutter_width(model: &Layout, controls: bool) -> f32 {
-    if !model.format.options.numbers.unwrap_or_else(ui::show_numbers) {
-        return if controls { 27. } else { 0. };
+#[derive(Clone, Copy)]
+struct Column {
+    width: f32,
+    gutter: f32,
+    numbers: bool,
+}
+
+impl Column {
+    fn new(doc: &Document, side: usize) -> Self {
+        let data = &doc.layout;
+        let options = data.format.options;
+        let full = f32::from(doc.view.bounds.get().size.width);
+        let ratio = doc.view.ratio(0.5);
+        let width = if full == 0. {
+            f32::INFINITY
+        } else if options.unified {
+            full
+        } else {
+            full * if side == 0 { ratio } else { 1. - ratio } - DIVIDER * 0.5
+        };
+        let controls = (options.unified || side == 1) && doc.worktree.as_ref().is_some_and(|f| f.included_count().is_some());
+        let digits = data.page.total_rows.max(1).ilog10() as f32 + 1.;
+        Self::fit(
+            width,
+            options.numbers.unwrap_or_else(ui::show_numbers),
+            options.unified,
+            controls,
+            ui::editor_size(),
+            digits,
+        )
     }
-    let width = (ui::editor_size() * 3.8).max(44.);
-    let digits = model.page.total_rows.max(1).ilog10() as f32 + 1.;
-    let need = ui::editor_size() * 0.63 * digits + 4.;
-    let padding = if controls { 23. } else { 10. };
-    if model.format.options.unified {
-        (width * 2.).max(2. * (need + padding))
-    } else {
-        (width + 8.).max(need + padding)
+
+    fn fit(width: f32, numbers: bool, unified: bool, controls: bool, font: f32, digits: f32) -> Self {
+        let preferred = (font * 3.8).max(44.);
+        let padding = if controls { 23. } else { 10. };
+        let required = (font * 0.63 * digits + 4. + padding) * if unified { 2. } else { 1. };
+        let space = width - 10. - TEXT_PADDING - if unified { SIGN_WIDTH } else { 0. };
+        let numbers = numbers && space >= required + font;
+        let gutter = if numbers {
+            let normal = if unified { 2. * preferred } else { preferred + 8. };
+            normal.min(space - 5. * font).max(required)
+        } else if controls {
+            (space - font).clamp(20., 27.)
+        } else {
+            0.
+        };
+        Self { width, gutter, numbers }
     }
 }
 
-fn title(doc: &Document, side: usize, cx: &Context<RootView>, git: &GitPanel) -> gpui::Div {
+fn title(doc: &Document, side: usize, column: Column, cx: &Context<RootView>, git: &GitPanel) -> gpui::Stateful<gpui::Div> {
     let file = doc.path.as_deref().and_then(project::git_path);
     let name = doc
         .path
@@ -188,7 +228,20 @@ fn title(doc: &Document, side: usize, cx: &Context<RootView>, git: &GitPanel) ->
         .unwrap_or_default()
         .to_string_lossy()
         .into_owned();
+    let unified = doc.layout.format.options.unified;
+    let space = if unified { (column.width - 36.) / 2. } else { column.width - 12. };
+    let label = if unified {
+        format!("{}  {}  →  {}", doc.left, name, doc.right)
+    } else if side == 0 {
+        format!("{}  {}", doc.left, name)
+    } else {
+        doc.right.clone()
+    };
     let title = div()
+        .id(("diff-revision", side))
+        .when(space < 220., |title| {
+            title.tooltip(move |window, cx| ui::row_tooltip(label.clone(), window, cx))
+        })
         .flex()
         .items_center()
         .flex_none()
@@ -212,9 +265,21 @@ fn title(doc: &Document, side: usize, cx: &Context<RootView>, git: &GitPanel) ->
         .min_w_0()
         .overflow_hidden()
         .child(ui::icon("icons/locked.svg"))
-        .child(div().flex_none().child(doc.left.clone()))
-        .child(div().ml(px(5.)).text_color(rgb(ui::muted())).truncate().child(name));
+        .when(space >= 48., |old| {
+            let hash = overflow::label_width(&doc.left, cx);
+            old.child(
+                div()
+                    .min_w_0()
+                    .when(space >= 19. + hash, |id| id.flex_none())
+                    .truncate()
+                    .child(doc.left.clone()),
+            )
+            .when(space >= 50. + hash && !name.is_empty(), |old| {
+                old.child(div().ml(px(5.)).min_w_0().text_color(rgb(ui::muted())).truncate().child(name))
+            })
+        });
     let mut current = div().flex().items_center().gap(px(8.)).min_w_0().overflow_hidden();
+    let mut remaining = space;
     if let Some(path) = file.filter(|_| doc.source != Source::Log) {
         if let Some(entry) = git
             .status_by_path
@@ -225,17 +290,24 @@ fn title(doc: &Document, side: usize, cx: &Context<RootView>, git: &GitPanel) ->
             let all = changes::fully_included(entry);
             let partial = changes::checked(entry) && !all;
             if let Some(file) = doc.worktree.as_ref().filter(|f| !partial || f.included_count().is_some()) {
-                if !doc.layout.format.options.unified && file.included_count().is_some() {
-                    current = current.ml(px((gutter_width(&doc.layout, true) - 27.).max(0.)));
-                }
+                let inset = if !unified && file.included_count().is_some() {
+                    (column.gutter - 27.).max(0.)
+                } else {
+                    0.
+                };
+                current = current.ml(px(inset));
+                remaining -= inset + 30.;
                 current = current.child(checkbox(doc, file, None, all, partial, cx).size(px(22.)));
             }
         }
     } else if doc.source == Source::Log {
         current = current.child(ui::icon("icons/locked.svg"));
+        remaining -= 24.;
     }
-    current = current.child(div().truncate().child(doc.right.clone()));
-    if doc.layout.format.options.unified {
+    if remaining >= 25. {
+        current = current.child(div().min_w_0().truncate().child(doc.right.clone()));
+    }
+    if unified {
         title.child(old).child(ui::icon("icons/arrowRight.svg")).child(current)
     } else if side == 0 {
         title.child(old)
@@ -244,15 +316,14 @@ fn title(doc: &Document, side: usize, cx: &Context<RootView>, git: &GitPanel) ->
     }
 }
 
-fn gutter(doc: &Document, side: usize, cx: &Context<RootView>) -> AnyElement {
+fn gutter(doc: &Document, side: usize, column: Column, cx: &Context<RootView>) -> AnyElement {
     let model = &doc.layout;
-    let numbers_visible = model.format.options.numbers.unwrap_or_else(ui::show_numbers);
     let unified = model.format.options.unified;
     let inclusion = doc
         .worktree
         .as_ref()
         .filter(|f| (unified || side == 1) && f.included_count().is_some());
-    if !numbers_visible && inclusion.is_none() {
+    if !column.numbers && inclusion.is_none() {
         return div().into_any_element();
     }
     let e = ui::diff();
@@ -269,9 +340,9 @@ fn gutter(doc: &Document, side: usize, cx: &Context<RootView>) -> AnyElement {
         .h_full()
         .flex_none()
         .overflow_hidden()
-        .w(px(gutter_width(model, inclusion.is_some())))
+        .w(px(column.gutter))
         .bg(rgb(e.bg));
-    if numbers_visible {
+    if column.numbers {
         for (index, row) in rows.iter().enumerate().skip(first).take(count) {
             let numbers = row.numbers(&model.page);
             let selected = row.source == active || current.is_some() && current == model.region(row.source);
@@ -333,11 +404,35 @@ fn gutter(doc: &Document, side: usize, cx: &Context<RootView>) -> AnyElement {
     gutter.into_any_element()
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn m0_keep_diff_controls_reachable_at_narrow_widths() {
+        let normal = Column::fit(480., true, false, true, 13., 2.);
+        let narrow = Column::fit(80., true, false, true, 13., 2.);
+        let tiny = Column::fit(38., true, false, true, 13., 2.);
+        assert!(normal.numbers && narrow.numbers && !tiny.numbers);
+        assert!(narrow.gutter < normal.gutter);
+        assert_eq!(tiny.gutter, 20.);
+        assert_eq!(Column::fit(38., true, false, false, 13., 2.).gutter, 0.);
+        assert_eq!(Column::fit(480., false, false, true, 13., 2.).gutter, 27.);
+        assert!(Column::fit(480., true, true, true, 13., 2.).gutter > normal.gutter);
+        assert!(!Column::fit(80., true, true, true, 13., 2.).numbers);
+        assert_eq!(normal.gutter, 13. * 3.8 + 8.);
+        assert_eq!(text_padding(tiny.width - tiny.gutter - 10., false, 13.), 0.);
+        assert_eq!(text_padding(25., true, 13.), 0.);
+        assert_eq!(text_padding(480., true, 13.), TEXT_PADDING);
+    }
+}
+
 struct CodeRows<'a> {
     data: &'a Layout,
     side: usize,
     view: &'a Rc<Viewer>,
     active: bool,
+    padding: f32,
     target: Option<(usize, gpui::Point<gpui::Pixels>)>,
 }
 
@@ -348,6 +443,7 @@ impl CodeRows<'_> {
             side,
             view,
             active,
+            padding,
             target,
         } = *self;
         let target = target.filter(|(idx, _)| *idx == index).map(|(_, point)| point);
@@ -360,7 +456,7 @@ impl CodeRows<'_> {
             .items_center()
             .h(px(ui::editor_height()))
             .min_w_full()
-            .px(px(TEXT_PADDING))
+            .px(px(padding))
             .whitespace_nowrap()
             .bg(rgb(backdrop(row.fill, e)))
             .text_color(rgb(e.fg));
@@ -483,8 +579,9 @@ impl RootView {
     fn diff_column(&self, doc: &Document, side: usize, cx: &mut Context<Self>) -> AnyElement {
         let data = doc.layout.clone();
         let view = doc.view.clone();
-        let label = title(doc, side, cx, &self.git);
-        let gutter = gutter(doc, side, cx);
+        let column = Column::new(doc, side);
+        let label = title(doc, side, column, cx, &self.git);
+        let gutter = gutter(doc, side, column, cx);
         let source = doc.source;
         let lang = doc.path.as_deref().map(|path| self.file_language(Some(path)));
         let list = uniform_list(
@@ -498,6 +595,11 @@ impl RootView {
                     side,
                     view: &view,
                     active,
+                    padding: text_padding(
+                        f32::from(view.scroll(side).bounds().size.width),
+                        data.format.options.unified,
+                        ui::editor_size(),
+                    ),
                     target: view.drag_target(side, &data),
                 };
                 let mut previous = None;

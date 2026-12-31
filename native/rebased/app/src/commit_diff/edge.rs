@@ -110,13 +110,11 @@ impl Viewer {
         }
         let scroll = self.scroll(side);
         let bounds = scroll.bounds();
-        let sign = if self.current().is_some_and(|d| d.format.options.unified) {
-            panes::SIGN_WIDTH
-        } else {
-            0.
-        };
-        let left = bounds.left() + px(panes::TEXT_PADDING + sign);
-        let right = (bounds.right() - px(panes::TEXT_PADDING)).max(left);
+        let unified = self.current().is_some_and(|d| d.format.options.unified);
+        let sign = if unified { panes::SIGN_WIDTH } else { 0. };
+        let padding = panes::text_padding(f32::from(bounds.size.width), unified, ui::editor_size());
+        let left = bounds.left() + px(padding + sign);
+        let right = (bounds.right() - px(padding.max(1.))).max(left);
         let offset = scroll.offset();
         let target = (offset.x + x.clamp(left, right) - x).clamp(-scroll.max_offset().x.max(px(0.)), px(0.));
         if target != offset.x {

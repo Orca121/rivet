@@ -224,7 +224,14 @@ impl Viewer {
 impl RootView {
     pub(crate) fn diff_text_key(&mut self, event: &KeyDownEvent, window: &Window, cx: &mut Context<Self>) -> bool {
         let Some(view) = self.active_diff() else { return false };
-        if ui::popup_open(window) || !(self.focus_handle.is_focused(window) || view.text_focused(window, cx)) {
+        if ui::popup_open(window) {
+            return false;
+        }
+        if event.keystroke.key == "escape" && view.overflow.replace(false) {
+            cx.notify();
+            return true;
+        }
+        if !(self.focus_handle.is_focused(window) || view.text_focused(window, cx)) {
             return false;
         }
         let mods = event.keystroke.modifiers;

@@ -224,13 +224,13 @@ impl RootView {
             .chain(changes.iter().map(|&i| self.git.status[i].path.as_str()))
     }
 
-    fn file_switcher(&self, doc: &Document, cx: &mut Context<Self>) -> AnyElement {
+    fn file_switcher(&self, doc: &Document, cx: &mut Context<Self>) -> (AnyElement, f32) {
         let source = doc.source;
         let current = doc.path.as_deref().and_then(project::git_path);
         let names = self.diff_file_names(source, current.as_deref());
         let len = names.clone().count();
         if len == 0 {
-            return div().into_any_element();
+            return (div().into_any_element(), 0.);
         }
         let position = names.clone().position(|name| Some(name) == current.as_deref());
         let label = match position {
@@ -238,6 +238,7 @@ impl RootView {
             Some(i) => format!("{}/{len} {}", i + 1, tr("files")),
             None => format!("{len} {}", tr("files")),
         };
+        let width = overflow::RULE + 2. * metrics::LOG_ROW + overflow::label_width(&label, cx);
         let back = position
             .and_then(|i| i.checked_sub(1))
             .and_then(|i| names.clone().nth(i))
@@ -276,7 +277,7 @@ impl RootView {
                 })
                 .into_any_element()
         };
-        div()
+        let files = div()
             .flex()
             .flex_none()
             .items_center()
@@ -284,7 +285,8 @@ impl RootView {
             .child(nav(back, false))
             .child(middle)
             .child(nav(next, true))
-            .into_any_element()
+            .into_any_element();
+        (files, width)
     }
 
     pub(crate) fn diff_shortcut(&mut self, action: &'static str, window: &mut Window, cx: &mut Context<Self>) -> bool {
@@ -312,6 +314,7 @@ impl RootView {
                 }
             }
             "diff.settings" => {
+                view.overflow.set(false);
                 let open = view.menu.borrow().is_none();
                 self.diff_options(source, &view, open, window, cx);
             }
@@ -402,31 +405,27 @@ impl RootView {
         modes
     }
 
-    pub(super) fn diff_toolbar(&self, doc: &Document, cx: &mut Context<Self>) -> AnyElement {
+    fn diff_primary(&self, doc: &Document, navigation: bool, edit_path: Option<&Path>, cx: &Context<Self>) -> gpui::Div {
         let source = doc.source;
-        let p = ui::palette();
-        let opts = doc.layout.format.options;
-        let mut left = div().flex().items_center().min_w_0().overflow_hidden();
-        for (forward, key, icon) in [(false, "diff.previous", "icons/up.svg"), (true, "diff.next", "icons/down.svg")] {
-            let view = doc.view.clone();
-            let nav = if view.step(forward).is_some() {
-                ui::action(key, icon, self.shortcut_tip(key, key), false)
-                    .on_click(cx.listener(move |_, _, _, cx| {
-                        view.navigate(forward);
-                        cx.notify();
-                    }))
-                    .into_any_element()
-            } else {
-                disabled(icon)
-            };
-            left = left.child(nav);
+        let mut left = div().flex().flex_none().items_center();
+        if navigation {
+            for (forward, key, icon) in [(false, "diff.previous", "icons/up.svg"), (true, "diff.next", "icons/down.svg")] {
+                let view = doc.view.clone();
+                let nav = if view.step(forward).is_some() {
+                    ui::action(key, icon, self.shortcut_tip(key, key), false)
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            view.navigate(forward);
+                            cx.notify();
+                        }))
+                        .into_any_element()
+                } else {
+                    disabled(icon)
+                };
+                left = left.child(nav);
+            }
         }
-        if let Some(path) = doc
-            .path
-            .clone()
-            .filter(|_| source != Source::Log || self.git.selected_root().is_none_or(|r| r.repo == self.git.repo_path))
-        {
-            let edit = if doc.view.is_editable(&self.git, &path) {
+        if let Some(path) = edit_path {
+            let edit = if doc.view.is_editable(&self.git, path) {
                 ui::action("diff.edit", "icons/edit.svg", self.shortcut_tip("diff.edit", "diff.edit"), false)
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.activate_diff(source, window, cx);
@@ -438,15 +437,37 @@ impl RootView {
             };
             left = left.child(separator()).child(edit);
         }
+        left
+    }
+
+    pub(super) fn diff_toolbar(&self, doc: &Document, cx: &mut Context<Self>) -> AnyElement {
+        let source = doc.source;
+        let opts = doc.layout.format.options;
+        let edit = doc
+            .path
+            .as_deref()
+            .filter(|_| source != Source::Log || self.git.selected_root().is_none_or(|r| r.repo == self.git.repo_path));
         let paging = self.git.diff_page.as_ref().filter(|_| source == Source::Log);
-        left = left.child(self.file_switcher(doc, cx));
-        if let Some(page) = paging {
-            left = left.child(separator()).child(format!(
+        let (files, files_width) = self.file_switcher(doc, cx);
+        let page_text = paging.map(|page| {
+            format!(
                 "{}–{} / {}",
                 page.first_row + 1,
                 page.first_row + doc.layout.page.len(),
                 page.total_rows
-            ));
+            )
+        });
+        let page_width = page_text
+            .as_ref()
+            .map_or(0., |text| overflow::RULE + 2. * metrics::LOG_ROW + overflow::label_width(text, cx));
+        let fit = overflow::Fit::new(
+            f32::from(doc.view.bounds.get().size.width),
+            edit.is_some(),
+            files_width + page_width + overflow::RULE + metrics::LOG_ROW,
+        );
+        let mut left = self.diff_primary(doc, true, edit, cx).child(files);
+        if let Some((page, text)) = paging.zip(page_text) {
+            left = left.child(separator()).child(text);
             for (forward, key, icon, enabled) in [
                 (false, "diff.page.previous", "icons/arrowLeft.svg", page.first_row != 0),
                 (
@@ -496,24 +517,50 @@ impl RootView {
                 count.push_str(&format!(", {n} {}", tr("diff.included")));
             }
         }
-        div()
-            .flex_none()
+        let popup = fit.more && (doc.view.overflow.get() || !fit.gear && doc.view.menu.borrow().is_some());
+        if !fit.more {
+            doc.view.overflow.set(false);
+        }
+        let mut expanded = None;
+        let commands = if fit.more {
+            if popup {
+                let row = overflow::bar()
+                    .child(left)
+                    .when(!fit.modes, |row| row.child(self.diff_modes(doc, cx)))
+                    .when(!fit.gear, |row| row.child(self.diff_gear(doc, cx)));
+                expanded = Some(overflow::popup(&doc.view, row, cx));
+            }
+            self.diff_primary(doc, fit.navigation, edit.filter(|_| fit.edit), cx)
+                .child(overflow::trigger(&doc.view, cx))
+        } else {
+            left
+        };
+        let compact = difference_count(shown, paging.is_some());
+        let summary = if fit.summary >= overflow::label_width(&count, cx) {
+            Some(count.clone())
+        } else if opts.highlight != DiffHighlight::Off && fit.summary >= overflow::label_width(&compact, cx) {
+            Some(compact)
+        } else {
+            None
+        };
+        overflow::bar()
             .mx(px(6.))
             .mt(px(3.))
-            .h(px(metrics::ACTION_BAR))
-            .rounded(px(6.))
-            .border_1()
-            .border_color(rgb(p.border))
-            .bg(rgb(p.panel))
-            .px(px(5.))
-            .flex()
-            .items_center()
-            .gap(px(9.))
             .overflow_hidden()
-            .child(left)
-            .child(div().flex_1().min_w_0().truncate().text_right().child(count))
-            .child(self.diff_modes(doc, cx))
-            .child(self.diff_gear(doc, cx))
+            .child(commands)
+            .child(
+                div()
+                    .id("diff-count")
+                    .flex_1()
+                    .min_w_0()
+                    .whitespace_nowrap()
+                    .text_right()
+                    .tooltip(move |window, cx| ui::row_tooltip(count.clone(), window, cx))
+                    .children(summary),
+            )
+            .when(fit.modes, |bar| bar.child(self.diff_modes(doc, cx)))
+            .when(fit.gear, |bar| bar.child(self.diff_gear(doc, cx)))
+            .children(expanded)
             .into_any_element()
     }
 }

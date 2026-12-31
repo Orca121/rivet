@@ -1,6 +1,7 @@
 mod comparison;
 mod edge;
 mod layout;
+mod overflow;
 mod panes;
 mod selection;
 mod stripe;
