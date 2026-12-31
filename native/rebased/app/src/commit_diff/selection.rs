@@ -148,6 +148,11 @@ impl DisplayMap {
         self.display(bytes.start)..self.display(bytes.end)
     }
 
+    pub(super) fn visible_range(&self, row: &Line, source: &Range<usize>) -> Option<Range<usize>> {
+        let clipped = source.start.max(row.slice.start)..source.end.min(row.slice.end);
+        (!clipped.is_empty()).then(|| self.display_range(clipped))
+    }
+
     fn source(&self, byte: usize) -> usize {
         let n = self.replacements.partition_point(|(_, shown)| shown.start <= byte);
         if n == 0 {
@@ -391,6 +396,39 @@ mod tests {
                 assert_eq!(map.display(row.slice.end), shown.len());
             }
         }
+    }
+
+    #[test]
+    fn m0_wrapped_syntax_clips_before_mapping_tabs_and_unicode() {
+        use rebased_core::language::Language;
+        let patch = "@@ -1 +1 @@\n-a=b\n+\t色彩.name = example\n";
+        let data = Layout::new(
+            paged_rows(patch, 0, 100).into(),
+            Format {
+                options: DiffOptions {
+                    wrap: true,
+                    whitespace: true,
+                    guides: true,
+                    ..Default::default()
+                },
+                columns: [7; 2],
+                tab_size: 4,
+                align: true,
+            },
+            &BTreeSet::new(),
+        );
+        let mut painted = String::new();
+        let raw = "\t色彩.name = example";
+        let spans = colors::Syntax::native(Language::Ini).spans(raw, colors::Editor::from_name("Islands Dark"));
+        for row in data.lines[1].iter().filter(|row| row.content == Content::Text) {
+            let (shown, map) = panes::display_text(&data, row);
+            for (r, _) in &spans {
+                if let Some(bounds) = map.visible_range(row, r) {
+                    painted.push_str(&shown[bounds]);
+                }
+            }
+        }
+        assert_eq!(painted, "色彩.name");
     }
 
     #[test]

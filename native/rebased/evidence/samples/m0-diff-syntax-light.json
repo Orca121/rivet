@@ -1,0 +1,78 @@
+{
+  "theme": "light",
+  "dpi": 192,
+  "client": [
+    2880,
+    1704
+  ],
+  "checks": {
+    "palette": {
+      "DEFAULT_KEYWORD": [
+        0,
+        51,
+        179
+      ],
+      "DEFAULT_LINE_COMMENT": [
+        140,
+        140,
+        140
+      ],
+      "foreground": [
+        8,
+        8,
+        8
+      ]
+    },
+    "pixels": {
+      "split": {
+        "changed": 310,
+        "indented": 285,
+        "comment": 630
+      },
+      "spaces": {
+        "changed": 310,
+        "indented": 285,
+        "comment": 646
+      },
+      "wrap": [
+        1641,
+        1813,
+        368,
+        0,
+        0,
+        0
+      ],
+      "narrow": [
+        905,
+        1039,
+        1089,
+        630,
+        0,
+        0
+      ],
+      "unified": 634,
+      "editor": 135
+    }
+  },
+  "binary": "7e295ed64744a74e27ab3538761c0ec287e7d34973a2f22cc7b39be4e0e9ae21",
+  "fixture": {
+    "git": "git version 2.56.1.windows.1",
+    "head": "c7594d276c2e9b5b562706a016bced558e0d72a9",
+    "files": {
+      "display.ini": "dab96a30fb9aad6445306f5e98bca05a2b645b66408434a557031dfdbe9a25ff",
+      "toolbar.ini": "933c0c4b7f43061330326612083aeb00a189f0beb0ccac4a941de029981f67ed"
+    },
+    "index": "9d87800a5761ba88f50612f9dfb9fdc9d47ba1a1f6bcdaf41f51a5faa3174770",
+    "diff": "525182e314fe393e7a974d807ee9edaf1ebf7221496254c2cc276af9108178a1"
+  },
+  "final_state_matches": true,
+  "screenshots": {
+    "editor.png": "08932cee8cc841df9b74952ed6ecd1dc633208f112bfd9b9391d9fbadfcbfb8b",
+    "long.png": "5f45872245fb0ab184b968b5c51c7fd1c45d0442e7990077d8570b759fb8eccb",
+    "narrow.png": "28584cc8d24e2d149f608f93b860b3e9ae8b54680f4fff4e9aa4e85fb268826e",
+    "spaces.png": "227d93ed3119286b4f025c8f8890bb7e28af5657373e3ed0e3a32053c8e5b530",
+    "split.png": "9f0f4d4c5651581694a65d41c7618f5514eb83c6d576cea62fb67909878d4ead",
+    "unified.png": "2673fca0f600e6c1beb91ad7b150b6388eb159b1b732701bb3e912ec6bb2313d",
+    "wrap.png": "d564faf22a9c4793ccad1c2eced947bda21be1d3264490b83b96cc28417b5fda"
+  }
+}

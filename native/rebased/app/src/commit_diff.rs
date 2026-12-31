@@ -500,7 +500,8 @@ mod tests {
             tab_size: 4,
         };
         let data = Layout::new(paged_rows(patch, 0, 100).into(), fmt, &BTreeSet::new());
-        assert_eq!(data.lines[0][0].emphasis, [7..11]);
+        assert!(data.lines[0][0].emphasis.is_empty());
+        assert_eq!(data.lines[0][1].emphasis, [7..11]);
         assert_eq!(data.lines[0][1].numbers(&data.page), (None, None));
         assert_eq!(data.lines[0][3].content, Content::Fold(4));
         assert_eq!(data.locate(0, 6), 3);

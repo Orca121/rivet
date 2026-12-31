@@ -388,7 +388,7 @@ fn code_row(
     index: usize,
     side: usize,
     view: &Rc<Viewer>,
-    language: &colors::Syntax,
+    syntax: &[(Range<usize>, gpui::HighlightStyle)],
     active: bool,
     cx: &Context<RootView>,
 ) -> AnyElement {
@@ -435,13 +435,10 @@ fn code_row(
         Content::Blank => {}
         Content::Text => {
             let (text, map) = display_text(data, row);
-            let spans = row
-                .emphasis
+            let syntax = syntax
                 .iter()
-                .map(|r| r.start.max(row.slice.start)..r.end.min(row.slice.end))
-                .filter(|r| !r.is_empty())
-                .map(|r| map.display_range(r))
-                .collect();
+                .filter_map(|(r, style)| map.visible_range(row, r).map(|bytes| (bytes, *style)));
+            let spans = row.emphasis.iter().filter_map(|r| map.visible_range(row, r)).collect();
             let selected = view.selection.get().and_then(|s| s.range(side, row)).map(|r| map.display_range(r));
             if data.format.options.unified {
                 let sign = match &data.page.lines[source] {
@@ -451,7 +448,7 @@ fn code_row(
                 };
                 line = line.child(div().w(px(18.)).child(sign));
             }
-            let styled = ui::diff_source(text, language, spans, selected);
+            let styled = ui::diff_source(text, syntax, spans, selected);
             let layout = styled.layout().clone();
             let caret = view
                 .selection
@@ -521,17 +518,23 @@ impl RootView {
             cx.processor(move |this, range: Range<usize>, window, cx| {
                 let active = (this.focus_handle.is_focused(window) || view.text_focused(window, cx))
                     && this.active_diff().is_some_and(|v| Rc::ptr_eq(v, &view));
+                let mut previous = None;
+                let mut syntax = Vec::new();
                 range
                     .map(|idx| {
                         let row = &data.lines[side][idx];
-                        let file;
-                        let language = if let Some(lang) = &lang {
-                            lang
-                        } else {
-                            file = this.file_language(data.page.file_at(row.source));
-                            &file
-                        };
-                        code_row(&data, idx, side, &view, language, active, cx)
+                        if row.content == Content::Text && previous != Some(row.source) {
+                            let file;
+                            let language = if let Some(lang) = &lang {
+                                lang
+                            } else {
+                                file = this.file_language(data.page.file_at(row.source));
+                                &file
+                            };
+                            syntax = ui::diff_syntax(layout::text(&data.page.lines[row.source]), language);
+                            previous = Some(row.source);
+                        }
+                        code_row(&data, idx, side, &view, &syntax, active, cx)
                     })
                     .collect::<Vec<_>>()
             }),

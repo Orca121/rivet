@@ -12,6 +12,8 @@ pub(crate) fn language_name(language: Language) -> &'static str {
         Css => "lang.css",
         Go => "lang.go",
         Html => "lang.html",
+        Ini => "lang.ini",
+        Properties => "lang.properties",
         Java => "lang.java",
         Javascript => "lang.javascript",
         Json => "lang.json",

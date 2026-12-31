@@ -466,8 +466,53 @@ fn keyword(language: Language, word: &str) -> bool {
     list.split_ascii_whitespace().any(|candidate| candidate == word)
 }
 
+fn configuration_spans(text: &str, e: Editor, language: Language) -> Vec<(Range<usize>, gpui::HighlightStyle)> {
+    let raw = text.trim_start();
+    let start = text.len() - raw.len();
+    let properties = language == Language::Properties;
+    let (end, color) = if raw.starts_with('#') || raw.starts_with(if properties { '!' } else { ';' }) {
+        (raw.len(), e.comment)
+    } else {
+        if !properties && raw.starts_with('[') {
+            return Vec::new();
+        }
+        let mut escaped = false;
+        let mut end = None;
+        for (i, ch) in raw.char_indices() {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if matches!(ch, '=' | ':') || (properties && ch.is_ascii_whitespace()) {
+                end = Some(i);
+                break;
+            }
+        }
+        let key = match end {
+            Some(i) if !properties => raw[..i].trim_end().len(),
+            Some(i) => i,
+            None if properties => raw.len(),
+            None => return Vec::new(),
+        };
+        (key, e.keyword)
+    };
+    if end == 0 {
+        return Vec::new();
+    }
+    vec![(
+        start..start + end,
+        gpui::HighlightStyle {
+            color: Some(rgb(color).into()),
+            ..Default::default()
+        },
+    )]
+}
+
 fn language_spans(text: &str, e: Editor, language: Language) -> Vec<(Range<usize>, gpui::HighlightStyle)> {
     use Language::*;
+    if matches!(language, Ini | Properties) {
+        return configuration_spans(text, e, language);
+    }
     if language == Plain {
         return vec![];
     }
@@ -684,6 +729,29 @@ mod tests {
         }
         assert_eq!(cursor, region.end);
         assert_eq!(colored, ["测试", "// 你好", "let", "42"]);
+    }
+
+    #[test]
+    fn m0_configuration_keys_use_the_scheme_and_keep_literal_values_plain() {
+        use Language::*;
+        for e in [Editor::from_name("Islands Dark"), Editor::from_name("Light")] {
+            let runs = |line: &str, language| {
+                language_spans(line, e, language)
+                    .into_iter()
+                    .map(|(r, style)| (line[r].to_owned(), style.color))
+                    .collect::<Vec<_>>()
+            };
+            let keyword = Some(rgb(e.keyword).into());
+            let comment = Some(rgb(e.comment).into());
+            assert_eq!(runs("\t标题.色彩 = light #literal", Ini), [("标题.色彩".to_owned(), keyword)]);
+            assert_eq!(runs(r"host\:port: 8000", Ini), [(r"host\:port".to_owned(), keyword)]);
+            assert!(runs("  [editor] ", Ini).is_empty());
+            assert_eq!(runs("  ; note", Ini), [("; note".to_owned(), comment)]);
+            assert_eq!(runs(r"名\ 称\=id value", Properties), [(r"名\ 称\=id".to_owned(), keyword)]);
+            assert_eq!(runs("! comment", Properties), [("! comment".to_owned(), comment)]);
+            assert!(runs(" = no key", Ini).is_empty());
+            assert!(runs("  ", Properties).is_empty());
+        }
     }
 
     #[test]

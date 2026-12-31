@@ -1,0 +1,83 @@
+{
+  "theme": "dark",
+  "dpi": 192,
+  "client": [
+    2880,
+    1704
+  ],
+  "checks": {
+    "caret_bounds": [
+      37,
+      76,
+      55,
+      114
+    ],
+    "selection_color": [
+      33,
+      66,
+      131
+    ],
+    "selected_pixels": {
+      "before": [
+        0
+      ],
+      "forward": [
+        18616
+      ],
+      "cleared": [
+        0
+      ],
+      "word": [
+        3208
+      ],
+      "all": [
+        215961
+      ],
+      "cleared-all": [
+        0
+      ],
+      "backward": [
+        39825,
+        0
+      ],
+      "unified-selected": [
+        18588
+      ],
+      "wrap-selection": [
+        91232
+      ],
+      "visible-spaces": [
+        90748
+      ]
+    }
+  },
+  "binary": "7e295ed64744a74e27ab3538761c0ec287e7d34973a2f22cc7b39be4e0e9ae21",
+  "fixture": {
+    "git": "git version 2.56.1.windows.1",
+    "head": "c7594d276c2e9b5b562706a016bced558e0d72a9",
+    "files": {
+      "display.ini": "b672fc0d0c5b67a8fa345c10f075b17bc906a150bc7153c2b0be429551efb244",
+      "toolbar.ini": "4ddd3a020b69af0cc17e12a9a66fe735f8452c8b56037a152fe843dd55cb6cf2"
+    },
+    "index": "9d87800a5761ba88f50612f9dfb9fdc9d47ba1a1f6bcdaf41f51a5faa3174770",
+    "diff": "fcef8a1ba0b5ed364e638a5662cdca96d1544abc5a95755aa23bd4863eb9e389"
+  },
+  "final_state_matches": true,
+  "screenshots": {
+    "all.png": "39e934e686d0da19fe16b5e26fe00d151ead661910b718f41dc93a7ba53de7df",
+    "backward.png": "78958c581863f508b89a7b3df879d5e3cf68d49b2185c21ebb331dfd14124b90",
+    "before.png": "6c82c1ead5bb2f379b65e4df65ed18def97080f6d0eb668f06d01f1c4ee5d3a4",
+    "caret.png": "440e3489489d772231f1a9ae174468ce98faafc26709f1da859c8e69771738be",
+    "cleared-all.png": "6c82c1ead5bb2f379b65e4df65ed18def97080f6d0eb668f06d01f1c4ee5d3a4",
+    "cleared.png": "6c82c1ead5bb2f379b65e4df65ed18def97080f6d0eb668f06d01f1c4ee5d3a4",
+    "forward.png": "5cf4e0c8861c91e167e05b748e9636761fd76cf9d249339d05078bdaf76b4259",
+    "menu.png": "21c337758a02ede1b759ac8659077f167c373c3cfa1c7f22d9a88ded079893d1",
+    "right.png": "c9d771949008cc9964074423e144f55ce36a472c2965abb9e9384c02673c1475",
+    "unified-selected.png": "fc90af22d1ba2c5d44ff7efc6a8dd2333c75a9d0e48a87151e20adbb6c9e41cc",
+    "unified.png": "868a853cdf8b1e9b4bafde648d7258535cf4d6b8fd5a344268c7afafc09eb619",
+    "visible-spaces.png": "9ec74c856f6bd15b54fe29725b5b185f56fb9f7453f0bbfd4ba52e423aa36080",
+    "word.png": "e7872b32c35c45de0377dbd84f74145918277b694665dda722246e5e09908697",
+    "wrap-selection.png": "dae49661d048744e38f080c31e1a85755ee61dd9c4d51b192590194e21c0ff9d",
+    "wrapped.png": "c942115717c403559e244d4d5ded867eebc54e916b5fcf1f290c5e882cc6b91e"
+  }
+}

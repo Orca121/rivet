@@ -19,6 +19,8 @@ pub enum Language {
     Markdown,
     Json,
     Jsonc,
+    Ini,
+    Properties,
     Toml,
     Yaml,
     Shell,
@@ -37,6 +39,7 @@ impl Language {
         Self::Css,
         Self::Go,
         Self::Html,
+        Self::Ini,
         Self::Java,
         Self::Javascript,
         Self::Json,
@@ -44,6 +47,7 @@ impl Language {
         Self::Kotlin,
         Self::Lua,
         Self::Markdown,
+        Self::Properties,
         Self::Python,
         Self::Ruby,
         Self::Rust,
@@ -62,6 +66,8 @@ impl Language {
             Self::Css => "css",
             Self::Go => "go",
             Self::Html => "html",
+            Self::Ini => "ini",
+            Self::Properties => "properties",
             Self::Java => "java",
             Self::Javascript => "javascript",
             Self::Json => "json",
@@ -118,7 +124,9 @@ impl Language {
             "lua" => Self::Lua,
             "rb" => Self::Ruby,
             "hs" => Self::Dash,
-            "ps1" | "properties" | "pl" | "r" | "ini" | "conf" | "bzl" | "bazel" => Self::Hash,
+            "ini" => Self::Ini,
+            "properties" => Self::Properties,
+            "ps1" | "pl" | "r" | "conf" | "bzl" | "bazel" => Self::Hash,
             "cs" | "swift" | "dart" | "scala" | "php" | "gradle" | "groovy" | "zig" | "scss" | "less" => Self::Slash,
             _ => Self::Plain,
         }
@@ -135,7 +143,7 @@ impl Language {
             | Self::Go
             | Self::Jsonc
             | Self::Slash => Some("//"),
-            Self::Python | Self::Toml | Self::Yaml | Self::Shell | Self::Ruby | Self::Hash => Some("#"),
+            Self::Python | Self::Ini | Self::Properties | Self::Toml | Self::Yaml | Self::Shell | Self::Ruby | Self::Hash => Some("#"),
             Self::Sql | Self::Lua | Self::Dash => Some("--"),
             _ => None,
         }
@@ -201,6 +209,22 @@ mod tests {
         assert_eq!(map.resolve(&root, file), Language::Xml);
         map.assign(root, None, true);
         assert!(map.0.is_empty());
+    }
+
+    #[test]
+    fn m0_configuration_files_respect_explicit_language_overrides() {
+        let root = Path::new("sample");
+        for (name, detected) in [
+            ("Display.INI", Language::Ini),
+            ("labels.properties", Language::Properties),
+            ("build.ps1", Language::Hash),
+        ] {
+            let file = Path::new(name);
+            let mut map = Languages::default();
+            assert_eq!(map.resolve(root, file), detected);
+            map.assign(root.join(file), Some(Language::Plain), false);
+            assert_eq!(map.resolve(root, file), Language::Plain);
+        }
     }
 
     #[test]

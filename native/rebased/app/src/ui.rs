@@ -290,39 +290,51 @@ pub fn editor() -> crate::colors::Editor {
 pub fn diff() -> crate::colors::Editor {
     STYLE.with_borrow(|s| s.diff)
 }
+pub fn diff_syntax(text: &str, language: &crate::colors::Syntax) -> Vec<(std::ops::Range<usize>, gpui::HighlightStyle)> {
+    STYLE.with_borrow(|s| {
+        if s.options.highlight_syntax && text.len() <= 16384 {
+            language.spans(text, s.diff)
+        } else {
+            Vec::new()
+        }
+    })
+}
+
+fn diff_highlights(
+    syntax: impl Iterator<Item = (std::ops::Range<usize>, gpui::HighlightStyle)>,
+    emphasis: Vec<std::ops::Range<usize>>,
+    selected: Option<std::ops::Range<usize>>,
+    editor: crate::colors::Editor,
+) -> impl Iterator<Item = (std::ops::Range<usize>, gpui::HighlightStyle)> {
+    let background = |color| gpui::HighlightStyle {
+        background_color: Some(rgb(color).into()),
+        ..Default::default()
+    };
+    let highlight = background(editor.changed);
+    let selection = selected.clone().map(|r| (r, background(editor.selection)));
+    let changes = emphasis
+        .into_iter()
+        .flat_map(move |range| {
+            if let Some(s) = &selected {
+                [range.start..range.end.min(s.start), range.start.max(s.end)..range.end]
+            } else {
+                [range, 0..0]
+            }
+        })
+        .filter(|range| !range.is_empty())
+        .map(move |range| (range, highlight));
+    gpui::combine_highlights(syntax, changes.chain(selection))
+}
+
 pub fn diff_source(
     text: String,
-    language: &crate::colors::Syntax,
+    syntax: impl Iterator<Item = (std::ops::Range<usize>, gpui::HighlightStyle)>,
     emphasis: Vec<std::ops::Range<usize>>,
     selected: Option<std::ops::Range<usize>>,
 ) -> gpui::StyledText {
-    STYLE.with_borrow(|s| {
-        let syntax = if s.options.highlight_syntax && text.len() <= 16384 {
-            language.spans(&text, s.diff)
-        } else {
-            Vec::new()
-        };
-        let highlights = emphasis.into_iter().filter(|range| !range.is_empty()).map(|range| {
-            (
-                range,
-                gpui::HighlightStyle {
-                    background_color: Some(rgb(s.diff.changed).into()),
-                    ..Default::default()
-                },
-            )
-        });
-        let selected = selected.map(|range| {
-            (
-                range,
-                gpui::HighlightStyle {
-                    background_color: Some(rgb(s.diff.selection).into()),
-                    ..Default::default()
-                },
-            )
-        });
-        gpui::StyledText::new(text).with_highlights(gpui::combine_highlights(gpui::combine_highlights(syntax, highlights), selected))
-    })
+    gpui::StyledText::new(text).with_highlights(diff_highlights(syntax, emphasis, selected, diff()))
 }
+
 pub fn source(text: String, language: &crate::colors::Syntax) -> gpui::StyledText {
     STYLE.with_borrow(|s| crate::colors::source(text, s.editor, &s.options, language))
 }
@@ -974,6 +986,44 @@ mod tests {
             ("surface", dark.panel),
         ] {
             assert_eq!(tokens[key], format!("#{value:06X}"), "{key}");
+        }
+    }
+
+    #[test]
+    fn m0_diff_selection_owns_the_background_even_when_word_ranges_match() {
+        for name in ["Islands Dark", "Light"] {
+            let e = crate::colors::Editor::from_name(name);
+            let keyword = gpui::HighlightStyle {
+                color: Some(rgb(e.keyword).into()),
+                ..Default::default()
+            };
+            for selected in [2..7, 3..5, 0..3, 4..10, 0..15, 12..15] {
+                let runs = diff_highlights(
+                    [(0..2, keyword), (3..6, keyword), (9..14, keyword)].into_iter(),
+                    vec![2..7, 9..12],
+                    Some(selected.clone()),
+                    e,
+                )
+                .collect::<Vec<_>>();
+                for i in 0..15 {
+                    let style = runs.iter().find(|(r, _)| r.contains(&i)).map(|(_, s)| *s).unwrap_or_default();
+                    let expected = if selected.contains(&i) {
+                        Some(e.selection)
+                    } else if (2..7).contains(&i) || (9..12).contains(&i) {
+                        Some(e.changed)
+                    } else {
+                        None
+                    };
+                    assert_eq!(
+                        style.background_color,
+                        expected.map(|c| rgb(c).into()),
+                        "{name} byte {i}, {selected:?}"
+                    );
+                    if (3..6).contains(&i) {
+                        assert_eq!(style.color, keyword.color);
+                    }
+                }
+            }
         }
     }
 

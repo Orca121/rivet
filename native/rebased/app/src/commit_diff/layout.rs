@@ -199,7 +199,7 @@ impl Layout {
                     content: Content::Text,
                     slice: start..at,
                     fill,
-                    emphasis: emphasis.clone(),
+                    emphasis: emphasis[emphasis.partition_point(|r| r.end <= start)..emphasis.partition_point(|r| r.start < at)].to_vec(),
                 });
                 start = at;
                 cols = 0;
@@ -215,7 +215,11 @@ impl Layout {
             content: Content::Text,
             slice: start..s.len(),
             fill,
-            emphasis,
+            emphasis: if start == 0 {
+                emphasis
+            } else {
+                emphasis[emphasis.partition_point(|r| r.end <= start)..].to_vec()
+            },
         });
     }
 
