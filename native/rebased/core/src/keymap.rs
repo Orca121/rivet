@@ -23,6 +23,8 @@ pub const BINDINGS: &[Binding] = &[
     binding("project.save", "Ctrl+S"),
     binding("menu.close", "Ctrl+F4"),
     binding("menu.reload", "Ctrl+F5"),
+    binding("nav.back", "Ctrl+Alt+Left"),
+    binding("nav.forward", "Ctrl+Alt+Right"),
     binding("changes.diff", "Ctrl+D"),
     binding("commit.editor", "Ctrl+K"),
     binding("commit.amend", "Alt+M"),
@@ -53,12 +55,13 @@ pub fn chord(control: bool, alt: bool, shift: bool, key: &str) -> Option<String>
     if control && !alt && shift && key.eq_ignore_ascii_case("tab") {
         return Some("Ctrl+Shift+Tab".into());
     }
-    if !control && alt && shift {
+    if alt && control != shift {
+        let modifiers = if control { "Ctrl+Alt" } else { "Alt+Shift" };
         if key.eq_ignore_ascii_case("left") {
-            return Some("Alt+Shift+Left".into());
+            return Some(format!("{modifiers}+Left"));
         }
         if key.eq_ignore_ascii_case("right") {
-            return Some("Alt+Shift+Right".into());
+            return Some(format!("{modifiers}+Right"));
         }
     }
     if key.len() > 3 || (!control && !alt && !(key.starts_with('f') || key.starts_with('F'))) {
@@ -203,6 +206,23 @@ mod tests {
         assert!(!map.modified());
         assert_eq!(chord(true, true, true, "f6").as_deref(), Some("Ctrl+Alt+Shift+F6"));
         assert_eq!(chord(false, false, false, "f11").as_deref(), Some("F11"));
+    }
+
+    #[test]
+    fn m0_history_shortcuts_leave_tab_and_diff_file_navigation_independent() {
+        let mut map = Keymap::default();
+        for (key, action, file) in [
+            ("left", "nav.back", "diff.file.previous"),
+            ("right", "nav.forward", "diff.file.next"),
+        ] {
+            let key_combo = chord(true, true, false, key).unwrap();
+            assert_eq!(map.action(&key_combo), Some(action));
+            assert_eq!(map.action(&chord(false, true, true, key).unwrap()), Some(file));
+            assert!(chord(false, true, false, key).is_none());
+            assert!(chord(true, true, true, key).is_none());
+            assert!(map.assign(action, "", false));
+            assert!(map.action(&key_combo).is_none());
+        }
     }
 
     #[test]

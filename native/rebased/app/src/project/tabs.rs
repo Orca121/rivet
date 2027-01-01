@@ -35,7 +35,7 @@ impl ProjectView {
             .chain(self.inactive[self.tab_index..].iter())
     }
 
-    fn index_for(&self, path: &Path, change: bool) -> Option<usize> {
+    pub(crate) fn index_for(&self, path: &Path, change: bool) -> Option<usize> {
         self.tabs()
             .position(|tab| tab.file.as_deref() == Some(path) && tab.change == change)
     }

@@ -566,6 +566,24 @@ impl RootView {
         }
     }
 
+    pub(super) fn can_close_editor(&self, cx: &App) -> bool {
+        self.panel_visible(self.project.file_panel(), cx)
+            || (self.diff_open && self.log_layout == LogLayout::EditorArea && self.panel_visible(WorkspacePanelKind::Diff, cx))
+    }
+
+    pub(super) fn close_active_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.diff_open
+            && self.log_layout == LogLayout::EditorArea
+            && self.panel_visible(WorkspacePanelKind::Diff, cx)
+            && (self.surface == Surface::CommitDiff || !self.panel_visible(self.project.file_panel(), cx))
+        {
+            self.diff_open = false;
+            self.workspace_selected(WorkspacePanelKind::Log, window, cx);
+        } else if self.panel_visible(self.project.file_panel(), cx) {
+            self.close_project_file(window, cx);
+        }
+    }
+
     pub(super) fn shell_shortcut(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let key = event.keystroke.key.as_str();
         let mods = event.keystroke.modifiers;
@@ -591,15 +609,12 @@ impl RootView {
         let Some(id) = action else { return false };
         match id {
             "project.save" if self.project.active.editor.is_some() => self.save_project_editor(window, cx),
-            "menu.close" if self.panel_visible(self.project.file_panel(), cx) => self.close_project_file(window, cx),
+            "menu.close" if self.can_close_editor(cx) => self.close_active_editor(window, cx),
+            "nav.back" | "nav.forward" if self.surface.workspace() => self.navigate_editor(id == "nav.forward", window, cx),
             "project" => self.toggle_project(window, cx),
             "commit" => self.toggle_commit(window, cx),
             "log" => self.toggle_git(window, cx),
             "terminal" if self.settings.preferences.terminal_enabled => self.toggle_console(2, window, cx),
-            "menu.close" if self.diff_open && self.log_layout == LogLayout::EditorArea => {
-                self.diff_open = false;
-                self.workspace_selected(WorkspacePanelKind::Log, window, cx);
-            }
             "commit.editor" => self.open_commit_editor(window, cx),
             "push" => self.review_push(cx),
             "menu.update" => self.review_update(cx),

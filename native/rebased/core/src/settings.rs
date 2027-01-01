@@ -350,6 +350,27 @@ impl SchemeFonts {
     }
 }
 
+/// Control when a Diff editor can be a Back or Forward destination.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DiffHistory {
+    Always,
+    #[default]
+    OnlyIfOpen,
+    Never,
+}
+
+impl DiffHistory {
+    pub const ALL: [Self; 3] = [Self::Always, Self::OnlyIfOpen, Self::Never];
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Always => "always",
+            Self::OnlyIfOpen => "only_if_open",
+            Self::Never => "never",
+        }
+    }
+}
+
 /// Whitespace rules for comparing the displayed revisions.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum DiffIgnore {
@@ -539,6 +560,7 @@ pub struct Preferences {
     pub log_diff: DiffOptions,
     pub align_changes: bool,
     pub diff_next_file: bool,
+    pub diff_history: DiffHistory,
     pub ligatures: bool,
     pub monospaced: bool,
     pub soft_wrap: bool,
@@ -685,6 +707,7 @@ impl Default for Preferences {
             log_diff: DiffOptions::default(),
             align_changes: false,
             diff_next_file: true,
+            diff_history: DiffHistory::default(),
             ligatures: false,
             monospaced: false,
             soft_wrap: false,
@@ -901,6 +924,11 @@ impl Preferences {
             "line_numbers" => self.line_numbers = value.parse().unwrap_or(self.line_numbers),
             "align_changes" => self.align_changes = value.parse().unwrap_or(self.align_changes),
             "diff_next_file" => self.diff_next_file = value.parse().unwrap_or(self.diff_next_file),
+            "diff_history" => {
+                if let Some(mode) = DiffHistory::ALL.into_iter().find(|mode| mode.name() == value) {
+                    self.diff_history = mode;
+                }
+            }
             _ if key.starts_with("change_diff_") => self.change_diff.parse_field(&key["change_diff_".len()..], value),
             _ if key.starts_with("log_diff_") => self.log_diff.parse_field(&key["log_diff_".len()..], value),
             "ligatures" => self.ligatures = value.parse().unwrap_or(self.ligatures),
@@ -1171,6 +1199,7 @@ impl Preferences {
         self.log_diff.render("log_diff", text);
         let _ = writeln!(text, "align_changes={}", self.align_changes);
         let _ = writeln!(text, "diff_next_file={}", self.diff_next_file);
+        let _ = writeln!(text, "diff_history={}", self.diff_history.name());
         let _ = writeln!(text, "ligatures={}", self.ligatures);
         let _ = writeln!(text, "monospaced={}", self.monospaced);
         let _ = writeln!(text, "soft_wrap={}", self.soft_wrap);
@@ -1678,6 +1707,18 @@ mod tests {
         }
         let invalid = Settings::parse("change_diff_ignore=x\nchange_diff_highlight=unknown\n");
         assert_eq!(invalid.preferences.change_diff, DiffOptions::default());
+    }
+
+    #[test]
+    fn diff_history_preserves_the_default_and_round_trips_all_modes() {
+        for raw in ["", "diff_history=invalid\n"] {
+            assert_eq!(Settings::parse(raw).preferences.diff_history, DiffHistory::OnlyIfOpen);
+        }
+        for mode in DiffHistory::ALL {
+            let mut settings = Settings::default();
+            settings.preferences.diff_history = mode;
+            assert_eq!(Settings::parse(&settings.render()), settings);
+        }
     }
 
     #[test]

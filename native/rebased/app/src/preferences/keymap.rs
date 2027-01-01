@@ -6,6 +6,7 @@ const GROUPS: &[(&str, &[&str])] = &[
     ("keyGeneral", &["settings", "quick.list", "menu.find.action", "search.files"]),
     ("keyWindows", &["project", "commit", "log", "terminal"]),
     ("keyEditor", &["project.save", "menu.close", "menu.reload"]),
+    ("keyNavigate", &["nav.back", "nav.forward"]),
     (
         "diff",
         &[

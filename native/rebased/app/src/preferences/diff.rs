@@ -3,6 +3,7 @@ use gpui::base::{
     slider::{SliderEvent, SliderState},
     Slider, SliderIndicator, SliderThumb, SliderTrack,
 };
+use rebased_core::settings::DiffHistory;
 
 const MODES: [Option<u8>; 5] = [Some(1), Some(2), Some(4), Some(8), None];
 
@@ -11,6 +12,14 @@ pub(super) struct ContextSlider {
     focus: FocusHandle,
     _subscription: Subscription,
     log: bool,
+}
+
+fn history_label(mode: DiffHistory) -> &'static str {
+    tr(match mode {
+        DiffHistory::Always => "diffHistoryAlways",
+        DiffHistory::OnlyIfOpen => "diffHistoryOpen",
+        DiffHistory::Never => "diffHistoryNever",
+    })
 }
 
 fn position(value: Option<u8>) -> usize {
@@ -82,12 +91,27 @@ impl Dialog {
                 section = section.child(note("diffContextMixed"));
             }
         }
-        body.child(heading("diffSection")).child(section.child(check(
-            "diffNext",
-            options.diff_next_file,
-            |s, v| s.preferences.diff_next_file = v,
-            cx,
-        )))
+        let history = Choice::new(
+            "diffHistory",
+            history_label(options.diff_history),
+            170.,
+            DiffHistory::ALL.map(history_label),
+            |s, v| {
+                if let Some(mode) = DiffHistory::ALL.into_iter().find(|&mode| history_label(mode) == v) {
+                    s.preferences.diff_history = mode;
+                }
+            },
+        );
+        body.child(heading("diffSection")).child(
+            section
+                .child(check(
+                    "diffNext",
+                    options.diff_next_file,
+                    |s, v| s.preferences.diff_next_file = v,
+                    cx,
+                ))
+                .child(row().gap(px(16.)).child(label("diffHistory")).child(history.render(cx))),
+        )
     }
 }
 

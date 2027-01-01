@@ -12,14 +12,16 @@ enum Group {
     File,
     Edit,
     View,
+    Navigate,
     Git,
     Tools,
 }
 
-const GROUPS: [(Group, &str, &str); 5] = [
+const GROUPS: [(Group, &str, &str); 6] = [
     (Group::File, "menu.file", "f"),
     (Group::Edit, "menu.edit", "e"),
     (Group::View, "menu.view", "v"),
+    (Group::Navigate, "menu.navigate", "n"),
     (Group::Git, "git", "g"),
     (Group::Tools, "menu.tools", "t"),
 ];
@@ -47,6 +49,7 @@ enum MenuCommand {
     Edit(&'static str),
     Terminal,
     StatusBar,
+    Navigate(bool),
     Toolbars,
     LogPlacement,
 }
@@ -101,6 +104,8 @@ impl Entry {
             "bookmarks" => "icons/bookmarks.svg",
             "local.history" | "file.history" => "icons/history.svg",
             "menu.reload" => "icons/refresh.svg",
+            "nav.back" => "icons/arrowLeft.svg",
+            "nav.forward" => "icons/arrowRight.svg",
             _ => return None,
         })
     }
@@ -211,7 +216,7 @@ impl RootView {
                 entries.push(item("project.save", "", C::Save).enabled(self.editor_dirty()));
                 if group == Group::File {
                     entries.push(item("menu.reload", "", C::Reload).enabled(editable));
-                    entries.push(item("menu.close", "", C::Close).enabled(file_open));
+                    entries.push(item("menu.close", "", C::Close).enabled(self.can_close_editor(cx)));
                 } else {
                     for (group, key, _) in GROUPS {
                         let mut entry = item(key, "", C::Group(group));
@@ -255,6 +260,13 @@ impl RootView {
                 entries.push(item("menu.toolbar", "", C::Toolbars).checked(prefs.show_toolbars).divider());
                 entries.push(item("menu.status", "", C::StatusBar).checked(prefs.show_status_bar));
                 entries.push(item("log.editor", "", C::LogPlacement).checked(self.log_layout == LogLayout::EditorArea));
+            }
+            Group::Navigate => {
+                for (key, forward) in [("nav.back", false), ("nav.forward", true)] {
+                    entries
+                        .push(item(key, "", C::Navigate(forward)).enabled(self.surface.workspace() && self.navigation.available(forward)));
+                }
+                entries.push(visit(&("search", Surface::Search)).divider());
             }
             Group::Git => {
                 let available = self.git.session.is_some() && !self.git.remote_running && !self.git.recovery.active();
@@ -329,7 +341,8 @@ impl RootView {
             MenuCommand::Update => self.review_update(cx),
             MenuCommand::Push => self.review_push(cx),
             MenuCommand::Save => self.save_project_editor(window, cx),
-            MenuCommand::Close => self.close_project_file(window, cx),
+            MenuCommand::Close => self.close_active_editor(window, cx),
+            MenuCommand::Navigate(forward) => self.navigate_editor(forward, window, cx),
             MenuCommand::Reload => self.reload_project_editor(cx),
             MenuCommand::Exit => {
                 if !self.protect_editor(project_editor::Leave::Exit, cx) {
@@ -397,13 +410,17 @@ impl RootView {
                     window.prevent_default();
                     return;
                 }
-                if matches!(action, Some("project" | "commit" | "log" | "terminal")) && self.shell_shortcut(event, window, cx) {
+                if matches!(
+                    action,
+                    Some("project" | "commit" | "log" | "terminal" | "nav.back" | "nav.forward" | "menu.close")
+                ) && self.shell_shortcut(event, window, cx)
+                {
                     window.prevent_default();
                     return;
                 }
             }
         }
-        if mods.alt && !mods.secondary(cx) && !mods.shift && self.settings.preferences.menu_mnemonics {
+        if action.is_none() && mods.alt && !mods.secondary(cx) && !mods.shift && self.settings.preferences.menu_mnemonics {
             if let Some(&(group, _, _)) = GROUPS.iter().find(|(_, _, mnemonic)| *mnemonic == key) {
                 self.show_menu(group, window, cx);
                 cx.stop_propagation();

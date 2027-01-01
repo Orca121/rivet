@@ -23,7 +23,7 @@ pub(super) struct FileEditor {
     saving: bool,
     error: Option<String>,
     options: Options,
-    position: (u32, u32),
+    pub(super) position: (u32, u32),
     _cursor: Subscription,
     _subscription: Subscription,
 }
@@ -122,9 +122,9 @@ impl RootView {
 
     fn sync_file_editor(tab: &mut project::FileTab, options: Options, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if let Some(editor) = &mut tab.editor {
-            if let Some(line) = tab.jump.take() {
+            if let Some((line, column)) = tab.jump.take() {
                 editor.field.update(cx, |state, cx| {
-                    state.set_cursor_position(gpui::component::input::Position::new(line as u32, 0), window, cx)
+                    state.set_cursor_position(gpui::component::input::Position::new(line, column), window, cx)
                 });
             }
             if editor.options != options {
@@ -206,9 +206,9 @@ impl RootView {
                 }
             }
         });
-        if let Some(line) = tab.jump.take() {
+        if let Some((line, column)) = tab.jump.take() {
             field.update(cx, |state, cx| {
-                state.set_cursor_position(gpui::component::input::Position::new(line as u32, 0), window, cx)
+                state.set_cursor_position(gpui::component::input::Position::new(line, column), window, cx)
             });
         }
         let position = field.read(cx).cursor_position();

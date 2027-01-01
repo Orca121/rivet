@@ -319,7 +319,9 @@ mod tests {
         assert!(!panel.load_diff_page(true));
         assert!(panel.load_diff_page(false));
         assert_eq!(panel.diff.first_row, 2000);
-        panel.read_commit_diff(Some("b.txt"), true);
+        panel.read_commit_diff(Some("b.txt"), DiffStart::Row(3123));
+        assert_eq!(panel.diff.first_row, 2000);
+        panel.read_commit_diff(Some("b.txt"), DiffStart::Last);
         assert_eq!(panel.diff.first_row, 4000);
         assert_eq!(panel.diff.lines[0], DiffLine::Added("row 4000".into()));
         assert!(!panel.load_diff_page(true));

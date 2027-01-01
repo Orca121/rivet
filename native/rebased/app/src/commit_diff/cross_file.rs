@@ -6,6 +6,7 @@ use std::cell::{Cell, RefCell};
 pub(super) enum Arrival {
     First,
     Last,
+    Restore(usize, usize),
 }
 
 #[derive(Default)]
@@ -71,9 +72,28 @@ impl<'a> Files<'a> {
 }
 
 impl Viewer {
+    pub(crate) fn navigation_position(&self) -> (usize, usize) {
+        if let Some(Arrival::Restore(row, side)) = self.crossing.arrival.get() {
+            return (row, side);
+        }
+        (self.cursor.get(), self.side.get())
+    }
+
+    pub(crate) fn restore_position(&self, row: usize, side: usize) {
+        self.crossing.arrival.set(Some(Arrival::Restore(row, side)));
+    }
+
     pub(super) fn arrive(&self, data: &Layout) {
         let Some(arrival) = self.crossing.arrival.take() else { return };
         let target = match arrival {
+            Arrival::Restore(row, side) => {
+                if self.cursor.get() == row && self.side.get() == side {
+                    self.crossing.cancel();
+                    return;
+                }
+                self.side.set(side.min(usize::from(!data.format.options.unified)));
+                row.min(data.page.len().saturating_sub(1))
+            }
             Arrival::First => data.regions.first().map_or(0, |r| r.source),
             Arrival::Last => data.regions.last().map_or_else(|| data.page.len().saturating_sub(1), |r| r.source),
         };
@@ -182,7 +202,12 @@ impl RootView {
         match source {
             Source::Log => {
                 self.detail_selected = Some(path.to_owned());
-                self.git.read_commit_diff(Some(path), arrival == Some(Arrival::Last));
+                let start = if arrival == Some(Arrival::Last) {
+                    DiffStart::Last
+                } else {
+                    DiffStart::Row(0)
+                };
+                self.git.read_commit_diff(Some(path), start);
                 self.diff_view.crossing.arrival.set(arrival);
             }
             Source::Change(_) => {
@@ -237,6 +262,39 @@ mod tests {
         assert!(!crossing.confirm(true, "next.ini"));
         assert!(crossing.cancel());
         assert!(!crossing.cancel());
+    }
+
+    #[test]
+    fn m0_returning_to_the_same_open_diff_keeps_the_viewport_and_text_selection() {
+        let data = super::super::tests::sample("@@ -1,3 +1,3 @@\n a\n-b\n+B\n c\n", DiffOptions::default(), false);
+        let view = Viewer::with_layout(data);
+        let data = view.current().unwrap();
+        view.select_text(0, data.locate(0, 2), 1, None);
+        let before = view.selection.get().unwrap();
+        view.restore_position(before.head.source, 0);
+        view.arrive(&data);
+        assert_eq!(view.selection.get(), Some(before));
+        assert_eq!(view.navigation_position(), (before.head.source, 0));
+    }
+
+    #[test]
+    fn m0_restoring_a_diff_clamps_the_row_and_keeps_the_valid_side() {
+        let patch = "@@ -1,3 +1,3 @@\n a\n-b\n+B\n c\n";
+        let view = Viewer::default();
+        for unified in [false, true] {
+            let options = DiffOptions {
+                unified,
+                ..Default::default()
+            };
+            let data = super::super::tests::sample(patch, options, false);
+            view.restore_position(200, 1);
+            assert_eq!(view.navigation_position(), (200, 1));
+            view.arrive(&data);
+            assert_eq!(view.navigation_position(), (data.page.len() - 1, usize::from(!unified)));
+            view.restore_position(2, 0);
+            view.arrive(&data);
+            assert_eq!(view.navigation_position(), (2, 0));
+        }
     }
 
     #[test]

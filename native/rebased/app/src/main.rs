@@ -44,6 +44,7 @@ use log_selection::Rows;
 mod log_view;
 mod log_viewport;
 mod multi;
+mod navigation;
 use log_rows::LogTable;
 mod directory;
 mod log_reference;
@@ -86,6 +87,22 @@ use rebased_core::{
     CredentialSshFacts, DiffLine, FileRevision, GraphRow, IntelliJHistory, LocalHistory, LogQuery, MergeStatus, RepositorySession,
     Settings, ShelfEntry, StashEntry, StatusEntry, TagInfo, ThemeMode, VirtualLog, WriteMergeResult, DEFAULT_LOG_LINES,
 };
+
+enum DiffStart {
+    Row(usize),
+    Last,
+}
+
+impl DiffStart {
+    fn page(self, total: usize) -> usize {
+        let last = total.saturating_sub(1);
+        let row = match self {
+            Self::Row(row) => row.min(last),
+            Self::Last => last,
+        };
+        page_start_for(row, DIFF_ROW_PAGE)
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Surface {
@@ -614,6 +631,7 @@ impl Render for WorkspacePanel {
 struct RootView {
     surface: Surface,
     project: project::ProjectView,
+    navigation: navigation::History,
     new_entry: Option<project_new::Prompt>,
     list_prompt: Option<changes::ListPrompt>,
     patch_prompt: Option<changes::PatchPrompt>,
@@ -1902,7 +1920,7 @@ impl GitPanel {
         match session.commit_detail(&summary.oid) {
             Ok(detail) => {
                 self.detail = Some(detail);
-                self.read_commit_diff(None, false);
+                self.read_commit_diff(None, DiffStart::Row(0));
             }
             Err(error) => {
                 self.error = Some(format!("commit: {error}"));
@@ -1914,7 +1932,7 @@ impl GitPanel {
     }
 
     fn load_file_diff(&mut self, path: &str) {
-        self.read_commit_diff(Some(path), false);
+        self.read_commit_diff(Some(path), DiffStart::Row(0));
     }
 
     fn select_diff_parent(&mut self, index: usize) -> bool {
@@ -1928,7 +1946,7 @@ impl GitPanel {
             Ok(paths) => {
                 self.diff_parent = index;
                 detail.changed_paths = paths;
-                self.read_commit_diff(None, false);
+                self.read_commit_diff(None, DiffStart::Row(0));
                 true
             }
             Err(error) => {
@@ -1938,7 +1956,7 @@ impl GitPanel {
         }
     }
 
-    fn read_commit_diff(&mut self, path: Option<&str>, last_page: bool) {
+    fn read_commit_diff(&mut self, path: Option<&str>, start: DiffStart) {
         self.diff = Default::default();
         self.diff_page = None;
         let (Some(session), Some(detail)) = (self.selected.and_then(|i| self.log_session(i)), &self.detail) else {
@@ -1965,11 +1983,7 @@ impl GitPanel {
             Ok(text) => {
                 let total = paged_rows(&text, 0, 0).total_rows;
                 let (start, limit) = if total > LARGE_DIFF_ROWS {
-                    let start = if last_page {
-                        (total - 1) / DIFF_ROW_PAGE * DIFF_ROW_PAGE
-                    } else {
-                        0
-                    };
+                    let start = start.page(total);
                     self.diff_page = Some(DiffPageState {
                         old,
                         new,
@@ -2530,6 +2544,7 @@ impl RootView {
         let mut view = RootView {
             surface,
             project: project::ProjectView::default(),
+            navigation: navigation::History::default(),
             new_entry: None,
             list_prompt: None,
             patch_prompt: None,
@@ -3490,6 +3505,7 @@ impl RootView {
         self.console_tab = 1;
         self.cancel_indexing();
         self.project = project::ProjectView::default();
+        self.navigation = navigation::History::default();
         self.finder = search::Finder::default();
         self.status_read = None;
         self.git = git;
@@ -5141,6 +5157,7 @@ impl Render for RootView {
         self.sync_list_prompt(window, cx);
         self.sync_patch_prompt(window, cx);
         self.sync_project_editor(window, cx);
+        self.sync_navigation();
         self.sync_search(window, cx);
         self.sync_rebase_focus(window, cx);
         self.sync_welcome(window, cx);
@@ -5169,6 +5186,7 @@ impl Render for RootView {
                 }
                 cx.notify();
             }))
+            .capture_any_mouse_down(cx.listener(Self::navigation_mouse))
             .capture_key_down(cx.listener(|this, event, window, cx| {
                 if this.merge_prompt_key(event, window, cx) {
                     return;
