@@ -4,6 +4,7 @@ use std::cell::{Cell, OnceCell, RefCell};
 #[derive(Default)]
 pub(crate) struct Viewer {
     pub(super) find: RefCell<Option<find::Find>>,
+    pub(super) crossing: cross_file::Crossing,
     pub(super) toolbar_bottom: Cell<gpui::Pixels>,
     pub(super) overflow: Cell<bool>,
     pub(super) menu: RefCell<Option<gpui::Entity<gpui::component::menu::PopupMenu>>>,
@@ -189,14 +190,8 @@ impl Viewer {
         self.current()?.step(self.cursor.get(), forward)
     }
 
-    pub(super) fn navigate(&self, forward: bool) {
-        if let (Some(data), Some(next)) = (self.current(), self.step(forward)) {
-            self.clear_text();
-            self.reveal(&data, next, ScrollStrategy::Center);
-        }
-    }
-
     pub(super) fn select_change(&self, source: usize) {
+        self.crossing.cancel();
         self.cursor.set(source);
         self.visual.set(None);
     }
@@ -213,6 +208,7 @@ impl Viewer {
     }
 
     pub(super) fn clear_text(&self) {
+        self.crossing.cancel();
         self.selection.set(None);
         self.goal_column.set(None);
         self.reveal_caret.set(false);
@@ -319,6 +315,7 @@ impl Viewer {
                 now[other] = updated;
             }
         }
+        self.crossing.cancel();
         self.last.set(now);
         true
     }

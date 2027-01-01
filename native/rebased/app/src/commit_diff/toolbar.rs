@@ -1,4 +1,5 @@
 use super::*;
+use cross_file::Files;
 use gpui::component::{
     menu::{PopupMenu, PopupMenuItem as Item},
     popover::Popover,
@@ -14,7 +15,7 @@ enum Setting {
     Wrap,
     Whitespace,
     Guides,
-    Context(u8),
+    Context(Option<u8>),
     Ignore(DiffIgnore),
     Highlight(DiffHighlight),
     Unified(bool),
@@ -53,7 +54,7 @@ fn difference_count(n: usize, paged: bool) -> String {
 impl RootView {
     fn set_diff_option(&mut self, source: Source, setting: Setting, cx: &mut Context<Self>) {
         self.change_view_options(
-            "diff",
+            "diffBehavior",
             move |settings| {
                 let numbers = settings.preferences.line_numbers;
                 let opts = source.options(settings);
@@ -131,10 +132,10 @@ impl RootView {
             }
             let target = root.clone();
             let menu = menu.submenu(tr("diff.context"), window, cx, move |mut list, _, _| {
-                for count in [0, 1, 2, 3, 4, 5, 10, 20] {
+                for count in [0, 1, 2, 3, 4, 5, 8, 10, 20].into_iter().map(Some).chain([None]) {
                     let target = target.clone();
                     list = list.item(
-                        Item::new(count.to_string())
+                        Item::new(count.map_or_else(|| tr("diff.context.disable").to_owned(), |n| n.to_string()))
                             .checked(count == opts.context)
                             .on_click(move |_, _, cx| {
                                 let _ = target.update(cx, |this, cx| this.set_diff_option(source, Setting::Context(count), cx));
@@ -186,9 +187,14 @@ impl RootView {
                 list
             });
             let target = root.clone();
-            menu.separator().item(Item::new(tr("diff.colors")).on_click(move |_, _, cx| {
-                let _ = target.update(cx, |this, cx| this.open_settings("diff", cx));
-            }))
+            let settings = root.clone();
+            menu.separator()
+                .item(Item::new(tr("diff.colors")).on_click(move |_, _, cx| {
+                    let _ = target.update(cx, |this, cx| this.open_settings("diff", cx));
+                }))
+                .item(Item::new(tr("diff.behavior")).on_click(move |_, _, cx| {
+                    let _ = settings.update(cx, |this, cx| this.open_settings("diffBehavior", cx));
+                }))
         });
         let owner = cx.weak_entity();
         let weak = Rc::downgrade(view);
@@ -217,7 +223,7 @@ impl RootView {
         cx.notify();
     }
 
-    fn diff_file_names<'a>(&'a self, source: Source, current: Option<&str>) -> impl Iterator<Item = &'a str> + Clone + use<'a> {
+    pub(super) fn diff_file_names<'a>(&'a self, source: Source, current: Option<&str>) -> impl Iterator<Item = &'a str> + Clone + use<'a> {
         let (history, changes) = match source {
             Source::Log => (self.git.detail.as_ref().map_or(&[][..], |d| d.changed_paths.as_slice()), &[][..]),
             Source::Change(_) => (&[][..], current.map(|path| self.diff_files(path)).unwrap_or_default()),
@@ -228,26 +234,22 @@ impl RootView {
             .chain(changes.iter().map(|&i| self.git.status[i].path.as_str()))
     }
 
-    fn file_switcher(&self, doc: &Document, cx: &mut Context<Self>) -> (AnyElement, f32) {
+    fn file_switcher(&self, doc: &Document, files: &Files<'_>, cx: &mut Context<Self>) -> (AnyElement, f32) {
         let source = doc.source;
         let current = doc.path.as_deref().and_then(project::git_path);
-        let names = self.diff_file_names(source, current.as_deref());
-        let len = names.clone().count();
+        let len = files.len;
         if len == 0 {
             return (div().into_any_element(), 0.);
         }
-        let position = names.clone().position(|name| Some(name) == current.as_deref());
+        let position = files.position;
         let label = match position {
             _ if len == 1 => format!("1 {}", tr("file")),
             Some(i) => format!("{}/{len} {}", i + 1, tr("files")),
             None => format!("{len} {}", tr("files")),
         };
         let width = overflow::RULE + 2. * metrics::LOG_ROW + overflow::label_width(&label, cx);
-        let back = position
-            .and_then(|i| i.checked_sub(1))
-            .and_then(|i| names.clone().nth(i))
-            .map(str::to_owned);
-        let next = names.clone().nth(position.map_or(0, |i| i + 1)).map(str::to_owned);
+        let back = files.previous.map(str::to_owned);
+        let next = files.next.map(str::to_owned);
         let nav = |path: Option<String>, forward: bool| {
             let (key, icon) = if forward {
                 ("diff.file.next", "icons/arrowRight.svg")
@@ -256,7 +258,7 @@ impl RootView {
             };
             let Some(path) = path else { return disabled(icon) };
             ui::action(key, icon, self.shortcut_tip(key, key), false)
-                .on_click(cx.listener(move |this, _, window, cx| this.select_diff_file(source, &path, window, cx)))
+                .on_click(cx.listener(move |this, _, window, cx| this.switch_diff_file(source, &path, None, window, cx)))
                 .into_any_element()
         };
         let owner = cx.weak_entity();
@@ -274,7 +276,7 @@ impl RootView {
                         let path = name.to_owned();
                         let target = owner.clone();
                         menu = menu.item(Item::new(path.clone()).checked(position == Some(i)).on_click(move |_, window, cx| {
-                            let _ = target.update(cx, |this, cx| this.select_diff_file(source, &path, window, cx));
+                            let _ = target.update(cx, |this, cx| this.switch_diff_file(source, &path, None, window, cx));
                         }));
                     }
                     menu
@@ -301,7 +303,7 @@ impl RootView {
             Source::Change(self.project.active.right)
         };
         match action {
-            "diff.next" | "diff.previous" => self.move_difference(action == "diff.next", cx),
+            "diff.next" | "diff.previous" => self.move_difference(source, action == "diff.next", window, cx),
             "merge.focus" => view.focus_opposite(),
             "diff.toggle" => {
                 let tab = &self.project.active;
@@ -323,20 +325,8 @@ impl RootView {
                 self.diff_options(source, &view, open, window, cx);
             }
             "diff.file.previous" | "diff.file.next" => {
-                let file = self.current_diff_path(source);
-                let current = file.as_deref().and_then(project::git_path);
-                let selected = {
-                    let mut names = self.diff_file_names(source, current.as_deref());
-                    let index = names.clone().position(|p| Some(p) == current.as_deref());
-                    let next = if action == "diff.file.next" {
-                        Some(index.map_or(0, |i| i + 1))
-                    } else {
-                        index.and_then(|i| i.checked_sub(1))
-                    };
-                    next.and_then(|i| names.nth(i)).map(str::to_owned)
-                };
-                if let Some(path) = selected {
-                    self.select_diff_file(source, &path, window, cx);
+                if let Some(path) = self.diff_neighbors(source).adjacent(action == "diff.file.next").map(str::to_owned) {
+                    self.switch_diff_file(source, &path, None, window, cx);
                 }
             }
             "diff.edit" => {
@@ -361,22 +351,6 @@ impl RootView {
         }
         cx.notify();
         true
-    }
-
-    fn select_diff_file(&mut self, source: Source, path: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.activate_diff(source, window, cx);
-        match source {
-            Source::Log => {
-                self.detail_selected = Some(path.to_owned());
-                self.git.load_file_diff(path);
-            }
-            Source::Change(_) => {
-                if let Some(&i) = self.git.status_by_path.get(path) {
-                    self.open_neighbor_diff(i, window, cx);
-                }
-            }
-        }
-        cx.notify();
     }
 
     fn diff_modes(&self, doc: &Document, cx: &Context<Self>) -> impl IntoElement + use<> {
@@ -409,16 +383,16 @@ impl RootView {
         modes
     }
 
-    fn diff_primary(&self, doc: &Document, navigation: bool, edit_path: Option<&Path>, cx: &Context<Self>) -> gpui::Div {
+    fn diff_primary(&self, doc: &Document, files: &Files<'_>, navigation: bool, edit_path: Option<&Path>, cx: &Context<Self>) -> gpui::Div {
         let source = doc.source;
         let mut left = div().flex().flex_none().items_center();
         if navigation {
             for (forward, key, icon) in [(false, "diff.previous", "icons/up.svg"), (true, "diff.next", "icons/down.svg")] {
-                let view = doc.view.clone();
-                let nav = if view.step(forward).is_some() {
+                let nav = if self.can_step(doc, files, forward) {
                     ui::action(key, icon, self.shortcut_tip(key, key), false)
-                        .on_click(cx.listener(move |_, _, _, cx| {
-                            view.navigate(forward);
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.activate_diff(source, window, cx);
+                            this.move_difference(source, forward, window, cx);
                             cx.notify();
                         }))
                         .into_any_element()
@@ -452,7 +426,8 @@ impl RootView {
             .as_deref()
             .filter(|_| source != Source::Log || self.git.selected_root().is_none_or(|r| r.repo == self.git.repo_path));
         let paging = self.git.diff_page.as_ref().filter(|_| source == Source::Log);
-        let (files, files_width) = self.file_switcher(doc, cx);
+        let neighbors = self.diff_neighbors(source);
+        let (files, files_width) = self.file_switcher(doc, &neighbors, cx);
         let page_text = paging.map(|page| {
             format!(
                 "{}–{} / {}",
@@ -469,7 +444,7 @@ impl RootView {
             edit.is_some(),
             files_width + page_width + overflow::RULE + metrics::LOG_ROW,
         );
-        let mut left = self.diff_primary(doc, true, edit, cx).child(files);
+        let mut left = self.diff_primary(doc, &neighbors, true, edit, cx).child(files);
         if let Some((page, text)) = paging.zip(page_text) {
             left = left.child(separator()).child(text);
             for (forward, key, icon, enabled) in [
@@ -491,15 +466,19 @@ impl RootView {
                 left = left.child(item);
             }
         }
-        let (label, icon) = if opts.expand {
+        let (label, icon) = if opts.expand || opts.context.is_none() {
             ("diff.collapse", "icons/collapseAll.svg")
         } else {
             ("diff.expand", "icons/expandAll.svg")
         };
-        left = left.child(separator()).child(
+        let fold = if opts.context.is_some() {
             ui::action(label, icon, tr(label), false)
-                .on_click(cx.listener(move |this, _, _, cx| this.set_diff_option(source, Setting::Expand, cx))),
-        );
+                .on_click(cx.listener(move |this, _, _, cx| this.set_diff_option(source, Setting::Expand, cx)))
+                .into_any_element()
+        } else {
+            disabled(icon)
+        };
+        left = left.child(separator()).child(fold);
         let total = doc.layout.changes.len();
         let shown = doc.layout.regions.len();
         let mut count = if opts.highlight == DiffHighlight::Off {
@@ -534,7 +513,7 @@ impl RootView {
                     .when(!fit.gear, |row| row.child(self.diff_gear(doc, cx)));
                 expanded = Some(overflow::popup(&doc.view, row, cx));
             }
-            self.diff_primary(doc, fit.navigation, edit.filter(|_| fit.edit), cx)
+            self.diff_primary(doc, &neighbors, fit.navigation, edit.filter(|_| fit.edit), cx)
                 .child(overflow::trigger(&doc.view, cx))
         } else {
             left

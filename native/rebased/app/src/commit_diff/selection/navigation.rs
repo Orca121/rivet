@@ -237,7 +237,7 @@ mod tests {
             paged_rows(patch, 0, 100).into(),
             Format {
                 options: DiffOptions {
-                    context: 0,
+                    context: Some(0),
                     expand: false,
                     ..Default::default()
                 },

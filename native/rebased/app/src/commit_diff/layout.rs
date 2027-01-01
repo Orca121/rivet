@@ -147,12 +147,12 @@ impl Layout {
                 {
                     i += 1;
                 }
-                let context = format.options.context as usize;
+                let context = usize::from(format.options.context.unwrap_or_default());
                 let before = start > 0 && layout.page.coordinates[start - 1] != (None, None);
                 let after = i < layout.page.len() && layout.page.coordinates[i] != (None, None);
                 let first = start + if before { context } else { 0 };
                 let end = i.saturating_sub(if after { context } else { 0 });
-                let fold = !format.options.expand && end > first + 1 && !opened.contains(&first);
+                let fold = format.options.context.is_some() && !format.options.expand && end > first + 1 && !opened.contains(&first);
                 for row in start..i {
                     if fold && (first..end).contains(&row) {
                         if row == first {

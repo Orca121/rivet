@@ -808,8 +808,9 @@ impl RootView {
                     });
                 }
             });
+        let hint = doc.view.crossing_hint();
         if doc.layout.format.options.unified {
-            return body.child(a).into_any_element();
+            return body.child(a).children(hint).into_any_element();
         }
         let b = self.diff_column(&doc, 1, cx);
         let source = doc.source;
@@ -854,7 +855,8 @@ impl RootView {
             .child(div().flex_none().h_full().w(gpui::relative(ratio)).pr(px(DIVIDER / 2.)).child(a))
             .child(div().flex_1().min_w_0().h_full().pl(px(DIVIDER / 2.)).child(b))
             .child(bridge)
-            .child(splitter);
+            .child(splitter)
+            .children(hint);
         body.into_any_element()
     }
 }

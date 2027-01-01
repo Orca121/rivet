@@ -1,6 +1,7 @@
 //! Settings dialog with a draft, searchable tree, navigation history and live appearance.
 mod build;
 mod bundles;
+mod diff;
 mod fields;
 pub(crate) mod git;
 mod inspections;
@@ -148,7 +149,7 @@ const GROUPS: &[(&str, &[&str])] = &[
         ],
     ),
     ("languages", &["templateLanguages"]),
-    ("tools", &["terminal"]),
+    ("tools", &["diffBehavior", "terminal"]),
 ];
 fn children(page: &str) -> &'static [&'static str] {
     GROUPS.iter().find(|(k, _)| *k == page).map_or(&[], |(_, v)| *v)
@@ -210,6 +211,7 @@ fn matches_query(key: &'static str, query: &str) -> bool {
         "templates" => tr("searchTemplates"),
         "encodings" => tr("searchEncoding"),
         "issue" => tr("searchIssue"),
+        "diffBehavior" => tr("searchDiffBehavior"),
         "terminal" => tr("searchTerminal"),
         "confirmation" => tr("searchConfirm"),
         "notifications" => tr("searchNotices"),
@@ -259,6 +261,7 @@ pub(super) struct Dialog {
     attributes: scheme::State,
     shortcuts: keymap::State,
     git_test: git::Validation,
+    diff_context: Option<diff::ContextSlider>,
     directory: Option<locations::Editor>,
     pub(super) fields: BTreeMap<&'static str, Search>,
     pub(super) issue_delay: Option<Search>,
@@ -298,6 +301,7 @@ impl Dialog {
             attributes: Default::default(),
             shortcuts: Default::default(),
             git_test: Default::default(),
+            diff_context: None,
             directory: None,
             fields: BTreeMap::new(),
             issue_delay: None,
@@ -628,6 +632,7 @@ impl RootView {
             d.shortcuts.sync(window, cx);
         }
         d.sync_fields(window, cx);
+        d.sync_diff_context(self.surface == Surface::CommitDiff, cx);
         if d.page == "plugins" && d.plugin_search.is_none() {
             let state = cx.new(|cx| InputState::new(window, cx).placeholder(tr("findPlugin")));
             let sub = cx.subscribe(&state, |_, _, _: &InputEvent, cx| cx.notify());
@@ -1891,6 +1896,7 @@ impl Dialog {
             "plugins" => self.plugins_page(body, cx),
             "required" => self.requirements_page(body, root, cx),
             "paths" | "trusted" => self.locations_page(body, cx),
+            "diffBehavior" => self.diff_behavior(body, cx),
             "terminal" => {
                 #[cfg(windows)]
                 {

@@ -1,4 +1,5 @@
 mod comparison;
+mod cross_file;
 mod edge;
 mod find;
 mod layout;
@@ -92,13 +93,6 @@ impl RootView {
         cx.notify();
     }
 
-    pub(super) fn move_difference(&mut self, forward: bool, cx: &mut Context<Self>) {
-        if let Some(view) = self.active_diff() {
-            view.navigate(forward);
-            cx.notify();
-        }
-    }
-
     pub(super) fn scroll_diff(&mut self, delta: isize, cx: &mut Context<Self>) {
         let Some(view) = self.active_diff() else { return };
         if !view.move_row(delta) && self.surface == Surface::CommitDiff {
@@ -137,6 +131,7 @@ impl RootView {
 
     pub(super) fn commit_diff_panel(&self, cx: &mut Context<Self>) -> AnyElement {
         let layout = self.commit_layout(cx);
+        self.diff_view.arrive(&layout);
         let path = self.current_diff_path(Source::Log);
         let mut left = String::new();
         let mut right = String::new();
@@ -172,6 +167,10 @@ impl RootView {
         let layout = tab
             .diff_view
             .model(diff.page.clone(), p.change_diff, p.align_changes, p.tab_size as usize, cx);
+        let updating = tab.diff_updating(self.git.status_revision);
+        if !updating {
+            tab.diff_view.arrive(&layout);
+        }
         let left = diff
             .base
             .as_ref()
@@ -181,7 +180,7 @@ impl RootView {
             Document {
                 source: Source::Change(tab.right),
                 worktree: Some(diff),
-                updating: tab.diff_revision != self.git.status_revision,
+                updating,
                 toggle_tip: self.shortcut_tip("diff.toggle", "diff.toggle"),
                 view: tab.diff_view.clone(),
                 layout,
@@ -228,6 +227,9 @@ impl RootView {
 
     fn diff_panel(&self, doc: Document, cx: &mut Context<Self>) -> AnyElement {
         let source = doc.source;
+        if self.active_diff().is_none_or(|active| !Rc::ptr_eq(active, &doc.view)) || !self.settings.preferences.diff_next_file {
+            doc.view.crossing.cancel();
+        }
         let toolbar = self.diff_toolbar(&doc, cx);
         let find = self.diff_find_bar(&doc, cx);
         let anchor = doc.view.clone();
@@ -314,6 +316,12 @@ mod tests {
         assert_eq!(panel.diff.lines[0], DiffLine::Added("row 2000".into()));
         assert!(panel.load_diff_page(true));
         assert_eq!(panel.diff.len(), 501);
+        assert!(!panel.load_diff_page(true));
+        assert!(panel.load_diff_page(false));
+        assert_eq!(panel.diff.first_row, 2000);
+        panel.read_commit_diff(Some("b.txt"), true);
+        assert_eq!(panel.diff.first_row, 4000);
+        assert_eq!(panel.diff.lines[0], DiffLine::Added("row 4000".into()));
         assert!(!panel.load_diff_page(true));
         assert!(panel.load_diff_page(false));
         assert_eq!(panel.diff.first_row, 2000);
@@ -501,10 +509,33 @@ mod tests {
     }
 
     #[test]
+    fn m0_no_context_and_disabled_folding_have_different_rows() {
+        let patch = "@@ -1,6 +1,6 @@\n-a\n+A\n b\n c\n d\n e\n-f\n+F\n";
+        for (context, expected) in [(None, None), (Some(0), Some(4)), (Some(1), Some(2)), (Some(4), None)] {
+            let data = sample(
+                patch,
+                DiffOptions {
+                    context,
+                    expand: false,
+                    ..Default::default()
+                },
+                false,
+            );
+            for side in &data.lines {
+                let folded = side.iter().find_map(|line| match line.content {
+                    Content::Fold(n) => Some(n),
+                    _ => None,
+                });
+                assert_eq!(folded, expected);
+            }
+        }
+    }
+
+    #[test]
     fn folding_wraps_and_unicode_keep_the_original_line_numbers() {
         let patch = "@@ -1,8 +1,8 @@\n-主题 dark\n+主题 light\n one\n two\n three\n four\n five\n six\n-a\n+b\n";
         let opts = DiffOptions {
-            context: 1,
+            context: Some(1),
             expand: false,
             wrap: true,
             ..Default::default()

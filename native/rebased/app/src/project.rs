@@ -57,6 +57,10 @@ pub(super) struct FileTab {
 }
 
 impl FileTab {
+    pub(super) fn diff_updating(&self, status_revision: u64) -> bool {
+        self.read.is_some() || self.diff_revision != status_revision
+    }
+
     pub(super) fn reader_size(&self) -> Option<(usize, usize)> {
         let Some(Ok(Preview::Text { file, truncated: false })) = &self.content else {
             return None;

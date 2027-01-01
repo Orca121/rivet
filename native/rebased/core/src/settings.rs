@@ -406,7 +406,7 @@ pub struct DiffOptions {
     pub unified: bool,
     pub sync: bool,
     pub expand: bool,
-    pub context: u8,
+    pub context: Option<u8>,
     pub numbers: Option<bool>,
     pub whitespace: bool,
     pub wrap: bool,
@@ -421,7 +421,7 @@ impl Default for DiffOptions {
             unified: false,
             sync: true,
             expand: true,
-            context: 4,
+            context: Some(4),
             numbers: None,
             whitespace: false,
             wrap: false,
@@ -455,9 +455,11 @@ impl DiffOptions {
                 return;
             }
             "context" => {
-                if let Ok(lines @ 0..=100) = value.parse() {
-                    self.context = lines;
-                }
+                self.context = match value.parse::<i16>() {
+                    Ok(-1) => None,
+                    Ok(lines @ 0..=100) => Some(lines as u8),
+                    _ => self.context,
+                };
                 return;
             }
             _ => return,
@@ -480,7 +482,7 @@ impl DiffOptions {
         if let Some(numbers) = self.numbers {
             let _ = writeln!(text, "{place}_numbers={numbers}");
         }
-        let _ = writeln!(text, "{place}_context={}", self.context);
+        let _ = writeln!(text, "{place}_context={}", self.context.map_or(-1, i16::from));
         let _ = writeln!(text, "{place}_ignore={}", self.ignore.name());
         if self.highlight != DiffHighlight::Off {
             let _ = writeln!(text, "{place}_highlight={}", self.highlight.name());
@@ -536,6 +538,7 @@ pub struct Preferences {
     pub change_diff: DiffOptions,
     pub log_diff: DiffOptions,
     pub align_changes: bool,
+    pub diff_next_file: bool,
     pub ligatures: bool,
     pub monospaced: bool,
     pub soft_wrap: bool,
@@ -681,6 +684,7 @@ impl Default for Preferences {
             change_diff: DiffOptions::default(),
             log_diff: DiffOptions::default(),
             align_changes: false,
+            diff_next_file: true,
             ligatures: false,
             monospaced: false,
             soft_wrap: false,
@@ -896,6 +900,7 @@ impl Preferences {
             "show_hidden" => self.show_hidden = value.parse().unwrap_or(self.show_hidden),
             "line_numbers" => self.line_numbers = value.parse().unwrap_or(self.line_numbers),
             "align_changes" => self.align_changes = value.parse().unwrap_or(self.align_changes),
+            "diff_next_file" => self.diff_next_file = value.parse().unwrap_or(self.diff_next_file),
             _ if key.starts_with("change_diff_") => self.change_diff.parse_field(&key["change_diff_".len()..], value),
             _ if key.starts_with("log_diff_") => self.log_diff.parse_field(&key["log_diff_".len()..], value),
             "ligatures" => self.ligatures = value.parse().unwrap_or(self.ligatures),
@@ -1165,6 +1170,7 @@ impl Preferences {
         self.change_diff.render("change_diff", text);
         self.log_diff.render("log_diff", text);
         let _ = writeln!(text, "align_changes={}", self.align_changes);
+        let _ = writeln!(text, "diff_next_file={}", self.diff_next_file);
         let _ = writeln!(text, "ligatures={}", self.ligatures);
         let _ = writeln!(text, "monospaced={}", self.monospaced);
         let _ = writeln!(text, "soft_wrap={}", self.soft_wrap);
@@ -1675,6 +1681,19 @@ mod tests {
     }
 
     #[test]
+    fn diff_file_navigation_defaults_on_and_round_trips() {
+        for raw in ["", "diff_next_file=unknown\n"] {
+            assert!(Settings::parse(raw).preferences.diff_next_file);
+        }
+        let settings = Settings::parse("diff_next_file=false\nchange_diff_context=-1\nlog_diff_context=-2\n");
+        assert_eq!(settings.preferences.change_diff.context, None);
+        assert_eq!(settings.preferences.log_diff.context, Some(4));
+        assert_eq!(Settings::parse(&settings.render()), settings);
+        assert!(!settings.preferences.diff_next_file);
+        assert!(!Settings::parse(&settings.render()).preferences.diff_next_file);
+    }
+
+    #[test]
     fn diff_settings_keep_log_and_changes_independent() {
         let settings = Settings::parse(concat!(
             "change_diff_unified=true\nchange_diff_sync=false\nchange_diff_context=0\n",
@@ -1685,7 +1704,7 @@ mod tests {
         assert!(p.change_diff.unified && p.change_diff.expand && !p.change_diff.sync);
         assert!(!p.log_diff.unified && !p.log_diff.expand && p.log_diff.sync);
         assert_eq!((p.change_diff.numbers, p.log_diff.numbers), (None, Some(false)));
-        assert_eq!((p.change_diff.context, p.log_diff.context), (0, 4));
+        assert_eq!((p.change_diff.context, p.log_diff.context), (Some(0), Some(4)));
         assert!(p.log_diff.whitespace && p.log_diff.wrap && p.log_diff.guides && p.align_changes);
         assert_eq!(Settings::parse(&settings.render()), settings);
     }

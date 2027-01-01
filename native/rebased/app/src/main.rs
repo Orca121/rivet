@@ -1902,7 +1902,7 @@ impl GitPanel {
         match session.commit_detail(&summary.oid) {
             Ok(detail) => {
                 self.detail = Some(detail);
-                self.read_commit_diff(None);
+                self.read_commit_diff(None, false);
             }
             Err(error) => {
                 self.error = Some(format!("commit: {error}"));
@@ -1914,7 +1914,7 @@ impl GitPanel {
     }
 
     fn load_file_diff(&mut self, path: &str) {
-        self.read_commit_diff(Some(path));
+        self.read_commit_diff(Some(path), false);
     }
 
     fn select_diff_parent(&mut self, index: usize) -> bool {
@@ -1928,7 +1928,7 @@ impl GitPanel {
             Ok(paths) => {
                 self.diff_parent = index;
                 detail.changed_paths = paths;
-                self.read_commit_diff(None);
+                self.read_commit_diff(None, false);
                 true
             }
             Err(error) => {
@@ -1938,7 +1938,7 @@ impl GitPanel {
         }
     }
 
-    fn read_commit_diff(&mut self, path: Option<&str>) {
+    fn read_commit_diff(&mut self, path: Option<&str>, last_page: bool) {
         self.diff = Default::default();
         self.diff_page = None;
         let (Some(session), Some(detail)) = (self.selected.and_then(|i| self.log_session(i)), &self.detail) else {
@@ -1964,19 +1964,24 @@ impl GitPanel {
         match patch {
             Ok(text) => {
                 let total = paged_rows(&text, 0, 0).total_rows;
-                let limit = if total > LARGE_DIFF_ROWS {
+                let (start, limit) = if total > LARGE_DIFF_ROWS {
+                    let start = if last_page {
+                        (total - 1) / DIFF_ROW_PAGE * DIFF_ROW_PAGE
+                    } else {
+                        0
+                    };
                     self.diff_page = Some(DiffPageState {
                         old,
                         new,
                         path: path.map(str::to_owned),
-                        first_row: 0,
+                        first_row: start,
                         total_rows: total,
                     });
-                    DIFF_ROW_PAGE
+                    (start, DIFF_ROW_PAGE)
                 } else {
-                    total
+                    (0, total)
                 };
-                self.diff = paged_rows(&text, 0, limit).into();
+                self.diff = paged_rows(&text, start, limit).into();
             }
             Err(error) => self.error = Some(format!("diff: {error}")),
         }

@@ -305,6 +305,13 @@ impl RootView {
         let mods = event.keystroke.modifiers;
         let key = event.keystroke.key.as_str();
         let action = self.shortcut_action(event, cx);
+        if !matches!(action, Some("diff.next" | "diff.previous")) && view.crossing.cancel() {
+            cx.notify();
+            if key == "escape" {
+                cx.stop_propagation();
+                return true;
+            }
+        }
         match (mods.secondary(cx), mods.alt, mods.shift, key) {
             (false, false, false, "escape") if visible => view.close_find(window, cx),
             (false, true, false, "f3") => view.open_find(window, cx),
