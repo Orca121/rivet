@@ -1,3 +1,4 @@
+mod gutter;
 mod leave;
 use super::*;
 use gpui::component::input::{Editor, EditorState, GutterStyle, InputEvent, TextDecoration, TextDecorationCollection};
@@ -30,6 +31,8 @@ pub(super) struct ConflictEditor {
     rebasing: bool,
     left: Entity<EditorState>,
     result: Entity<EditorState>,
+    initial: gpui::SharedString,
+    gutter: gutter::Gutter,
     right: Entity<EditorState>,
     current: usize,
     blocks: Vec<Range<usize>>,
@@ -42,14 +45,6 @@ pub(super) struct ConflictEditor {
 }
 
 impl ConflictEditor {
-    fn initial_text(&self) -> std::borrow::Cow<'_, str> {
-        if self.rebasing {
-            self.file.rebase_preview().into()
-        } else {
-            self.file.original().into()
-        }
-    }
-
     fn cycle_pane(&self, window: &mut Window, cx: &mut App) {
         let target = if self.result.read(cx).focus_handle(cx).is_focused(window) {
             &self.right
@@ -200,6 +195,9 @@ impl RootView {
                 return;
             }
             editor.highlight(false, window, cx);
+            editor
+                .gutter
+                .sync(&editor.initial, &editor.result, self.settings.preferences.merge_gutter, cx);
             return;
         }
         let Some(path) = self.git.merge_path.take() else { return };
@@ -220,10 +218,12 @@ impl RootView {
         } else {
             field(file.original())
         };
+        let initial = result.read(cx).value();
         let changes = cx.subscribe(&result, |this, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 if let Some(editor) = &mut this.conflict_editor {
                     editor.highlighted = None;
+                    editor.gutter.invalidate();
                 }
                 cx.notify();
             }
@@ -245,6 +245,8 @@ impl RootView {
             marks,
             file,
             rebasing,
+            initial,
+            gutter: gutter::Gutter::default(),
             left,
             result,
             right,
@@ -257,6 +259,9 @@ impl RootView {
             _cursor: cursor,
         };
         editor.highlight(true, window, cx);
+        editor
+            .gutter
+            .sync(&editor.initial, &editor.result, self.settings.preferences.merge_gutter, cx);
         let result = editor.result.entity_id();
         self.conflict_editor = Some(editor);
         cx.on_next_frame(window, move |this, window, cx| {
@@ -298,7 +303,7 @@ impl RootView {
         let Some(editor) = &mut self.conflict_editor else { return };
         let value = match right {
             Some(side) => ConflictFile::choose(&editor.result.read(cx).value(), editor.current, side),
-            None => Some(editor.initial_text().into_owned()),
+            None => Some(editor.initial.to_string()),
         };
         if let Some(value) = value {
             if right.is_none() {
@@ -309,6 +314,7 @@ impl RootView {
                 state.focus(window, cx);
             });
             editor.highlight(true, window, cx);
+            editor.gutter.invalidate();
             self.git.merge_result_note = None;
         } else {
             self.git.merge_result_note = Some(tr("merge.invalid").into());

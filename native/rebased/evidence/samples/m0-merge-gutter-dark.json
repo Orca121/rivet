@@ -1,0 +1,145 @@
+{
+  "theme": "dark",
+  "dpi": 192,
+  "client": [
+    2880,
+    1704
+  ],
+  "head": "35f1ea6cf013e0e03efe521e2a40a216cd352e6a",
+  "git": "git version 2.56.1.windows.1",
+  "binary": "3213593c148e6890b41b602b40203ad7ceaa50028b5f496a53975793feb968f4",
+  "original_sha256": "dc2ce66d09ee7394fa50de4119ea2237473b1a672249d47b574bf11e04e9f335",
+  "result": "[layout]!\nview = editor\nzoom = 100\ncolumn_0 = visible\ncolumn_1 = visible\ncolumn_2 = visible\ncolumn_3 = visible\ncolumn_4 = visible\ncolumn_5 = visible\ncolumn_6 = visible\ncolumn_7 = visible\ncolumn_8 = visible\ncolumn_9 = visible\ncolumn_10 = visible\ncolumn_11 = visible\ncolumn_12 = visible\ncolumn_13 = visible\ncolumn_14 = visible\ncolumn_15 = visible\ncolumn_16 = visible\ncolumn_17 = visible\ncolumn_18 = visible\ncolumn_19 = visible\ncolumn_20 = visible\ncolumn_21 = visible\ncolumn_22 = visible\ncolumn_23 = visible\ncolumn_24 = visible\ncolumn_25 = visible\ncolumn_26 = visible\ncolumn_27 = visible\ncolumn_28 = visible\ncolumn_29 = visible\ncolumn_30 = visible\ncolumn_31 = visible\ncolumn_32 = visible\ncolumn_33 = visible\ncolumn_34 = visible\ncolumn_35 = visible\ncolumn_36 = visible\ncolumn_37 = visible\ncolumn_38 = visible\ncolumn_39 = visible\ncolumn_40 = visible\ncolumn_41 = visible\ncolumn_42 = visible\ncolumn_43 = visible\ncolumn_44 = visible\ncolumn_45 = visible\ncolumn_46 = visible\ncolumn_47 = visible\ncolumn_48 = visible\ncolumn_49 = visible\ncolumn_50 = visible\ncolumn_51 = visible\n[history]\npanel = dock\n",
+  "cancel_preserved_stages": true,
+  "head_unchanged": true,
+  "screenshots": {
+    "applied.png": "0dfb658f487cdc0a3efdfd4a88714fd16d3a19542ad0fcb6e5c9f2743f08aca8",
+    "cancelled.png": "dd0acd603eb9a63036d7372bcbe68b3ab714d7fdb2ff55774caf8c4671e5f2fc",
+    "clean-cancel.png": "dd0acd603eb9a63036d7372bcbe68b3ab714d7fdb2ff55774caf8c4671e5f2fc",
+    "clean.png": "16d1b359c5e79d4bccc5f77aaec9789a21b17064cd259d8b881ceedb12f501e2",
+    "conflict.png": "16d1b359c5e79d4bccc5f77aaec9789a21b17064cd259d8b881ceedb12f501e2",
+    "discard-focused.png": "ee83c47217b8c0003924d38a5a1ead3c7c81177b918be125a27545402eacb041",
+    "discard.png": "4a98cbec5c85fe8fbcbabe552e8b130d947edeef191781bfa325efa9c14b4b23",
+    "exit.png": "6f1aca0a7478875a9e0a5c9fca24a6ad82a3f896ffea604836a56bbaf47c0980",
+    "focus-back.png": "85506635bc2a665aca4f31eb36ac6426d713a4778b343119576e7941efa8e4f0",
+    "focus-left.png": "1f8e0927b86d9814fa9b1f77d185ba2298abb0ff2191f32889b3996311aae3c5",
+    "focus-result.png": "16d1b359c5e79d4bccc5f77aaec9789a21b17064cd259d8b881ceedb12f501e2",
+    "focus-right.png": "48884acad561f6b995c16a803b53e1874d8594ba6cd2ffbdce7a3d56386c8de4",
+    "keep-focused.png": "4a98cbec5c85fe8fbcbabe552e8b130d947edeef191781bfa325efa9c14b4b23",
+    "kept-after-exit.png": "3b60becb62cbf4655a4bb97b7368ee0ab28bedd457529a2bf9d86292c4680f1d",
+    "kept-after-switch.png": "096dfab567e2aefe1478f61da203117517f16e0d83a5123486382f53b054e6fb",
+    "kept.png": "096dfab567e2aefe1478f61da203117517f16e0d83a5123486382f53b054e6fb",
+    "left.png": "463b822443a1632d35785ae10cff631713327b7ae7009b812be8bba9e0a4a543",
+    "manual.png": "432a15dead0793ed1957f4c2d753c43340be6cb7a9db32e91db37508a3d3681a",
+    "navigate.png": "33c793c3901f7d1a48d723292b9baf02f99d70098b564838d3d5d9a5636d1eca",
+    "previous.png": "29d3c9af27f9eb6af0f57a4b81b36a1e960fb39643552ed31c74c40b9189f857",
+    "redo-menu.png": "9a025a5315ad59b0150ed2ddcb7a17b3535c2462135b0d87d32398c16c388f1f",
+    "redo.png": "01b7daf9a4798ff3aef7f9451b61062ee38807362910a78b191d99d8c9e0d48b",
+    "reopened.png": "94e8ad3707f8e5a87948ada285109312fa83fecca89616f75d2b28428164e0ca",
+    "restore.png": "dda66ca9822fc75a8303b107477da18d9bbb33223822ded61f2b1ec225969494",
+    "right.png": "f386adce584ee1ab49e22d973ad4ccea2424f37413523f2aa72a5b7d18e3d090",
+    "second-left.png": "8b1a9e63dd173bb7f3bf41072da9e6f744a888b8fa69ad5bd89849d0eef14b67",
+    "second.png": "32d43daca558412223c4ee1f0e7b0968f07043ad8d39e1f3cb5686b0b619fe95",
+    "undo-menu.png": "c2535a69f038ccc493654bcddafc42b79ec0540b83ddc3fdca157bd7ff7357df",
+    "undo.png": "ff68983fd545bc6b7da756a3e59f94c34829c3dd2fff660ec7dff95fcbab97b2",
+    "workspace.png": "dd0acd603eb9a63036d7372bcbe68b3ab714d7fdb2ff55774caf8c4671e5f2fc"
+  },
+  "merge_gutter": true,
+  "pane_highlights": {
+    "clean": [
+      21.0,
+      147.0,
+      21.0
+    ],
+    "conflict": [
+      21.0,
+      147.0,
+      21.0
+    ],
+    "second": [
+      21.0,
+      147.0,
+      21.0
+    ],
+    "previous": [
+      21.0,
+      147.0,
+      21.0
+    ],
+    "left": [
+      21.0,
+      147.0,
+      21.0
+    ],
+    "undo": [
+      21.0,
+      147.0,
+      21.0
+    ],
+    "redo": [
+      21.0,
+      147.0,
+      21.0
+    ],
+    "kept": [
+      21.0,
+      147.0,
+      21.0
+    ],
+    "kept-after-switch": [
+      21.0,
+      147.0,
+      21.0
+    ],
+    "reopened": [
+      21.0,
+      147.0,
+      21.0
+    ],
+    "manual": [
+      21.0,
+      147.0,
+      21.0
+    ],
+    "second-left": [
+      21.0,
+      147.0,
+      21.0
+    ]
+  },
+  "confirmations": [
+    "restore",
+    "navigate",
+    "discard",
+    "exit"
+  ],
+  "pane_focus": [
+    "result",
+    "right",
+    "left",
+    "result",
+    "result"
+  ],
+  "marker_pixels": {
+    "reopened": [
+      0,
+      0,
+      0
+    ],
+    "manual": [
+      0,
+      252,
+      0
+    ]
+  },
+  "keyboard": true,
+  "manual_edit_preserved": true,
+  "shortcuts": [
+    "shortcut=diff.previous=F6",
+    "shortcut=merge.left=F8",
+    "shortcut=merge.right=F9",
+    "shortcut=merge.focus=F11"
+  ],
+  "resolved_second_first": true,
+  "worktree_and_index_match_selection": true
+}

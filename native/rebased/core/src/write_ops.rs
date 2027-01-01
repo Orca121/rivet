@@ -1856,9 +1856,24 @@ mod tests {
             .any(|entry| entry.path == name && entry.is_unmerged()));
         let file = ConflictFile::open(repo.path(), name).unwrap();
         assert_eq!(file.sides(), &["local\n", "feature\n"]);
+        let plan = file.merge_plan(false).unwrap();
+        assert_eq!(plan.base(), "base\n");
+        assert_eq!(plan.changes().len(), 1);
+        let (left, state) = plan
+            .apply(
+                &plan.initial(),
+                plan.base(),
+                crate::merge::Action::Accept(0, crate::merge::Side::Left),
+            )
+            .unwrap();
+        assert_eq!(left, "local\n");
+        assert!(state.complete());
+        assert_eq!(fs::read_to_string(&path).unwrap(), file.original());
+        assert_eq!(conflicted_paths(repo.path()).unwrap(), [name]);
         assert!(file.apply(file.original()).is_err());
         fs::write(&path, "external edit").unwrap();
         assert!(file.apply("stale").is_err());
+        assert!(ConflictFile::open(repo.path(), name).unwrap().merge_plan(false).is_none());
         assert_eq!(fs::read_to_string(&path).unwrap(), "external edit");
         fs::write(&path, b"binary\0data").unwrap();
         assert!(ConflictFile::open(repo.path(), name).is_err());

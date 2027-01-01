@@ -29,7 +29,7 @@ impl RootView {
         if editor.confirmation.is_some() {
             return true;
         }
-        if editor.result.read(cx).value().as_ref() == editor.initial_text().as_ref() {
+        if editor.result.read(cx).value().as_ref() == editor.initial.as_ref() {
             return false;
         }
         editor.confirmation = Some(Confirmation {

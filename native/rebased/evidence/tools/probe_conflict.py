@@ -44,12 +44,28 @@ def measure_panes(path, dpi):
     return pitches
 
 
-def exercise(exe, out, theme, root, typography=False, multiple=False, keyboard=False):
+def count_gutter(path, dpi, color):
+    with Image.open(path) as frame:
+        width = round(14 * dpi / 96)
+        rail = round(43 * dpi / 96)
+        y = round(114 * dpi / 96)
+        height = frame.height - round(100 * dpi / 96)
+        counts = []
+        for pane in range(3):
+            start = round(rail + (frame.width - 2 * rail) * pane / 3)
+            band = frame.crop((start, y, start + width, height)).convert("RGB")
+            counts.append(sum(n for n, rgb in band.getcolors(band.width * band.height) if rgb == color))
+        return counts
+
+
+def exercise(exe, out, theme, root, typography=False, multiple=False, keyboard=False, gutter=True):
     multiple = multiple or keyboard
     repo = root / "merge-review"
     repo.mkdir()
     config = root / "settings.txt"
     settings = f"theme={theme}\nenable_indexing=false\n"
+    if not gutter:
+        settings += "merge_gutter=false\n"
     if typography:
         settings += "editor_font=JetBrains Mono\neditor_size=18\nline_spacing=15\n"
     if keyboard:
@@ -126,6 +142,16 @@ def exercise(exe, out, theme, root, typography=False, multiple=False, keyboard=F
                     if attempt == 2 or (isinstance(error, RuntimeError) and str(error) != "Invalid capture"):
                         raise
                     time.sleep(0.5)
+
+        def check_marks(label, visible):
+            palette = Path(__file__).resolve().parents[2] / "app/assets/appearance.json"
+            scheme = "Light" if theme == "light" else "Dark"
+            colors = json.loads(palette.read_text(encoding="utf-8"))["schemes"][scheme]
+            color = tuple(bytes.fromhex(colors["MODIFIED_LINES_COLOR"]))
+            counts = count_gutter(out / (label + ".png"), dpi, color)
+            if counts[0] or counts[2] or (counts[1] >= 20 * (dpi / 96)**2) != (gutter and visible):
+                raise RuntimeError(f"Unexpected {color} marker coverage in {label}: {counts}")
+            metrics.setdefault("marker_pixels", {})[label] = counts
 
         def record_block(label):
             scale = dpi / 96
@@ -206,6 +232,7 @@ def exercise(exe, out, theme, root, typography=False, multiple=False, keyboard=F
 
         metrics = {}
         if keyboard:
+            metrics["merge_gutter"] = gutter
             open_editor("clean")
             key(hwnd, 0x1B)
             if has_discard_prompt(record("clean-cancel"), dpi / 96):
@@ -279,6 +306,8 @@ def exercise(exe, out, theme, root, typography=False, multiple=False, keyboard=F
             time.sleep(0.5)
             key(hwnd, 0x77)  # F8 must leave the line outside a conflict alone.
             record_block("manual")
+            check_marks("reopened", False)
+            check_marks("manual", True)
             user.PostMessageW(hwnd, 0x10, 0, 0)
             time.sleep(0.6)
             check_prompt("exit")
@@ -341,6 +370,7 @@ if __name__ == "__main__":
     output.mkdir(parents=True, exist_ok=False)
     with TemporaryDirectory() as folder:
         report = exercise(Path(sys.argv[1]).resolve(), output, sys.argv[3], Path(folder),
-                          "--typography" in sys.argv[4:], "--multiple" in sys.argv[4:], "--keyboard" in sys.argv[4:])
+                          "--typography" in sys.argv[4:], "--multiple" in sys.argv[4:], "--keyboard" in sys.argv[4:],
+                          "--no-gutter" not in sys.argv[4:])
     (output / "manifest.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8", newline="\n")
     print(report)

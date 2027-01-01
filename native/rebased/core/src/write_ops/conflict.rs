@@ -14,6 +14,7 @@ pub struct ConflictFile {
     root: PathBuf,
     path: String,
     stages: String,
+    base_oid: Option<String>,
     original: String,
     sides: [String; 2],
 }
@@ -48,6 +49,7 @@ impl ConflictFile {
         let file = file_path(&root, path)?;
         let stages = stages(&root, path)?;
         let mut sides = [None, None];
+        let mut base_oid = None;
         for entry in stages.split_terminator('\0') {
             let (header, name) = entry.split_once('\t').ok_or("Invalid unmerged entry")?;
             let mut fields = header.split_ascii_whitespace();
@@ -56,7 +58,10 @@ impl ConflictFile {
             }
             let oid = fields.next().ok_or("Missing blob ID")?;
             let index = match fields.next() {
-                Some("1") => continue,
+                Some("1") => {
+                    base_oid = Some(oid.to_owned());
+                    continue;
+                }
                 Some("2") => 0,
                 Some("3") => 1,
                 _ => return Err("Invalid conflict stage".into()),
@@ -74,6 +79,7 @@ impl ConflictFile {
             root,
             path: path.into(),
             stages,
+            base_oid,
             original,
             sides: [ours, theirs],
         })
@@ -87,6 +93,13 @@ impl ConflictFile {
     }
     pub fn sides(&self) -> &[String; 2] {
         &self.sides
+    }
+
+    /// Reconstruct a merge only if every input range agrees with the working file.
+    pub fn merge_plan(&self, rebasing: bool) -> Option<crate::merge::MergePlan> {
+        let oid = self.base_oid.as_deref()?;
+        let base = read_git(&self.root, &["cat-file", "blob", oid]).ok()?;
+        crate::merge::MergePlan::verified(&base, &self.sides, &self.original, rebasing)
     }
 
     pub fn has_markers(value: &str) -> bool {

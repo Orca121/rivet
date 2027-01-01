@@ -24,6 +24,10 @@ fn attributes(page: &str) -> Vec<Attribute> {
             ("CARET_ROW_COLOR", "currentLine", e.current),
             ("SELECTION_BACKGROUND", "selected", e.selection),
             ("CARET_COLOR", "caret", e.caret),
+            ("ADDED_LINES_COLOR", "gutterAdded", e.lines.added),
+            ("MODIFIED_LINES_COLOR", "gutterModified", e.lines.modified),
+            ("DELETED_LINES_COLOR", "gutterDeleted", e.lines.deleted),
+            ("WHITESPACES_MODIFIED_LINES_COLOR", "gutterWhitespace", e.lines.whitespace),
         ],
         "languageDefaults" => vec![
             ("DEFAULT_KEYWORD", "keyword", e.keyword),

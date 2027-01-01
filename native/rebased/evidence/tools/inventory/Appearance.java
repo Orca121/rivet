@@ -41,7 +41,9 @@ public final class Appearance implements ApplicationStarter {
         palette.put("size", scheme.getEditorFontSize());
         palette.put("line_spacing", scheme.getLineSpacing());
         for (var name : List.of("CARET_ROW_COLOR", "LINE_NUMBERS_COLOR", "GUTTER_BACKGROUND", "SELECTION_BACKGROUND",
-                                "SELECTION_FOREGROUND", "LINE_NUMBER_ON_CARET_ROW_COLOR", "CARET_COLOR")) {
+                                "SELECTION_FOREGROUND", "LINE_NUMBER_ON_CARET_ROW_COLOR", "CARET_COLOR",
+                                "ADDED_LINES_COLOR", "DELETED_LINES_COLOR", "MODIFIED_LINES_COLOR",
+                                "WHITESPACES_MODIFIED_LINES_COLOR")) {
           put(palette, name, scheme.getColor(ColorKey.find(name)));
         }
         for (var name : List.of("DEFAULT_KEYWORD", "DEFAULT_LINE_COMMENT", "DEFAULT_STRING", "DEFAULT_NUMBER",

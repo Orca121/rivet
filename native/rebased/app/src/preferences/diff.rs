@@ -102,16 +102,24 @@ impl Dialog {
                 }
             },
         );
-        body.child(heading("diffSection")).child(
-            section
-                .child(check(
-                    "diffNext",
-                    options.diff_next_file,
-                    |s, v| s.preferences.diff_next_file = v,
-                    cx,
-                ))
-                .child(row().gap(px(16.)).child(label("diffHistory")).child(history.render(cx))),
-        )
+        body.child(heading("diffSection"))
+            .child(
+                section
+                    .child(check(
+                        "diffNext",
+                        options.diff_next_file,
+                        |s, v| s.preferences.diff_next_file = v,
+                        cx,
+                    ))
+                    .child(row().gap(px(16.)).child(label("diffHistory")).child(history.render(cx))),
+            )
+            .child(heading("mergeSection"))
+            .child(column().pl(px(24.)).gap(px(6.)).child(check(
+                "mergeGutter",
+                options.merge_gutter,
+                |s, v| s.preferences.merge_gutter = v,
+                cx,
+            )))
     }
 }
 

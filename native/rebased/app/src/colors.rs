@@ -83,7 +83,16 @@ pub(super) struct FindColors {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct LineColors {
+    pub added: u32,
+    pub deleted: u32,
+    pub modified: u32,
+    pub whitespace: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Editor {
+    pub lines: LineColors,
     pub find: FindColors,
     pub bg: u32,
     pub fg: u32,
@@ -119,6 +128,7 @@ impl Editor {
             overrides.get(name, key).unwrap_or_else(|| {
                 let base = color(v, key);
                 match (red_green, key, base) {
+                    (true, "MODIFIED_LINES_COLOR", 0x88adf7) => 0x9ca9bf,
                     (true, "DIFF_INSERTED_BG", 0x294436) => 0x29452e,
                     (true, "DIFF_CONFLICT_BG", 0x45302b) => 0x453900,
                     (true, "DIFF_CONFLICT_BG", 0xffd5cc) => 0xffec8c,
@@ -144,6 +154,12 @@ impl Editor {
             _ => (get("TEXT_SEARCH_RESULT_ATTRIBUTES_BG"), get("TEXT_SEARCH_RESULT_ATTRIBUTES_STRIPE")),
         };
         Self {
+            lines: LineColors {
+                added: get("ADDED_LINES_COLOR"),
+                deleted: get("DELETED_LINES_COLOR"),
+                modified: get("MODIFIED_LINES_COLOR"),
+                whitespace: get("WHITESPACES_MODIFIED_LINES_COLOR"),
+            },
             find: FindColors {
                 fg: overrides.get(name, "search.match").or_else(|| {
                     v["TEXT_SEARCH_RESULT_ATTRIBUTES"]
@@ -703,6 +719,28 @@ mod tests {
         select(&mut s, "High contrast");
         s.preferences.color_scheme = "High contrast".into();
         assert_eq!(Style::resolve(&s, false).editor, Editor::from_name("High contrast"));
+    }
+
+    #[test]
+    fn m0_gutter_colors_follow_the_effective_scheme_and_keep_independent_overrides() {
+        let sample: Value = serde_json::from_str(include_str!("../../evidence/samples/m0-merge-gutter-appearance.json")).unwrap();
+        let expected = sample["schemes"].as_object().unwrap();
+        assert_eq!(schemes().count(), expected.len());
+        for name in schemes() {
+            let lines = Editor::from_name(name).lines;
+            let values = &expected[name];
+            assert_eq!(lines.added, color(values, "ADDED_LINES_COLOR"));
+            assert_eq!(lines.modified, color(values, "MODIFIED_LINES_COLOR"));
+            assert_eq!(lines.deleted, color(values, "DELETED_LINES_COLOR"));
+            assert_eq!(lines.whitespace, color(values, "WHITESPACES_MODIFIED_LINES_COLOR"));
+        }
+        let mut overrides = SchemeColors::default();
+        assert_eq!(Editor::resolve("Light", &overrides, true).lines.modified, 0x9ca9bf);
+        assert!(overrides.set("Light", "MODIFIED_LINES_COLOR", 0x123456));
+        let custom = Editor::resolve("Light", &overrides, true);
+        assert_eq!(custom.lines.modified, 0x123456);
+        assert_eq!(custom.changed, Editor::from_name("Light").changed);
+        assert_eq!(Editor::resolve("Dark", &overrides, false).lines.modified, 0x375fad);
     }
 
     #[test]

@@ -561,6 +561,7 @@ pub struct Preferences {
     pub align_changes: bool,
     pub diff_next_file: bool,
     pub diff_history: DiffHistory,
+    pub merge_gutter: bool,
     pub ligatures: bool,
     pub monospaced: bool,
     pub soft_wrap: bool,
@@ -708,6 +709,7 @@ impl Default for Preferences {
             align_changes: false,
             diff_next_file: true,
             diff_history: DiffHistory::default(),
+            merge_gutter: true,
             ligatures: false,
             monospaced: false,
             soft_wrap: false,
@@ -924,6 +926,7 @@ impl Preferences {
             "line_numbers" => self.line_numbers = value.parse().unwrap_or(self.line_numbers),
             "align_changes" => self.align_changes = value.parse().unwrap_or(self.align_changes),
             "diff_next_file" => self.diff_next_file = value.parse().unwrap_or(self.diff_next_file),
+            "merge_gutter" => self.merge_gutter = value.parse().unwrap_or(self.merge_gutter),
             "diff_history" => {
                 if let Some(mode) = DiffHistory::ALL.into_iter().find(|mode| mode.name() == value) {
                     self.diff_history = mode;
@@ -1200,6 +1203,7 @@ impl Preferences {
         let _ = writeln!(text, "align_changes={}", self.align_changes);
         let _ = writeln!(text, "diff_next_file={}", self.diff_next_file);
         let _ = writeln!(text, "diff_history={}", self.diff_history.name());
+        let _ = writeln!(text, "merge_gutter={}", self.merge_gutter);
         let _ = writeln!(text, "ligatures={}", self.ligatures);
         let _ = writeln!(text, "monospaced={}", self.monospaced);
         let _ = writeln!(text, "soft_wrap={}", self.soft_wrap);
@@ -1707,6 +1711,21 @@ mod tests {
         }
         let invalid = Settings::parse("change_diff_ignore=x\nchange_diff_highlight=unknown\n");
         assert_eq!(invalid.preferences.change_diff, DiffOptions::default());
+    }
+
+    #[test]
+    fn m0_merge_markers_default_to_visible_and_round_trip_without_changing_line_numbers() {
+        for raw in ["", "merge_gutter=invalid\n"] {
+            assert!(Settings::parse(raw).preferences.merge_gutter);
+        }
+        for value in [false, true] {
+            let mut settings = Settings::default();
+            settings.preferences.merge_gutter = value;
+            settings.preferences.line_numbers = !value;
+            let saved = Settings::parse(&settings.render()).preferences;
+            assert_eq!(saved.merge_gutter, value);
+            assert_eq!(saved.line_numbers, !value);
+        }
     }
 
     #[test]
