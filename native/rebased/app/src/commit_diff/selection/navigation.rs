@@ -39,13 +39,13 @@ fn move_vertically(data: &Layout, side: usize, head: Position, distance: isize, 
     let rows = &data.lines[side];
     let current = visual_index(data, side, head);
     let row = rows.get(current)?;
-    let width = |ch| layout::width(ch, data.format.tab_size);
+    let advance = |column, ch| column + layout::width(ch, column, data.format.tab_size);
     let goal = goal.unwrap_or_else(|| {
         if row.source != head.source || row.content != Content::Text {
             return 0;
         }
         let text = layout::text(&data.page.lines[row.source]);
-        text[row.slice.start..head.byte].chars().map(width).sum()
+        text[row.slice.start..head.byte].chars().fold(0, advance)
     });
     let target = current.saturating_add_signed(distance).min(rows.len() - 1);
     let index = nearest_text(rows, target, distance > 0).or_else(|| nearest_text(rows, target, distance < 0))?;
@@ -57,7 +57,7 @@ fn move_vertically(data: &Layout, side: usize, head: Position, distance: isize, 
     let mut column = 0;
     let mut byte = row.slice.start;
     for ch in raw[row.slice.clone()].chars() {
-        let next = column + width(ch);
+        let next = advance(column, ch);
         if next > goal {
             break;
         }
@@ -165,6 +165,37 @@ mod tests {
         assert_eq!(page_motion(672., 673., 21., -1), (0., -33));
         assert_eq!(page_motion(42., 630., 21., 1), (672., 30));
         assert_eq!(page_motion(0., 0., 21., -1), (0., -1));
+    }
+
+    #[test]
+    fn m0_tab_stops_agree_for_display_wrap_and_vertical_movement() {
+        let data = Layout::new(
+            paged_rows("@@ -1,3 +1,3 @@\n abc\tX\n 12345\n 猫\tZ\n", 0, 100).into(),
+            Format {
+                options: DiffOptions {
+                    wrap: true,
+                    ..Default::default()
+                },
+                columns: [5, 4],
+                align: false,
+                tab_size: 4,
+            },
+            &BTreeSet::new(),
+        );
+        assert_eq!(panes::display_text(&data, &data.lines[0][0]).0, "abc X");
+        assert_eq!(panes::display_text(&data, &data.lines[0][2]).0, "猫  Z");
+        assert_eq!(panes::display_text(&data, &data.lines[1][0]).0, "abc ");
+        assert_eq!(panes::display_text(&data, &data.lines[1][1]).0, "X");
+        let (next, goal) = move_vertically(&data, 0, Position { source: 1, byte: 4 }, 1, None).unwrap();
+        assert_eq!((next, goal), (Position { source: 2, byte: 4 }, 4));
+        let (last, _) = move_vertically(&data, 0, next, 1, Some(goal)).unwrap();
+        assert_eq!(
+            last,
+            Position {
+                source: 3,
+                byte: "猫\t".len()
+            }
+        );
     }
 
     #[test]

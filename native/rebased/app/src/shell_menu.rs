@@ -50,6 +50,7 @@ enum MenuCommand {
     Terminal,
     StatusBar,
     Navigate(bool),
+    GoToLine,
     Toolbars,
     LogPlacement,
 }
@@ -267,6 +268,7 @@ impl RootView {
                         .push(item(key, "", C::Navigate(forward)).enabled(self.surface.workspace() && self.navigation.available(forward)));
                 }
                 entries.push(visit(&("search", Surface::Search)).divider());
+                entries.push(item("nav.goto", "", C::GoToLine).enabled(self.can_go_to_line(cx)));
             }
             Group::Git => {
                 let available = self.git.session.is_some() && !self.git.remote_running && !self.git.recovery.active();
@@ -343,6 +345,7 @@ impl RootView {
             MenuCommand::Save => self.save_project_editor(window, cx),
             MenuCommand::Close => self.close_active_editor(window, cx),
             MenuCommand::Navigate(forward) => self.navigate_editor(forward, window, cx),
+            MenuCommand::GoToLine => self.open_goto(window, cx),
             MenuCommand::Reload => self.reload_project_editor(cx),
             MenuCommand::Exit => {
                 if !self.protect_editor(project_editor::Leave::Exit, cx) {
@@ -412,7 +415,7 @@ impl RootView {
                 }
                 if matches!(
                     action,
-                    Some("project" | "commit" | "log" | "terminal" | "nav.back" | "nav.forward" | "menu.close")
+                    Some("project" | "commit" | "log" | "terminal" | "nav.back" | "nav.forward" | "nav.goto" | "menu.close")
                 ) && self.shell_shortcut(event, window, cx)
                 {
                     window.prevent_default();
@@ -547,7 +550,12 @@ impl RootView {
                         .when(entry.checked == Some(true), |e| e.font_weight(FontWeight::BOLD).child("✓"))
                         .when_some(entry.icon().filter(|_| icons), |e, icon| e.child(ui::icon(icon))),
                 )
-                .child(div().flex_1().truncate().child(tr(entry.key)))
+                .child(
+                    div()
+                        .flex_1()
+                        .truncate()
+                        .child(tr(if entry.key == "nav.goto" { "goto.menu" } else { entry.key })),
+                )
                 .when(matches!(entry.command, MenuCommand::Group(_)), |e| {
                     e.child(ui::icon("icons/chevronRight.svg"))
                 })

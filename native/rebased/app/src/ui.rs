@@ -280,6 +280,11 @@ pub fn font_features(ligatures: bool) -> gpui::FontFeatures {
 pub fn editor_size() -> f32 {
     STYLE.with_borrow(|s| s.editor_face.size as f32)
 }
+pub fn tab_advance(column: usize, size: usize) -> usize {
+    let size = size.max(1);
+    size - column % size
+}
+
 pub fn editor_height() -> f32 {
     STYLE.with_borrow(|s| line_height(&s.editor_face))
 }

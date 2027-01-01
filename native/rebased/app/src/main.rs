@@ -34,6 +34,7 @@ mod conflict_editor;
 mod git_files;
 mod github;
 mod gitlab;
+mod goto;
 mod idea_import;
 mod integrations;
 mod log_detail;
@@ -633,6 +634,7 @@ struct RootView {
     project: project::ProjectView,
     navigation: navigation::History,
     new_entry: Option<project_new::Prompt>,
+    goto: Option<goto::Prompt>,
     list_prompt: Option<changes::ListPrompt>,
     patch_prompt: Option<changes::PatchPrompt>,
     reset_prompt: Option<reset::Prompt>,
@@ -2001,46 +2003,42 @@ impl GitPanel {
         }
     }
 
+    fn current_patch(&mut self) -> Option<String> {
+        let state = self.diff_page.as_ref()?;
+        let session = self.log_session(self.selected?)?;
+        let patch = match &state.path {
+            Some(name) => session.viewer_patch(&state.old, Some(&state.new), name),
+            None => session.text_diff_honoring_attributes(&state.old, &state.new, None),
+        };
+        match patch {
+            Ok(text) => Some(text),
+            Err(error) => {
+                self.error = Some(format!("diff: {error}"));
+                None
+            }
+        }
+    }
+
     fn load_diff_page(&mut self, forward: bool) -> bool {
-        let Some(state) = self.diff_page.take() else {
-            return false;
-        };
-        let Some(session) = self.selected.and_then(|i| self.log_session(i)) else {
-            self.diff_page = Some(state);
-            return false;
-        };
+        let Some(state) = self.diff_page.as_ref() else { return false };
         let next_first = if forward {
             state.first_row + DIFF_ROW_PAGE
         } else {
             state.first_row.saturating_sub(DIFF_ROW_PAGE)
         };
         if next_first == state.first_row || next_first >= state.total_rows {
-            self.diff_page = Some(state);
             return false;
         }
-        let patch = match &state.path {
-            Some(name) => session.viewer_patch(&state.old, Some(&state.new), name),
-            None => session.text_diff_honoring_attributes(&state.old, &state.new, None),
-        };
-        let text = match patch {
-            Ok(text) => text,
-            Err(error) => {
-                self.error = Some(format!("diff: {error}"));
-                self.diff_page = Some(state);
-                return false;
-            }
-        };
+        let Some(text) = self.current_patch() else { return false };
         let page = paged_rows(&text, next_first, DIFF_ROW_PAGE);
         if page.is_empty() {
-            self.diff_page = Some(state);
             return false;
         }
+        if let Some(state) = self.diff_page.as_mut() {
+            state.first_row = page.first_row;
+            state.total_rows = page.total_rows;
+        }
         self.diff = page.into();
-        self.diff_page = Some(DiffPageState {
-            first_row: next_first,
-            total_rows: state.total_rows,
-            ..state
-        });
         true
     }
 
@@ -2546,6 +2544,7 @@ impl RootView {
             project: project::ProjectView::default(),
             navigation: navigation::History::default(),
             new_entry: None,
+            goto: None,
             list_prompt: None,
             patch_prompt: None,
             reset_prompt: None,
@@ -2860,7 +2859,8 @@ impl RootView {
     /// starts a new branch name. Settings use a separate modal key handler.
     /// Escape returns to the parent surface.
     fn handle_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if self.file_prompt.is_some()
+        if self.goto.is_some()
+            || self.file_prompt.is_some()
             || self.list_prompt.is_some()
             || self.patch_prompt.is_some()
             || self.reset_prompt.is_some()
@@ -3506,6 +3506,7 @@ impl RootView {
         self.cancel_indexing();
         self.project = project::ProjectView::default();
         self.navigation = navigation::History::default();
+        self.goto = None;
         self.finder = search::Finder::default();
         self.status_read = None;
         self.git = git;
@@ -5158,6 +5159,7 @@ impl Render for RootView {
         self.sync_patch_prompt(window, cx);
         self.sync_project_editor(window, cx);
         self.sync_navigation();
+        self.sync_goto(window, cx);
         self.sync_search(window, cx);
         self.sync_rebase_focus(window, cx);
         self.sync_welcome(window, cx);
@@ -5187,7 +5189,15 @@ impl Render for RootView {
                 cx.notify();
             }))
             .capture_any_mouse_down(cx.listener(Self::navigation_mouse))
-            .capture_key_down(cx.listener(|this, event, window, cx| {
+            .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if this.goto.is_some() {
+                    if event.keystroke.key == "escape" {
+                        this.cancel_goto(window, cx);
+                        window.prevent_default();
+                        cx.stop_propagation();
+                    }
+                    return;
+                }
                 if this.merge_prompt_key(event, window, cx) {
                     return;
                 }
@@ -5262,6 +5272,7 @@ impl Render for RootView {
             .when(self.finder.visible(), |root| root.child(self.search_overlay(cx)))
             .when_some(self.preferences.as_ref(), |root, p| root.child(self.settings_overlay(p, cx)))
             .when_some(self.new_entry.as_ref(), |root, p| root.child(self.project_entry_dialog(p, cx)))
+            .when_some(self.goto.as_ref(), |root, p| root.child(self.goto_dialog(p, cx)))
             .when_some(self.list_prompt.as_ref(), |root, p| root.child(self.changelist_dialog(p, cx)))
             .when_some(self.patch_prompt.as_ref(), |root, p| root.child(self.patch_dialog(p, cx)))
             .when_some(self.reset_prompt.as_ref(), |root, p| root.child(self.reset_dialog(p, cx)))

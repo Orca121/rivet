@@ -610,6 +610,7 @@ impl RootView {
         match id {
             "project.save" if self.project.active.editor.is_some() => self.save_project_editor(window, cx),
             "menu.close" if self.can_close_editor(cx) => self.close_active_editor(window, cx),
+            "nav.goto" if self.can_go_to_line(cx) => self.open_goto(window, cx),
             "nav.back" | "nav.forward" if self.surface.workspace() => self.navigate_editor(id == "nav.forward", window, cx),
             "project" => self.toggle_project(window, cx),
             "commit" => self.toggle_commit(window, cx),

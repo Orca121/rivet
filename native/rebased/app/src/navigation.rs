@@ -1,5 +1,6 @@
 //! Keep navigation local to the current repository and window.
 use super::*;
+use commit_diff::Location;
 use rebased_core::settings::DiffHistory;
 use std::collections::VecDeque;
 
@@ -22,14 +23,12 @@ enum Place {
     },
     Change {
         path: PathBuf,
-        row: usize,
-        side: usize,
+        location: Location,
     },
     Commit {
         revision: Revision,
         index: usize,
-        row: usize,
-        side: usize,
+        location: Location,
     },
 }
 
@@ -74,7 +73,7 @@ pub(super) struct History {
 }
 
 fn push(queue: &mut VecDeque<Place>, place: Place) {
-    if queue.back().is_some_and(|p| p.same_editor(&place)) {
+    if queue.back() == Some(&place) {
         queue.pop_back();
     }
     if queue.len() == LIMIT {
@@ -101,7 +100,7 @@ impl History {
     fn skip_current(&mut self) {
         if let Some(current) = &self.current {
             for stack in [&mut self.back, &mut self.forward] {
-                while stack.back().is_some_and(|place| place.same_editor(current)) {
+                while stack.back() == Some(current) {
                     stack.pop_back();
                 }
             }
@@ -120,6 +119,15 @@ impl History {
         }
         self.forward.clear();
         self.skip_current();
+    }
+
+    fn jump(&mut self, next: Place) {
+        let Some(previous) = self.current.as_ref() else { return };
+        if previous != &next {
+            push(&mut self.back, previous.clone());
+            self.current = Some(next);
+            self.forward.clear();
+        }
     }
 
     pub(super) fn available(&self, forward: bool) -> bool {
@@ -214,8 +222,10 @@ impl RootView {
                 let tab = &self.project.active;
                 let path = tab.file.clone()?;
                 if tab.change {
-                    let (row, side) = tab.diff_view.navigation_position();
-                    Some(Place::Change { path, row, side })
+                    Some(Place::Change {
+                        path,
+                        location: tab.diff_view.navigation_position(),
+                    })
                 } else {
                     let position = tab.jump.or_else(|| tab.editor.as_ref().map(|e| e.position));
                     Some(Place::File { path, position })
@@ -225,19 +235,15 @@ impl RootView {
             Surface::CommitDiff if self.git.selected_commits.len() == 1 => {
                 let index = self.git.selected?;
                 let detail = self.git.detail.as_ref()?;
-                let (row, side) = self.diff_view.navigation_position();
+                let mut location = self.diff_view.navigation_position();
+                location.row += self.git.diff.first_row;
                 let revision = Revision {
                     root: self.git.navigation_root(index)?.to_path_buf(),
                     oid: detail.summary.oid.clone(),
                     parent: self.git.diff_parent,
                     path: self.detail_selected.clone(),
                 };
-                Some(Place::Commit {
-                    revision,
-                    index,
-                    row: self.git.diff.first_row + row,
-                    side,
-                })
+                Some(Place::Commit { revision, index, location })
             }
             _ => None,
         }
@@ -258,6 +264,12 @@ impl RootView {
         }
     }
 
+    pub(super) fn record_editor_jump(&mut self) {
+        if let Some(place) = self.navigation_place() {
+            self.navigation.jump(place);
+        }
+    }
+
     fn restore_place(&mut self, place: &Place, window: &mut Window, cx: &mut Context<Self>) -> bool {
         match place {
             Place::Log => self.workspace_selected(WorkspacePanelKind::Log, window, cx),
@@ -268,7 +280,7 @@ impl RootView {
                 self.open_project_file(path.clone(), window, cx);
                 self.project.active.jump = *position;
             }
-            Place::Change { path, row, side } => {
+            Place::Change { path, location } => {
                 let Some(name) = project::git_path(path) else { return false };
                 let Some(&index) = self.git.status_by_path.get(&name) else {
                     return false;
@@ -278,23 +290,21 @@ impl RootView {
                     return false;
                 }
                 self.open_neighbor_diff(index, window, cx);
-                self.project.active.diff_view.restore_position(*row, *side);
+                self.project.active.diff_view.restore_position(*location);
             }
-            Place::Commit {
-                revision,
-                index,
-                row,
-                side,
-            } => {
+            Place::Commit { revision, index, location } => {
                 if revision.parent != 0 && !self.settings.preferences.log_merge_parents {
                     return false;
                 }
-                if !self.git.restore_revision(revision, *index, *row) {
+                if !self.git.restore_revision(revision, *index, location.row) {
                     return false;
                 }
                 self.cancel_log_jump(cx);
                 self.detail_selected.clone_from(&revision.path);
-                self.diff_view.restore_position(row.saturating_sub(self.git.diff.first_row), *side);
+                self.diff_view.restore_position(Location {
+                    row: location.row.saturating_sub(self.git.diff.first_row),
+                    ..*location
+                });
                 self.reveal_log_selection(cx);
                 self.workspace_selected(WorkspacePanelKind::Diff, window, cx);
             }
@@ -325,6 +335,7 @@ impl RootView {
             || self.input.is_some()
             || self.commit_dialog.is_some()
             || self.new_entry.is_some()
+            || self.goto.is_some()
             || self.project.leave.is_some()
             || self.file_prompt.is_some()
             || self.list_prompt.is_some()
@@ -357,8 +368,7 @@ mod tests {
     fn change(row: usize) -> Place {
         Place::Change {
             path: "display.ini".into(),
-            row,
-            side: 1,
+            location: Location { row, side: 1, byte: None },
         }
     }
 
@@ -397,6 +407,34 @@ mod tests {
     }
 
     #[test]
+    fn m0_explicit_jumps_within_one_editor_keep_distinct_positions() {
+        let mut history = History::default();
+        history.visit(Some(change(1)));
+        history.jump(change(25));
+        history.visit(Some(change(25)));
+        history.jump(change(25));
+        history.jump(change(4));
+        assert_eq!(history.back, [change(1), change(25)]);
+        let previous = history.pop(false).unwrap();
+        history.moved(previous, false);
+        history.visit(Some(change(25)));
+        assert_eq!(history.forward, [change(4)]);
+        let other = Place::Change {
+            path: "display.ini".into(),
+            location: Location {
+                row: 25,
+                side: 1,
+                byte: Some(12),
+            },
+        };
+        history.jump(other.clone());
+        assert!(!history.available(true));
+        assert_eq!(history.current, Some(other));
+        assert_eq!(history.pop(false), Some(change(25)));
+        assert_eq!(history.pop(false), Some(change(1)));
+    }
+
+    #[test]
     fn m0_closed_diffs_leave_both_stacks_and_a_reopened_tab_starts_fresh() {
         let mut project = project::ProjectView::default();
         project.active.file = Some("display.ini".into());
@@ -415,8 +453,11 @@ mod tests {
         let commit = Place::Commit {
             revision: revision(Path::new("repo"), "abc"),
             index: 2,
-            row: 0,
-            side: 0,
+            location: Location {
+                row: 0,
+                side: 0,
+                byte: None,
+            },
         };
         history.visit(Some(commit.clone()));
         let target = history.pop(false).unwrap();

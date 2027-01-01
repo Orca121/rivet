@@ -2,6 +2,7 @@ mod comparison;
 mod cross_file;
 mod edge;
 mod find;
+mod jump;
 mod layout;
 mod overflow;
 mod panes;
@@ -12,6 +13,7 @@ mod viewer;
 
 use super::*;
 use gpui::AnyElement;
+pub(super) use jump::Location;
 use layout::{Content, Format, Layout};
 use rebased_core::{
     repo::WorktreeView,
@@ -130,8 +132,7 @@ impl RootView {
     }
 
     pub(super) fn commit_diff_panel(&self, cx: &mut Context<Self>) -> AnyElement {
-        let layout = self.commit_layout(cx);
-        self.diff_view.arrive(&layout);
+        let layout = self.diff_view.arrive_in(self.commit_layout(cx), cx);
         let path = self.current_diff_path(Source::Log);
         let mut left = String::new();
         let mut right = String::new();
@@ -168,9 +169,7 @@ impl RootView {
             .diff_view
             .model(diff.page.clone(), p.change_diff, p.align_changes, p.tab_size as usize, cx);
         let updating = tab.diff_updating(self.git.status_revision);
-        if !updating {
-            tab.diff_view.arrive(&layout);
-        }
+        let layout = if updating { layout } else { tab.diff_view.arrive_in(layout, cx) };
         let left = diff
             .base
             .as_ref()

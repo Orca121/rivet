@@ -19,7 +19,7 @@ def sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def fixture(root, env):
+def fixture(root, env, toolbar_tail=""):
     repo = root / "diff-sample"
     repo.mkdir()
 
@@ -30,12 +30,13 @@ def fixture(root, env):
     git("config", "core.autocrlf", "false")
     text = "[editor]\n" + "".join(f"column_{i:02d} = visible\n" for i in range(64)) + "[layout]\nmode = default\n"
     names = ("display.ini", "toolbar.ini")
+    originals = {name: text + (toolbar_tail if name == "toolbar.ini" else "") for name in names}
     for name in names:
-        (repo / name).write_bytes(text.encode())
+        (repo / name).write_bytes(originals[name].encode())
     git("add", "--", *names)
     git("commit", "-qm", "Initial settings")
     for name in names:
-        updated = text.replace("column_02 = visible", "column_02 = active")
+        updated = originals[name].replace("column_02 = visible", "column_02 = active")
         updated = updated.replace("column_24 = visible", "column_24 = off\nnotice = new")
         updated = updated.replace("mode = default", "mode = split")
         if name == "toolbar.ini":
@@ -390,7 +391,7 @@ def saved_options(root):
     return dict(values, diff_split=ratio)
 
 
-def main(exercise=None, bindings=(), prepare=None, reopen=None):
+def main(exercise=None, bindings=(), prepare=None, reopen=None, toolbar_tail=""):
     ctypes.windll.user32.SetProcessDPIAware()
     exe, out = (Path(p).resolve() for p in sys.argv[1:3])
     if not Path(os.environ.get("REBASED_FRAME", "")).is_file():
@@ -408,7 +409,7 @@ def main(exercise=None, bindings=(), prepare=None, reopen=None):
     with TemporaryDirectory(dir=out) as temp:
         root = Path(temp)
         env.update(TEMP=temp, TMP=temp)
-        repo, state = fixture(root, env)
+        repo, state = fixture(root, env, toolbar_tail)
         if prepare:
             prepare(repo)
         before = state()

@@ -63,6 +63,7 @@ pub struct RowPage {
     pub total_rows: usize,
     /// Index of the first row in this page.
     pub first_row: usize,
+    preceding_lines: [usize; 3],
     /// The requested rows.
     pub lines: Vec<DiffLine>,
     /// Old and new file coordinates for each row. Hunk headers have neither.
@@ -72,7 +73,44 @@ pub struct RowPage {
     paths: std::collections::BTreeMap<usize, Option<std::path::PathBuf>>,
 }
 
+/// The document used for logical line numbers in a Diff editor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DiffPane {
+    Left,
+    Right,
+    Unified,
+}
+
+impl DiffPane {
+    fn contains(self, left: bool, right: bool) -> bool {
+        match self {
+            Self::Left => left,
+            Self::Right => right,
+            Self::Unified => left || right,
+        }
+    }
+}
+
 impl RowPage {
+    fn text_rows(&self, pane: DiffPane) -> impl Iterator<Item = usize> + '_ {
+        self.coordinates
+            .iter()
+            .enumerate()
+            .filter_map(move |(row, (left, right))| pane.contains(left.is_some(), right.is_some()).then_some(row))
+    }
+
+    /// Zero-based line in the chosen editor. Exclude hunk labels and the opposite revision.
+    pub fn line_at(&self, pane: DiffPane, row: usize) -> Option<usize> {
+        let (left, right) = self.coordinates.get(row)?;
+        pane.contains(left.is_some(), right.is_some())
+            .then(|| self.preceding_lines[pane as usize] + self.text_rows(pane).take_while(|&i| i < row).count())
+    }
+
+    /// Local source row for a zero-based logical line, if loaded.
+    pub fn row_at(&self, pane: DiffPane, line: usize) -> Option<usize> {
+        self.text_rows(pane).nth(line.checked_sub(self.preceding_lines[pane as usize])?)
+    }
+
     /// Return the work tree path, including on a page that starts inside a hunk.
     pub fn file_at(&self, row: usize) -> Option<&std::path::Path> {
         if row >= self.lines.len() {
@@ -143,6 +181,28 @@ fn diff_path(raw: &str) -> Option<std::path::PathBuf> {
 /// lines. The function reads the text once and builds only the requested
 /// rows, so memory stays at one page.
 pub fn paged_rows(text: &str, first_row: usize, max_rows: usize) -> RowPage {
+    scan_rows(text, first_row, max_rows, |_, _, _| {})
+}
+
+/// Read the page containing a logical editor line. Clamp to the last available line.
+pub fn page_for_line(text: &str, pane: DiffPane, line: usize, size: usize) -> Option<(RowPage, usize)> {
+    if size == 0 {
+        return None;
+    }
+    let mut target = None;
+    let mut count = 0;
+    scan_rows(text, 0, 0, |row, left, right| {
+        if count <= line && pane.contains(left, right) {
+            target = Some(row);
+            count += 1;
+        }
+    });
+    let row = target?;
+    let start = row / size * size;
+    Some((paged_rows(text, start, size), row - start))
+}
+
+fn scan_rows(text: &str, first_row: usize, max_rows: usize, mut visit: impl FnMut(usize, bool, bool)) -> RowPage {
     let mut page = RowPage {
         first_row,
         ..RowPage::default()
@@ -201,6 +261,12 @@ pub fn paged_rows(text: &str, first_row: usize, max_rows: usize) -> RowPage {
             Some(b' ') => (true, true, DiffLine::Context),
             _ => continue,
         };
+        visit(row, left, right);
+        if row < first_row {
+            page.preceding_lines[DiffPane::Left as usize] += usize::from(left);
+            page.preceding_lines[DiffPane::Right as usize] += usize::from(right);
+            page.preceding_lines[DiffPane::Unified as usize] += 1;
+        }
         if row >= first_row && row < end {
             if new_file {
                 page.paths.insert(page.len(), path.take());
@@ -350,6 +416,44 @@ mod diff_page_tests {
         let page = paged_hunks(text, 0, 0);
         assert_eq!(page.total_hunks, 2);
         assert!(page.is_empty());
+    }
+
+    #[test]
+    fn m0_logical_lines_round_trip_across_hunks_files_and_page_boundaries() {
+        let patch = concat!(
+            "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n",
+            "@@ -1,2 +1,3 @@\n first\n-old\n+new\n+extra\n",
+            "@@ -21 +22 @@\n tail\n",
+            "diff --git a/b.txt b/b.txt\n--- a/b.txt\n+++ b/b.txt\n",
+            "@@ -1 +1 @@\n-left\n+right\n"
+        );
+        for (pane, expected) in [
+            (DiffPane::Left, vec![1, 2, 6, 8]),
+            (DiffPane::Right, vec![1, 3, 4, 6, 9]),
+            (DiffPane::Unified, vec![1, 2, 3, 4, 6, 8, 9]),
+        ] {
+            let full = paged_rows(patch, 0, usize::MAX);
+            assert_eq!(full.line_at(pane, 0), None);
+            assert_eq!(full.line_at(pane, 7), None);
+            assert_eq!(full.row_at(pane, expected.len()), None);
+            for (line, &source) in expected.iter().enumerate() {
+                assert_eq!(full.row_at(pane, line), Some(source));
+                assert_eq!(full.line_at(pane, source), Some(line));
+                for size in 1..=full.len() {
+                    let (page, row) = page_for_line(patch, pane, line, size).unwrap();
+                    assert_eq!(page.first_row + row, source);
+                    assert_eq!(page.line_at(pane, row), Some(line));
+                    assert_eq!(page.row_at(pane, line), Some(row));
+                    assert_eq!(page.lines[row], full.lines[source]);
+                    assert_eq!(page.file_at(row), full.file_at(source));
+                    assert!(page.len() <= size);
+                }
+            }
+            let (page, row) = page_for_line(patch, pane, usize::MAX, 3).unwrap();
+            assert_eq!(page.first_row + row, *expected.last().unwrap());
+        }
+        assert!(page_for_line(patch, DiffPane::Right, 1, 0).is_none());
+        assert!(page_for_line("@@ -0,0 +1 @@\n+new\n", DiffPane::Left, 0, 3).is_none());
     }
 
     #[test]

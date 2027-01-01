@@ -25,6 +25,7 @@ pub const BINDINGS: &[Binding] = &[
     binding("menu.reload", "Ctrl+F5"),
     binding("nav.back", "Ctrl+Alt+Left"),
     binding("nav.forward", "Ctrl+Alt+Right"),
+    binding("nav.goto", "Ctrl+G"),
     binding("changes.diff", "Ctrl+D"),
     binding("commit.editor", "Ctrl+K"),
     binding("commit.amend", "Alt+M"),
@@ -230,6 +231,7 @@ mod tests {
         let mut map = Keymap::default();
         for (control, alt, shift, key, action) in [
             (true, false, false, "f", "diff.find"),
+            (true, false, false, "g", "nav.goto"),
             (false, false, false, "f3", "diff.find.next"),
             (false, false, true, "f3", "diff.find.previous"),
             (false, false, false, "f7", "diff.next"),

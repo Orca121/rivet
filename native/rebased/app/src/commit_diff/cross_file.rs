@@ -6,7 +6,7 @@ use std::cell::{Cell, RefCell};
 pub(super) enum Arrival {
     First,
     Last,
-    Restore(usize, usize),
+    Restore(Location),
 }
 
 #[derive(Default)]
@@ -72,27 +72,42 @@ impl<'a> Files<'a> {
 }
 
 impl Viewer {
-    pub(crate) fn navigation_position(&self) -> (usize, usize) {
-        if let Some(Arrival::Restore(row, side)) = self.crossing.arrival.get() {
-            return (row, side);
+    pub(crate) fn navigation_position(&self) -> Location {
+        if let Some(Arrival::Restore(place)) = self.crossing.arrival.get() {
+            return place;
         }
-        (self.cursor.get(), self.side.get())
+        let row = self.cursor.get();
+        let side = self.side.get();
+        let byte = self
+            .selection
+            .get()
+            .filter(|s| s.side == side && s.head.source == row)
+            .map(|s| s.head.byte);
+        Location { row, side, byte }
     }
 
-    pub(crate) fn restore_position(&self, row: usize, side: usize) {
-        self.crossing.arrival.set(Some(Arrival::Restore(row, side)));
+    pub(crate) fn restore_position(&self, location: Location) {
+        self.crossing.arrival.set(Some(Arrival::Restore(location)));
+    }
+
+    pub(super) fn arrive_in(&self, mut data: Rc<Layout>, cx: &App) -> Rc<Layout> {
+        if let Some(Arrival::Restore(place)) = self.crossing.arrival.get() {
+            data = self.unfold_target(data, place, cx);
+        }
+        self.arrive(&data);
+        data
     }
 
     pub(super) fn arrive(&self, data: &Layout) {
         let Some(arrival) = self.crossing.arrival.take() else { return };
         let target = match arrival {
-            Arrival::Restore(row, side) => {
-                if self.cursor.get() == row && self.side.get() == side {
+            Arrival::Restore(place) => {
+                if self.navigation_position() == place {
                     self.crossing.cancel();
                     return;
                 }
-                self.side.set(side.min(usize::from(!data.format.options.unified)));
-                row.min(data.page.len().saturating_sub(1))
+                self.place_caret(data, place);
+                return;
             }
             Arrival::First => data.regions.first().map_or(0, |r| r.source),
             Arrival::Last => data.regions.last().map_or_else(|| data.page.len().saturating_sub(1), |r| r.source),
@@ -271,10 +286,11 @@ mod tests {
         let data = view.current().unwrap();
         view.select_text(0, data.locate(0, 2), 1, None);
         let before = view.selection.get().unwrap();
-        view.restore_position(before.head.source, 0);
+        let previous = view.navigation_position();
+        view.restore_position(previous);
         view.arrive(&data);
         assert_eq!(view.selection.get(), Some(before));
-        assert_eq!(view.navigation_position(), (before.head.source, 0));
+        assert_eq!(view.navigation_position(), previous);
     }
 
     #[test]
@@ -287,13 +303,30 @@ mod tests {
                 ..Default::default()
             };
             let data = super::super::tests::sample(patch, options, false);
-            view.restore_position(200, 1);
-            assert_eq!(view.navigation_position(), (200, 1));
+            let target = Location {
+                row: 200,
+                side: 1,
+                byte: None,
+            };
+            view.restore_position(target);
+            assert_eq!(view.navigation_position(), target);
             view.arrive(&data);
-            assert_eq!(view.navigation_position(), (data.page.len() - 1, usize::from(!unified)));
-            view.restore_position(2, 0);
+            assert_eq!(
+                view.navigation_position(),
+                Location {
+                    row: data.page.len() - 1,
+                    side: usize::from(!unified),
+                    byte: None
+                }
+            );
+            let target = Location {
+                row: 2,
+                side: 0,
+                byte: None,
+            };
+            view.restore_position(target);
             view.arrive(&data);
-            assert_eq!(view.navigation_position(), (2, 0));
+            assert_eq!(view.navigation_position(), target);
         }
     }
 

@@ -3,7 +3,7 @@ mod assists;
 mod expansion;
 use super::*;
 pub(crate) use assists::Intentions;
-use gpui::component::input::{Editor, EditorState, GutterStyle, InputEvent, TabSize};
+use gpui::component::input::{Editor, EditorState, GutterStyle, InputEvent, Position, RopeExt, TabSize};
 use gpui::{AnyElement, Entity, Subscription};
 use rebased_core::language::Language;
 use rebased_core::project::{BuildScripts, Document, SaveError};
@@ -51,7 +51,40 @@ impl Options {
     }
 }
 
+fn place_cursor(state: &mut EditorState, pos: Position, window: &mut Window, cx: &mut Context<EditorState>) {
+    state.set_cursor_position(pos, window, cx);
+    let (Some(bounds), Some(height)) = (state.text_bounds(), state.line_height()) else {
+        return;
+    };
+    let row = state.display_map().offset_to_display_row(state.cursor(), false);
+    let pitch = f64::from(f32::from(height));
+    let viewport = f64::from(f32::from(bounds.size.height));
+    let top = (row as f64 + 0.5) * pitch - viewport / 2.;
+    state.set_scroll_y_f64(-top.max(0.), cx);
+}
+
 impl FileEditor {
+    pub(super) fn coordinates(&self, cx: &App) -> (usize, usize) {
+        let state = self.field.read(cx);
+        let pos = state.cursor_position();
+        let line = pos.line as usize;
+        let text = state.text().slice_line(line);
+        (line, goto::column(text.chars().take(pos.character as usize), self.options.tab))
+    }
+
+    pub(super) fn go_to(&mut self, address: goto::Address, window: &mut Window, cx: &mut Context<RootView>) {
+        let tabs = self.options.tab;
+        self.position = self.field.update(cx, |state, cx| {
+            let at = state.cursor_position().line as usize;
+            let (line, column) = address.resolve(at, state.text().lines_len());
+            let text = state.text().slice_line(line);
+            let character = goto::character(text.chars().take_while(|&ch| ch != '\r'), column, tabs);
+            let pos = (line as u32, character as u32);
+            place_cursor(state, Position::new(pos.0, pos.1), window, cx);
+            pos
+        });
+    }
+
     pub(super) fn has_pending_edits(&self) -> bool {
         self.dirty || self.saving
     }
@@ -123,9 +156,9 @@ impl RootView {
     fn sync_file_editor(tab: &mut project::FileTab, options: Options, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if let Some(editor) = &mut tab.editor {
             if let Some((line, column)) = tab.jump.take() {
-                editor.field.update(cx, |state, cx| {
-                    state.set_cursor_position(gpui::component::input::Position::new(line, column), window, cx)
-                });
+                editor
+                    .field
+                    .update(cx, |state, cx| place_cursor(state, Position::new(line, column), window, cx));
             }
             if editor.options != options {
                 editor.field.update(cx, |state, cx| {
@@ -207,9 +240,7 @@ impl RootView {
             }
         });
         if let Some((line, column)) = tab.jump.take() {
-            field.update(cx, |state, cx| {
-                state.set_cursor_position(gpui::component::input::Position::new(line, column), window, cx)
-            });
+            field.update(cx, |state, cx| place_cursor(state, Position::new(line, column), window, cx));
         }
         let position = field.read(cx).cursor_position();
         tab.editor = Some(FileEditor {

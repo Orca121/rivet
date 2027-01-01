@@ -91,9 +91,9 @@ pub(super) fn text(line: &DiffLine) -> &str {
     }
 }
 
-pub(super) fn width(ch: char, tab_size: usize) -> usize {
+pub(super) fn width(ch: char, column: usize, tab_size: usize) -> usize {
     match ch {
-        '\t' => tab_size,
+        '\t' => ui::tab_advance(column, tab_size),
         '\u{0300}'..='\u{036f}' | '\u{200b}'..='\u{200f}' | '\u{fe00}'..='\u{fe0f}' => 0,
         '\u{1100}'..='\u{115f}'
         | '\u{2e80}'..='\u{a4cf}'
@@ -192,7 +192,7 @@ impl Layout {
         let mut start = 0;
         let mut cols = 0;
         for (at, ch) in s.char_indices() {
-            let next = width(ch, self.format.tab_size);
+            let mut next = width(ch, cols, self.format.tab_size);
             if cols > 0 && cols + next > limit {
                 lines.push(Line {
                     source,
@@ -203,6 +203,7 @@ impl Layout {
                 });
                 start = at;
                 cols = 0;
+                next = width(ch, cols, self.format.tab_size);
             }
             cols += next;
         }

@@ -182,10 +182,18 @@ impl Viewer {
     }
 
     pub(super) fn reveal_match(&self, data: &Layout, hit: Selection) {
+        self.reveal_selection(data, hit, ScrollStrategy::Nearest);
+    }
+
+    pub(super) fn reveal_selection(&self, data: &Layout, hit: Selection, how: ScrollStrategy) {
         let index = navigation::visual_index(data, hit.side, hit.head);
         self.set_selection(hit, index);
         self.reveal_caret.set(true);
-        self.lists[hit.side].scroll_to_item(index, ScrollStrategy::Nearest);
+        if matches!(how, ScrollStrategy::Center) {
+            self.lists[hit.side].scroll_to_item_strict(index, how);
+        } else {
+            self.lists[hit.side].scroll_to_item(index, how);
+        }
     }
 
     pub(super) fn select_text(&self, side: usize, index: usize, byte: usize, press: Option<&MouseDownEvent>) {

@@ -294,6 +294,7 @@ impl RootView {
             && !self.welcome.pending()
             && self.preferences.is_none()
             && self.new_entry.is_none()
+            && self.goto.is_none()
             && self.project.leave.is_none()
             && self.menu.is_none()
             && self.input.is_none()

@@ -40,7 +40,7 @@ pub(super) fn display_text(model: &Layout, row: &Line) -> (String, DisplayMap) {
     for (offset, ch) in slice.char_indices() {
         let start = result.len();
         if matches!(ch, ' ' | '\t') {
-            let spaces = if ch == '\t' { tabs } else { 1 };
+            let spaces = layout::width(ch, column, tabs);
             for i in 0..spaces {
                 result.push(if options.guides && indent && column > 0 && column % tabs == 0 {
                     '│'
@@ -55,6 +55,7 @@ pub(super) fn display_text(model: &Layout, row: &Line) -> (String, DisplayMap) {
             }
         } else {
             indent = false;
+            column += layout::width(ch, column, tabs);
             result.push(ch);
         }
         if matches!(ch, ' ' | '\t') {
@@ -701,6 +702,7 @@ impl RootView {
                 let all = menu_view.clone();
                 let find = menu_view.clone();
                 let search = owner.clone();
+                let jump = owner.clone();
                 let owner = owner.clone();
                 menu.item(Item::new(tr("diff.copy")).on_click(move |_, _, cx| {
                     if let Some(text) = copy.copy_text(side) {
@@ -720,6 +722,15 @@ impl RootView {
                         this.activate_diff(source, window, cx);
                         find.side.set(side);
                         find.open_find(window, cx);
+                    });
+                }))
+                .item(Item::new(tr("nav.goto")).on_click(move |_, window, cx| {
+                    let _ = jump.update(cx, |this, cx| {
+                        this.activate_diff(source, window, cx);
+                        if let Some(view) = this.active_diff() {
+                            view.side.set(side);
+                        }
+                        this.open_goto(window, cx);
                     });
                 }))
             });
