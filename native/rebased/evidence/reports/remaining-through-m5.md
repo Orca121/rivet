@@ -9,7 +9,7 @@ Neither count measures completed workflows.
 
 | Stage | Work to close |
 | --- | --- |
-| M0 | [Five Windows workspace views](m0-windows-views.md) passed at native 192 DPI and virtualized 96 DPI. Review registration context and native 96 DPI. Memory and process checks are on hold. |
+| M0 | [Five Windows workspace views](m0-windows-views.md) passed at native 192 DPI and virtualized 96 DPI. [Six Rebased states](m0-project-context.md) cover a local project. Review other registration contexts and native 96 DPI. Memory and process checks are on hold. |
 | M1 | Check both Log placements, focus, scrolling, filters and read results against Rebased. [Divider checks](pane-restore.md) cover Rivet at one scale. |
 | M2 | Measure frame time, paging, refresh, large diffs and memory. The [million-row check](native-review-2026-12-13.md) verified selected rows only. |
 | M3 | Check signed operations, hooks, credentials, SSH and binary conflicts. Compare Git state and P7/P8. See [recovery](git-recovery.md). |

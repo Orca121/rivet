@@ -1,0 +1,2617 @@
+{
+  "keymap": "$default",
+  "settings": [
+    {
+      "class": "com.intellij.openapi.options.ex.SortedConfigurableGroup",
+      "id": "configurable.group.appearance",
+      "path": [
+        "Appearance & Behavior"
+      ]
+    },
+    {
+      "class": "com.intellij.ide.ui.AppearanceConfigurable",
+      "id": "preferences.lookFeel",
+      "path": [
+        "Appearance & Behavior",
+        "Appearance"
+      ],
+      "plugin": "com.intellij"
+    },
+    {
+      "class": "com.intellij.accessibility.AccessibilityConfigurable",
+      "id": "preferences.accessibility",
+      "path": [
+        "Appearance & Behavior",
+        "Accessibility"
+      ],
+      "plugin": "com.intellij"
+    },
+    {
+      "class": "com.intellij.ide.ui.customization.CustomizationConfigurable",
+      "id": "preferences.customizations",
+      "path": [
+        "Appearance & Behavior",
+        "Menus and Toolbars"
+      ],
+      "plugin": "com.intellij"
+    },
+    {
+      "class": "com.intellij.ide.GeneralSettingsConfigurable",
+      "id": "preferences.general",
+      "path": [
+        "Appearance & Behavior",
+        "System Settings"
+      ],
+      "plugin": "com.intellij"
+    },
+    {
+      "class": "com.intellij.ide.ui.text.DateTimeFormatConfigurable",
+      "id": "ide.date.format",
+      "path": [
+        "Appearance & Behavior",
+        "System Settings",
+        "Date Formats"
+      ],
+      "plugin": "com.intellij"
+    },
+    {
+      "class": "com.intellij.util.net.HttpProxyConfigurable",
+      "id": "http.proxy",
+      "path": [
+        "Appearance & Behavior",
+        "System Settings",
+        "HTTP Proxy"
+      ],
+      "plugin": "com.intellij"
+    },
+    {
+      "class": "com.intellij.ide.ui.LanguageAndRegionConfigurable",
+      "id": "preferences.language.and.region",
+      "path": [
+        "Appearance & Behavior",
+        "System Settings",
+        "Language and Region"
+      ],
+      "plugin": "com.intellij"
+    },
+    {
+      "class": "com.intellij.credentialStore.PasswordSafeConfigurable",
+      "id": "application.passwordSafe",
+      "path": [
+        "Appearance & Behavior",
+        "System Settings",
+        "Passwords"
+      ],
+      "plugin": "com.intellij"
+    },
+    {
+      "class": "com.intellij.util.net.ssl.CertificateConfigurable",
+      "id": "http.certificates",
+      "path": [
+        "Appearance & Behavior",
+        "System Settings",
+        "Server Certificates"
+      ],
+      "plugin": "com.intellij"
+    },
+    {
+      "class": "com.intellij.openapi.updateSettings.impl.UpdateSettingsConfigurable",
+      "id": "preferences.updates",
+      "path": [
+        "Appearance & Behavior",
+        "System Settings",
+        "Updates"
+      ],
+      "plugin": "com.intellij"
+    },
+    {
+      "class": "com.intellij.ui.tabs.FileColorsConfigurable",
+      "id": "reference.settings.ide.settings.file-colors",
+      "path": [
+        "Appearance & Behavior",
+        "File Colors"
+      ],
+      "plugin": "com.intellij"
+    },
+    {
+      "class": "com.intellij.ide.util.scopeChooser.ScopeChooserConfigurable",
+      "id": "project.scopes",
+      "path": [
+        "Appearance & Behavior",
+        "Scopes"
+      ],
+      "plugin": "com.intellij"
+    },
+    {
+      "id": "reference.settings.ide.settings.notifications",
+      "path": [
+        "Appearance & Behavior",
+        "Notifications"
+      ],
+      "plugin": "com.intellij",
+      "provider": "com.intellij.notification.impl.NotificationsConfigurableProvider"
+    },
+    {
+      "class": "com.intellij.openapi.keymap.impl.ui.QuickListsPanel",
+      "id": "reference.idesettings.quicklists",
+      "path": [
+        "Appearance & Behavior",
+        "Quick Lists"
+      ],
+      "plugin": "com.intellij"
+    },
+    {
+      "id": "preferences.externalDependencies",
+      "path": [
+        "Appearance & Behavior",
+        "Required Plugins"
+      ],
+      "plugin": "com.intellij",
+      "provider": "com.intellij.externalDependencies.impl.ExternalDependenciesConfigurableProvider"
+    },
+    {
+      "class": "com.intellij.ide.impl.TrustedHostsConfigurable",
+      "id": "trusted.hosts",
+      "path": [
+        "Appearance & Behavior",
+        "Trusted Locations"
+      ],
+      "plugin": "com.intellij"
+    },
+    {
+      "class": "com.intellij.application.options.pathMacros.PathMacroConfigurable",
+      "id": "preferences.pathVariables",
+      "path": [
+        "Appearance & Behavior",
+        "Path Variables"
+      ],
+      "plugin": "com.intellij"
+    },
+    {
+      "class": "com.intellij.platform.ide.impl.presentationAssistant.PresentationAssistantConfigurable",
+      "id": "com.intellij.platform.ide.impl.presentationAssistant.PresentationAssistantConfigurable",
+      "path": [
+        "Appearance & Behavior",
+        "Presentation Assistant"
+      ],
+      "plugin": "com.intellij"
+    },
+    {
+      "class": "com.intellij.openapi.keymap.impl.ui.KeymapPanel",
+      "id": "preferences.keymap",
+      "path": [
+        "Keymap"
+      ],
+      "plugin": "com.intellij"
+    },
+    {
+      "class": "com.intellij.openapi.options.ex.SortedConfigurableGroup",
+      "id": "configurable.group.editor",
+      "path": [
+        "Editor"
+      ]
+    },
+    {
+      "class": "com.intellij.application.options.editor.EditorOptionsPanel",
+      "id": "preferences.editor",
+      "path": [
+        "Editor",
+        "General"
+      ],
+      "plugin": "com.intellij"
+    },
+    {
+      "class": "com.intellij.application.options.editor.AutoImportOptionsConfigurable",
+      "id": "editor.preferences.import",
+      "path": [
+        "Editor",
+        "General",
+        "Auto Import"
+      ],
+      "plugin": "com.intellij"
+    },
+    {
+      "class": "com.intellij.application.options.editor.EditorAppearanceConfigurable",
+      "id": "editor.preferences.appearance",
+      "path": [
+        "Editor",
+        "General",
+        "Appearance"
+      ],
+      "plugin": "com.intellij"
+    },
+    {
+      "class": "com.intellij.xml.breadcrumbs.BreadcrumbsConfigurable",
+      "id": "editor.breadcrumbs",
+      "path": [
+        "Editor",
+        "General",
+        "Breadcrumbs"
+      ],
+      "plugin": "com.intellij"
+    },
+    {
+      "class": "com.intellij.application.options.editor.completion.CompletionConfigurable",
+      "id": "editor.preferences.completion",
+      "path": [
+        "Editor",
+        "General",
+        "Code Completion"
+      ],
+      "plugin": "com.intellij"
+    },
+    {
+      "class": "com.intellij.application.options.CodeCompletionConfigurable",
+      "id": "editor.preferences.completion.popup",
+      "path": [
+        "Editor",
+        "General",
+        "Code Completion",
+        "Popup"
+      ],
+      "plugin": "com.intellij"
+    },
+    {
+      "class": "com.intellij.codeInsight.inline.completion.options.InlineCompletionConfigurable",
+      "id": "editor.preferences.completion.inline",
+      "path": [
+        "Editor",
+        "General",
+        "Code Completion",
+        "Inline"
+      ],
+      "plugin": "com.intellij"
+    },
+    {
+      "class": "com.intellij.application.options.editor.CodeFoldingConfigurable",
+      "id": "editor.preferences.folding",
+      "path": [
+        "Editor",
+        "General",
+        "Code Folding"
+      ],
+      "plugin": "com.intellij"
+    },
+    {
+      "class": "com.intellij.execution.console.ConsoleConfigurable",
+      "id": "Console",
+      "path": [
+        "Editor",
+        "General",
+        "Console"
+      ],
+      "plugin": "com.intellij"
+    },
+    {
+      "class": "com.intellij.application.options.editor.EditorTabsConfigurable",
+      "id": "editor.preferences.tabs",
+      "path": [
+        "Editor",
+        "General",
+        "Editor Tabs"
+      ],
+      "plugin": "com.intellij"
+    },
+    {
+      "class": "com.intellij.application.options.editor.GutterIconsConfigurable",
+      "id": "editor.preferences.gutterIcons",
+      "path": [
+        "Editor",
+        "General",
+        "Gutter Icons"
+      ],
+      "plugin": "com.intellij"
+    },
+    {
+      "class": "com.intellij.codeInsight.template.postfix.settings.PostfixTemplatesConfigurable",
+      "id": "reference.settingsdialog.IDE.editor.postfix.templates",
+      "path": [
+        "Editor",
+        "General",
+        "Postfix Completion"
+      ],
+      "plugin": "com.intellij"
+    },
+    {
+      "class": "com.intellij.application.options.editor.EditorSmartKeysConfigurable",
+      "id": "editor.preferences.smartKeys",
+      "path": [
+        "Editor",
+        "General",
+        "Smart Keys"
+      ]
+    },
+    {
+      "class": "com.intellij.application.options.editor.WebSmartKeysConfigurable",
+      "id": "editor.preferences.webOptions",
+      "path": [
+        "Editor",
+        "General",
+        "Smart Keys",
+        "HTML/CSS"
+      ],
+      "plugin": "com.intellij.xml"
+    },
+    {
+      "class": "com.intellij.openapi.editor.impl.stickyLines.configurable.StickyLinesConfigurable",
+      "id": "editor.stickyLines",
+      "path": [
+        "Editor",
+        "General",
+        "Sticky Lines"
+      ],
+      "plugin": "com.intellij"
+    },
+    {
+      "class": "com.intellij.application.options.editor.EditorCodeEditingConfigurable",
+      "id": "preferences.editor.code.editing",
+      "path": [
+        "Editor",
+        "Code Editing"
+      ],
+      "plugin": "com.intellij"
+    },
+    {
+      "class": "com.intellij.application.options.editor.fonts.AppEditorFontConfigurable",
+      "id": "editor.preferences.fonts.default",
+      "path": [
+        "Editor",
+        "Font"
+      ],
+      "plugin": "com.intellij"
+    },
+    {
+      "class": "com.intellij.application.options.colors.ColorAndFontOptions",
+      "id": "reference.settingsdialog.IDE.editor.colors",
+      "path": [
+        "Editor",
+        "Color Scheme"
+      ],
+      "plugin": "com.intellij"
+    },
+    {
+      "class": "com.intellij.application.options.colors.ColorAndFontOptions$InnerSearchableConfigurable",
+      "id": "reference.settingsdialog.IDE.editor.colors.com.intellij.openapi.options.colors.pages.GeneralColorsPage",
+      "path": [
+        "Editor",
+        "Color Scheme",
+        "General"
+      ]
+    },
+    {
+      "class": "com.intellij.application.options.colors.ColorAndFontOptions$InnerSearchableConfigurable",
+      "id": "reference.settingsdialog.IDE.editor.colors.com.intellij.openapi.options.colors.pages.DefaultLanguageColorsPage",
+      "path": [
+        "Editor",
+        "Color Scheme",
+        "Language Defaults"
+      ]
+    },
+    {
+      "class": "com.intellij.application.options.colors.ColorAndFontOptions$InnerSearchableConfigurable",
+      "id": "reference.settingsdialog.IDE.editor.colors.ColorSchemeFont",
+      "path": [
+        "Editor",
+        "Color Scheme",
+        "Color Scheme Font"
+      ]
+    },
+    {
+      "class": "com.intellij.application.options.colors.ColorAndFontOptions$InnerSearchableConfigurable",
+      "id": "reference.settingsdialog.IDE.editor.colors.ConsoleFont",
+      "path": [
+        "Editor",
+        "Color Scheme",
+        "Console Font"
+      ]
+    },
+    {
+      "class": "com.intellij.application.options.colors.ColorAndFontOptions$InnerSearchableConfigurable",
+      "id": "reference.settingsdialog.IDE.editor.colors.com.intellij.collaboration.ui.codereview.ReviewColorsPageFactory",
+      "path": [
+        "Editor",
+        "Color Scheme",
+        "Code Review"
+      ]
+    },
+    {
+      "class": "com.intellij.application.options.colors.ColorAndFontOptions$InnerSearchableConfigurable",
+      "id": "reference.settingsdialog.IDE.editor.colors.com.intellij.openapi.options.colors.pages.ANSIColoredConsoleColorsPage",
+      "path": [
+        "Editor",
+        "Color Scheme",
+        "Console Colors"
+      ]
+    },
+    {
+      "class": "com.intellij.application.options.colors.ColorAndFontOptions$InnerSearchableConfigurable",
+      "id": "reference.settingsdialog.IDE.editor.colors.com.intellij.xdebugger.impl.ui.DebuggerColorsPage",
+      "path": [
+        "Editor",
+        "Color Scheme",
+        "Debugger"
+      ]
+    },
+    {
+      "class": "com.intellij.application.options.colors.ColorAndFontOptions$InnerSearchableConfigurable",
+      "id": "reference.settingsdialog.IDE.editor.colors.DiffAndMerge",
+      "path": [
+        "Editor",
+        "Color Scheme",
+        "Diff & Merge"
+      ]
+    },
+    {
+      "class": "com.intellij.application.options.colors.ColorAndFontOptions$InnerSearchableConfigurable",
+      "id": "reference.settingsdialog.IDE.editor.colors.com.intellij.openapi.options.colors.pages.CustomColorsPage",
+      "path": [
+        "Editor",
+        "Color Scheme",
+        "User-Defined File Types"
+      ]
+    },
+    {
+      "class": "com.intellij.application.options.colors.ColorAndFontOptions$InnerSearchableConfigurable",
+      "id": "reference.settingsdialog.IDE.editor.colors.com.intellij.openapi.vcs.actions.VcsColorsPageFactory",
+      "path": [
+        "Editor",
+        "Color Scheme",
+        "VCS"
+      ]
+    },
+    {
+      "class": "com.intellij.application.options.colors.ColorAndFontOptions$InnerSearchableConfigurable",
+      "id": "reference.settingsdialog.IDE.editor.colors.com.intellij.openapi.options.colors.pages.HTMLColorsPage",
+      "path": [
+        "Editor",
+        "Color Scheme",
+        "HTML"
+      ]
+    },
+    {
+      "class": "com.intellij.application.options.colors.ColorAndFontOptions$InnerSearchableConfigurable",
+      "id": "reference.settingsdialog.IDE.editor.colors.org.intellij.lang.regexp.RegExpColorsPage",
+      "path": [
+        "Editor",
+        "Color Scheme",
+        "RegExp"
+      ]
+    },
+    {
+      "class": "com.intellij.application.options.colors.ColorAndFontOptions$InnerSearchableConfigurable",
+      "id": "reference.settingsdialog.IDE.editor.colors.com.intellij.openapi.options.colors.pages.XMLColorsPage",
+      "path": [
+        "Editor",
+        "Color Scheme",
+        "XML"
+      ]
+    },
+    {
+      "class": "com.intellij.application.options.colors.ColorAndFontOptions$InnerSearchableConfigurable",
+      "id": "reference.settingsdialog.IDE.editor.colors.ByScope",
+      "path": [
+        "Editor",
+        "Color Scheme",
+        "By Scope"
+      ]
+    },
+    {
+      "class": "com.intellij.application.options.colors.ColorAndFontOptions$InnerSearchableConfigurable",
+      "id": "reference.settingsdialog.IDE.editor.colors.org.intellij.images.options.impl.ImageEditorColorSchemeSettings",
+      "path": [
+        "Editor",
+        "Color Scheme",
+        "Images"
+      ]
+    },
+    {
+      "class": "com.intellij.application.options.CodeStyleSchemesConfigurable",
+      "id": "preferences.sourceCode",
+      "path": [
+        "Editor",
+        "Code Style"
+      ],
+      "plugin": "com.intellij"
+    },
+    {
+      "class": "com.intellij.application.options.CodeStyleConfigurableWrapper",
+      "id": "preferences.sourceCode.HTML",
+      "path": [
+        "Editor",
+        "Code Style",
+        "HTML"
+      ]
+    },
+    {
+      "class": "com.intellij.application.options.CodeStyleConfigurableWrapper",
+      "id": "preferences.sourceCode.XML",
+      "path": [
+        "Editor",
+        "Code Style",
+        "XML"
+      ]
+    },
+    {
+      "class": "com.intellij.application.options.CodeStyleConfigurableWrapper",
+      "id": "preferences.sourceCode.Other File Types",
+      "path": [
+        "Editor",
+        "Code Style",
+        "Other File Types"
+      ]
+    },
+    {
+      "id": "Errors",
+      "path": [
+        "Editor",
+        "Inspections"
+      ],
+      "plugin": "com.intellij",
+      "provider": "com.intellij.profile.codeInspection.ui.ErrorsConfigurableProviderImpl"
+    },
+    {
+      "id": "fileTemplates",
+      "path": [
+        "Editor",
+        "File and Code Templates"
+      ],
+      "plugin": "com.intellij",
+      "provider": "com.intellij.ide.fileTemplates.impl.AllFileTemplatesConfigurable$Provider"
+    },
+    {
+      "id": "File.Encoding",
+      "path": [
+        "Editor",
+        "File Encodings"
+      ],
+      "plugin": "com.intellij",
+      "provider": "com.intellij.openapi.vfs.encoding.FileEncodingConfigurableProvider"
+    },
+    {
+      "class": "com.intellij.codeInsight.template.impl.LiveTemplatesConfigurable",
+      "id": "editing.templates",
+      "path": [
+        "Editor",
+        "Live Templates"
+      ],
+      "plugin": "com.intellij"
+    },
+    {
+      "class": "com.intellij.openapi.fileTypes.impl.FileTypeConfigurable",
+      "id": "preferences.fileTypes",
+      "path": [
+        "Editor",
+        "File Types"
+      ],
+      "plugin": "com.intellij"
+    },
+    {
+      "id": "inlay.hints",
+      "path": [
+        "Editor",
+        "Inlay Hints"
+      ],
+      "plugin": "com.intellij",
+      "provider": "com.intellij.codeInsight.hints.settings.InlaySettingsConfigurableProvider"
+    },
+    {
+      "id": "reference.idesettings.emmet",
+      "path": [
+        "Editor",
+        "Emmet"
+      ],
+      "plugin": "com.intellij.xml",
+      "provider": "com.intellij.application.options.emmet.EmmetConfigurableProvider"
+    },
+    {
+      "id": "preferences.intentionPowerPack",
+      "path": [
+        "Editor",
+        "Intentions"
+      ],
+      "plugin": "com.intellij",
+      "provider": "com.intellij.codeInsight.intention.impl.config.IntentionsConfigurableProviderImpl"
+    },
+    {
+      "id": "editor.reader.mode",
+      "path": [
+        "Editor",
+        "Reader Mode"
+      ],
+      "plugin": "com.intellij",
+      "provider": "com.intellij.codeInsight.actions.ReaderModeConfigurableProvider"
+    },
+    {
+      "id": "reference.settingsdialog.textmate.bundles",
+      "path": [
+        "Editor",
+        "TextMate Bundles"
+      ],
+      "plugin": "org.jetbrains.plugins.textmate",
+      "provider": "org.jetbrains.plugins.textmate.configuration.TextMateConfigurableProvider"
+    },
+    {
+      "class": "com.intellij.ide.plugins.PluginManagerConfigurable",
+      "id": "preferences.pluginManager",
+      "path": [
+        "Plugins"
+      ],
+      "plugin": "com.intellij"
+    },
+    {
+      "id": "project.propVCSSupport.Mappings",
+      "path": [
+        "Version Control"
+      ],
+      "plugin": "com.intellij.platform.vcs",
+      "provider": "com.intellij.openapi.vcs.configurable.VcsManagerConfigurableProvider"
+    },
+    {
+      "class": "com.intellij.openapi.vcs.changes.conflicts.ChangelistConflictConfigurable",
+      "id": "project.propVCSSupport.ChangelistConflict",
+      "path": [
+        "Version Control",
+        "Changelists"
+      ]
+    },
+    {
+      "class": "com.intellij.openapi.vcs.configurable.CommitDialogConfigurable",
+      "id": "project.propVCSSupport.CommitDialog",
+      "path": [
+        "Version Control",
+        "Commit"
+      ]
+    },
+    {
+      "class": "com.intellij.openapi.vcs.configurable.VcsGeneralSettingsConfigurable",
+      "id": "project.propVCSSupport.Confirmation",
+      "path": [
+        "Version Control",
+        "Confirmation"
+      ]
+    },
+    {
+      "class": "com.intellij.openapi.vcs.configurable.VcsMappingConfigurable",
+      "id": "project.propVCSSupport.DirectoryMappings",
+      "path": [
+        "Version Control",
+        "Directory Mappings"
+      ]
+    },
+    {
+      "class": "com.intellij.application.options.colors.fileStatus.FileStatusColorsConfigurable",
+      "id": "file.status.colors",
+      "path": [
+        "Version Control",
+        "File Status Colors"
+      ]
+    },
+    {
+      "class": "com.intellij.openapi.vcs.configurable.IssueNavigationConfigurable",
+      "id": "project.propVCSSupport.Issue.Navigation",
+      "path": [
+        "Version Control",
+        "Issue Navigation"
+      ]
+    },
+    {
+      "id": "vcs.log",
+      "path": [
+        "Version Control",
+        "Log"
+      ],
+      "plugin": "com.intellij.platform.vcs",
+      "provider": "com.intellij.vcs.log.ui.VcsLogConfigurableProvider"
+    },
+    {
+      "class": "com.intellij.openapi.vcs.configurable.ShelfProjectConfigurable",
+      "id": "Shelf.Project.Settings",
+      "path": [
+        "Version Control",
+        "Shelf"
+      ]
+    },
+    {
+      "class": "git4idea.config.GitVcsPanel",
+      "id": "vcs.Git",
+      "path": [
+        "Version Control",
+        "Git"
+      ],
+      "plugin": "Git4Idea"
+    },
+    {
+      "class": "org.jetbrains.plugins.github.ui.GithubSettingsConfigurable",
+      "id": "org.jetbrains.plugins.github.ui.GithubSettingsConfigurable",
+      "path": [
+        "Version Control",
+        "GitHub"
+      ],
+      "plugin": "org.jetbrains.plugins.github"
+    },
+    {
+      "class": "org.jetbrains.plugins.gitlab.GitLabSettingsConfigurable",
+      "id": "org.jetbrains.plugins.gitlab.GitLabSettingsConfigurable",
+      "path": [
+        "Version Control",
+        "GitLab"
+      ],
+      "plugin": "org.jetbrains.plugins.gitlab"
+    },
+    {
+      "class": "com.intellij.openapi.externalSystem.service.settings.ExternalSystemGroupConfigurable",
+      "id": "build.tools",
+      "path": [
+        "Build Tools"
+      ],
+      "plugin": "com.intellij"
+    },
+    {
+      "class": "com.intellij.openapi.options.ex.SortedConfigurableGroup",
+      "id": "configurable.group.language",
+      "path": [
+        "Languages & Frameworks"
+      ]
+    },
+    {
+      "class": "com.intellij.javaee.ExternalResourceConfigurable",
+      "id": "preferences.externalResources",
+      "path": [
+        "Languages & Frameworks",
+        "Schemas and DTDs"
+      ],
+      "plugin": "com.intellij.xml"
+    },
+    {
+      "class": "com.intellij.javaee.DefaultSchemasConfigurable",
+      "id": "xml.defaultSchemas",
+      "path": [
+        "Languages & Frameworks",
+        "Schemas and DTDs",
+        "Default XML Schemas"
+      ],
+      "plugin": "com.intellij.xml"
+    },
+    {
+      "class": "com.intellij.javaee.XMLCatalogConfigurable",
+      "id": "xml.catalog",
+      "path": [
+        "Languages & Frameworks",
+        "Schemas and DTDs",
+        "XML Catalog"
+      ],
+      "plugin": "com.intellij.xml"
+    },
+    {
+      "class": "com.intellij.psi.templateLanguages.TemplateDataLanguageConfigurable",
+      "id": "Template Data Languages",
+      "path": [
+        "Languages & Frameworks",
+        "Template Data Languages"
+      ],
+      "plugin": "com.intellij"
+    },
+    {
+      "class": "com.intellij.openapi.options.ex.SortedConfigurableGroup",
+      "id": "configurable.group.tools",
+      "path": [
+        "Tools"
+      ]
+    },
+    {
+      "id": "actions.on.save",
+      "path": [
+        "Tools",
+        "Actions on Save"
+      ],
+      "plugin": "com.intellij",
+      "provider": "com.intellij.ide.actionsOnSave.ActionsOnSaveConfigurable$ActionsOnSaveConfigurableProvider"
+    },
+    {
+      "class": "com.intellij.diff.settings.DiffSettingsConfigurable",
+      "id": "diff.base",
+      "path": [
+        "Tools",
+        "Diff & Merge"
+      ],
+      "plugin": "com.intellij"
+    },
+    {
+      "class": "com.intellij.diff.settings.ExternalDiffSettingsConfigurable",
+      "id": "diff.external",
+      "path": [
+        "Tools",
+        "Diff & Merge",
+        "External Diff Tools"
+      ],
+      "plugin": "com.intellij"
+    },
+    {
+      "class": "com.intellij.tools.ToolConfigurable",
+      "id": "preferences.externalTools",
+      "path": [
+        "Tools",
+        "External Tools"
+      ],
+      "plugin": "com.intellij"
+    },
+    {
+      "id": "preferences.startup.tasks",
+      "path": [
+        "Tools",
+        "Startup Tasks"
+      ],
+      "plugin": "com.intellij",
+      "provider": "com.intellij.execution.startup.ProjectStartupConfigurable$ProjectStartupConfigurableProvider"
+    },
+    {
+      "class": "com.intellij.terminal.frontend.settings.TerminalOptionsConfigurable",
+      "id": "terminal",
+      "path": [
+        "Tools",
+        "Terminal"
+      ],
+      "plugin": "org.jetbrains.plugins.terminal"
+    },
+    {
+      "class": "com.intellij.ide.browsers.BrowserSettings",
+      "id": "reference.settings.ide.settings.web.browsers",
+      "path": [
+        "Tools",
+        "Web Browsers and Preview"
+      ],
+      "plugin": "com.intellij"
+    },
+    {
+      "id": "settings.sync",
+      "path": [
+        "Backup and Sync"
+      ],
+      "plugin": "com.intellij",
+      "provider": "com.intellij.settingsSync.core.config.SettingsSyncConfigurableProvider"
+    },
+    {
+      "class": "com.intellij.openapi.options.advanced.AdvancedSettingsConfigurable",
+      "id": "advanced.settings",
+      "path": [
+        "Advanced Settings"
+      ],
+      "plugin": "com.intellij"
+    }
+  ],
+  "version": "1.1.24",
+  "build": "263.7307.SNAPSHOT",
+  "toolbars": [
+    {
+      "class": "com.intellij.ide.ui.customization.CustomisedActionGroup",
+      "items": [
+        {
+          "button": false,
+          "class": "com.intellij.openapi.wm.impl.headertoolbar.ProjectToolbarWidgetAction",
+          "enabled": true,
+          "icon_class": "com.intellij.ui.DeferredIconImpl$DeferredIconAfterReplace",
+          "id": "main.toolbar.Project",
+          "kind": "action",
+          "shortcuts": [],
+          "text": "project-sample",
+          "thread": "BGT",
+          "visible": true
+        },
+        {
+          "button": true,
+          "class": "com.intellij.openapi.vcs.update.CommonUpdateProjectAction",
+          "class_plugin": "com.intellij.platform.vcs",
+          "enabled": true,
+          "icon": "actions/checkOut.svg",
+          "id": "Vcs.UpdateProject",
+          "kind": "action",
+          "shortcuts": [
+            "[ctrl pressed T]"
+          ],
+          "text": "Update Project...",
+          "thread": "BGT",
+          "visible": true
+        },
+        {
+          "button": true,
+          "class": "com.intellij.dvcs.push.VcsPushAction",
+          "class_plugin": "com.intellij.platform.vcs",
+          "enabled": true,
+          "icon": "vcs/push.svg",
+          "id": "Vcs.Push",
+          "kind": "action",
+          "shortcuts": [
+            "[shift ctrl pressed K]"
+          ],
+          "text": "Push…",
+          "thread": "BGT",
+          "visible": true
+        },
+        {
+          "button": false,
+          "class": "com.intellij.vcs.git.frontend.widget.GitToolbarWidgetAction",
+          "class_plugin": "Git4Idea",
+          "enabled": true,
+          "icon": "expui/general/vcs.svg",
+          "id": "main.toolbar.git.Branches",
+          "kind": "action",
+          "shortcuts": [],
+          "text": "main",
+          "thread": "BGT",
+          "visible": true
+        },
+        {
+          "button": false,
+          "class": "git4idea.ui.toolbar.GitMergeRebaseWidget",
+          "class_plugin": "Git4Idea",
+          "enabled": true,
+          "id": "main.toolbar.git.MergeRebase",
+          "kind": "action",
+          "shortcuts": [],
+          "text": "VCS Merge/Rebase Widget",
+          "thread": "BGT",
+          "visible": true
+        }
+      ],
+      "place": "MainToolbar"
+    },
+    {
+      "class": "com.intellij.ide.ui.customization.CustomisedActionGroup",
+      "items": [
+        {
+          "button": false,
+          "class": "com.intellij.execution.ui.RedesignedRunToolbarWrapper",
+          "enabled": true,
+          "id": "NewUiRunWidget",
+          "kind": "action",
+          "shortcuts": [],
+          "text": "Run Widget",
+          "thread": "BGT",
+          "visible": true
+        },
+        {
+          "button": true,
+          "class": "com.intellij.ide.actions.SearchEverywhereAction",
+          "enabled": true,
+          "icon": "actions/find.svg",
+          "id": "SearchEverywhere",
+          "kind": "action",
+          "shortcuts": [
+            "Press, release and hold Shift+Shift"
+          ],
+          "text": "Search Everywhere",
+          "thread": "BGT",
+          "visible": true
+        },
+        {
+          "button": true,
+          "class": "com.intellij.ide.actions.SettingsEntryPointAction",
+          "enabled": true,
+          "icon": "general/gearPlain.svg",
+          "id": "SettingsEntryPoint",
+          "kind": "group",
+          "shortcuts": [],
+          "text": "",
+          "thread": "BGT",
+          "visible": true
+        }
+      ],
+      "place": "MainToolbar"
+    },
+    {
+      "class": "com.intellij.openapi.actionSystem.DefaultActionGroup",
+      "group": "Vcs.Log.TextFilterSettings",
+      "items": [
+        {
+          "button": true,
+          "class": "com.intellij.vcs.log.ui.actions.EnableFilterByRegexAction",
+          "class_plugin": "com.intellij.platform.vcs",
+          "enabled": true,
+          "icon": "actions/regex.svg",
+          "id": "Vcs.Log.EnableFilterByRegexAction",
+          "kind": "action",
+          "shortcuts": [],
+          "text": "Regex",
+          "thread": "EDT",
+          "visible": true
+        },
+        {
+          "button": true,
+          "class": "com.intellij.vcs.log.ui.actions.EnableMatchCaseAction",
+          "class_plugin": "com.intellij.platform.vcs",
+          "enabled": true,
+          "icon": "actions/matchCase.svg",
+          "id": "Vcs.Log.MatchCaseAction",
+          "kind": "action",
+          "shortcuts": [],
+          "text": "Match Case",
+          "thread": "EDT",
+          "visible": true
+        }
+      ],
+      "place": "Vcs.Log.Toolbar"
+    },
+    {
+      "class": "com.intellij.openapi.actionSystem.DefaultActionGroup",
+      "items": [
+        {
+          "button": false,
+          "class": "com.intellij.vcs.log.ui.filter.VcsLogClassicFilterUi$MainUiActionComponent",
+          "class_plugin": "com.intellij.platform.vcs",
+          "enabled": true,
+          "kind": "action",
+          "shortcuts": [],
+          "text": "Filter by Branch",
+          "thread": "BGT",
+          "visible": true
+        },
+        {
+          "button": false,
+          "class": "com.intellij.vcs.log.ui.filter.VcsLogClassicFilterUi$MainUiActionComponent",
+          "class_plugin": "com.intellij.platform.vcs",
+          "enabled": true,
+          "kind": "action",
+          "shortcuts": [],
+          "text": "Filter by User",
+          "thread": "BGT",
+          "visible": true
+        },
+        {
+          "button": false,
+          "class": "com.intellij.vcs.log.ui.filter.VcsLogClassicFilterUi$MainUiActionComponent",
+          "class_plugin": "com.intellij.platform.vcs",
+          "enabled": true,
+          "kind": "action",
+          "shortcuts": [],
+          "text": "Filter by Date",
+          "thread": "BGT",
+          "visible": true
+        },
+        {
+          "button": false,
+          "class": "com.intellij.vcs.log.ui.filter.VcsLogClassicFilterUi$MainUiActionComponent",
+          "class_plugin": "com.intellij.platform.vcs",
+          "enabled": true,
+          "kind": "action",
+          "shortcuts": [],
+          "text": "Filter by Paths",
+          "thread": "BGT",
+          "visible": true
+        },
+        {
+          "button": false,
+          "class": "com.intellij.vcs.log.ui.filter.VcsLogGraphOptionsChooserGroup",
+          "class_plugin": "com.intellij.platform.vcs",
+          "enabled": true,
+          "icon": "icons/IntelliSort.svg",
+          "kind": "group",
+          "shortcuts": [],
+          "text": "Graph Options",
+          "thread": "EDT",
+          "visible": true
+        },
+        {
+          "button": false,
+          "class": "com.intellij.vcs.log.ui.actions.OpenAnotherLogTabAction$InEditor",
+          "class_plugin": "com.intellij.platform.vcs",
+          "enabled": true,
+          "icon": "actions/openNewTab.svg",
+          "id": "Vcs.Log.OpenAnotherTabInEditor",
+          "kind": "action",
+          "shortcuts": [
+            "[alt pressed G]"
+          ],
+          "text": "Open New Git Log Tab",
+          "thread": "BGT",
+          "visible": true
+        }
+      ],
+      "place": "Vcs.Log.Toolbar"
+    },
+    {
+      "class": "com.intellij.ide.ui.customization.CustomisedActionGroup",
+      "items": [
+        {
+          "button": true,
+          "class": "com.intellij.vcs.log.ui.actions.ResumeIndexingAction",
+          "class_plugin": "com.intellij.platform.vcs",
+          "enabled": true,
+          "icon": "process/progressResumeSmall.svg",
+          "id": "Vcs.Log.ResumeIndexing",
+          "kind": "action",
+          "shortcuts": [],
+          "text": "Enable Git Log Indexing",
+          "thread": "BGT",
+          "visible": true
+        },
+        {
+          "button": true,
+          "class": "com.intellij.vcs.log.ui.actions.RefreshLogAction",
+          "class_plugin": "com.intellij.platform.vcs",
+          "enabled": true,
+          "icon": "actions/refresh.svg",
+          "id": "Vcs.Log.Refresh",
+          "kind": "action",
+          "shortcuts": [
+            "[ctrl pressed F5]"
+          ],
+          "text": "Refresh",
+          "thread": "BGT",
+          "visible": true
+        },
+        {
+          "button": true,
+          "class": "com.intellij.dvcs.cherrypick.VcsCherryPickAction",
+          "class_plugin": "com.intellij.platform.vcs",
+          "enabled": false,
+          "icon": "icons/cherryPick.svg",
+          "id": "Vcs.CherryPick",
+          "kind": "action",
+          "shortcuts": [],
+          "text": "Cherry-Pick",
+          "thread": "BGT",
+          "visible": true
+        },
+        {
+          "button": true,
+          "class": "com.intellij.vcs.log.ui.actions.VcsLogToolbarPopupActionGroup",
+          "class_plugin": "com.intellij.platform.vcs",
+          "enabled": true,
+          "icon": "actions/groupBy.svg",
+          "id": "Vcs.Log.PresentationSettings",
+          "kind": "group",
+          "shortcuts": [],
+          "text": "View Options",
+          "thread": "BGT",
+          "visible": true
+        },
+        {
+          "button": true,
+          "class": "com.intellij.vcs.log.ui.actions.GoToHashOrRefAction",
+          "class_plugin": "com.intellij.platform.vcs",
+          "enabled": true,
+          "icon": "actions/find.svg",
+          "id": "Vcs.Log.GoToRef",
+          "kind": "action",
+          "shortcuts": [
+            "[ctrl pressed F]",
+            "[alt pressed F3]"
+          ],
+          "text": "Go To Hash/Branch/Tag",
+          "thread": "BGT",
+          "visible": true
+        }
+      ],
+      "place": "Vcs.Log.Toolbar"
+    },
+    {
+      "class": "com.intellij.openapi.actionSystem.DefaultActionGroup",
+      "items": [
+        {
+          "button": true,
+          "class": "com.intellij.openapi.vcs.changes.ui.ChangesBrowserBase$MyShowDiffAction",
+          "class_plugin": "com.intellij.platform.vcs",
+          "enabled": false,
+          "icon": "actions/diff.svg",
+          "kind": "action",
+          "shortcuts": [
+            "[ctrl pressed D]"
+          ],
+          "text": "Show Diff",
+          "thread": "BGT",
+          "visible": true
+        },
+        {
+          "button": true,
+          "class": "com.intellij.openapi.vcs.changes.actions.RevertSelectedChangesAction$Revert",
+          "class_plugin": "com.intellij.platform.vcs",
+          "enabled": false,
+          "icon": "actions/rollback.svg",
+          "id": "Vcs.RevertSelectedChanges",
+          "kind": "action",
+          "shortcuts": [],
+          "text": "Revert Selected Changes",
+          "thread": "BGT",
+          "visible": true
+        },
+        {
+          "button": true,
+          "class": "com.intellij.openapi.actionSystem.DefaultActionGroup",
+          "enabled": true,
+          "icon": "actions/groupBy.svg",
+          "id": "Vcs.Log.ChangesBrowser.PresentationSettings",
+          "kind": "group",
+          "shortcuts": [],
+          "text": "View Options",
+          "thread": "BGT",
+          "visible": true
+        }
+      ],
+      "place": "ChangesBrowser"
+    },
+    {
+      "class": "com.intellij.openapi.actionSystem.DefaultActionGroup",
+      "items": [
+        {
+          "button": true,
+          "class": "com.intellij.platform.ide.nonModalWelcomeScreen.actions.WelcomeScreenHiddenActionWithRemoteSpec",
+          "class_plugin": "com.intellij",
+          "enabled": false,
+          "icon": "actions/expandall.svg",
+          "id": "ExpandAll",
+          "kind": "action",
+          "shortcuts": [
+            "[ctrl pressed ADD]",
+            "[ctrl pressed EQUALS]"
+          ],
+          "text": "Expand All",
+          "thread": "BGT",
+          "visible": true
+        },
+        {
+          "button": true,
+          "class": "com.intellij.platform.ide.nonModalWelcomeScreen.actions.WelcomeScreenHiddenActionWithRemoteSpec",
+          "class_plugin": "com.intellij",
+          "enabled": false,
+          "icon": "actions/collapseall.svg",
+          "id": "CollapseAll",
+          "kind": "action",
+          "shortcuts": [
+            "[ctrl pressed SUBTRACT]",
+            "[ctrl pressed MINUS]"
+          ],
+          "text": "Collapse All",
+          "thread": "BGT",
+          "visible": true
+        }
+      ],
+      "place": "TreeActionsToolbar"
+    },
+    {
+      "class": "com.intellij.openapi.actionSystem.DefaultActionGroup",
+      "items": [
+        {
+          "button": true,
+          "class": "com.intellij.openapi.actionSystem.DefaultActionGroup",
+          "enabled": true,
+          "icon": "actions/more.svg",
+          "id": "EditorTabsEntryPoint",
+          "kind": "group",
+          "shortcuts": [],
+          "text": "Recent Files, Tab Actions, and More",
+          "thread": "BGT",
+          "visible": true
+        }
+      ],
+      "place": "TabsMoreToolbar"
+    },
+    {
+      "class": "com.intellij.toolWindow.ToolWindowHeader$2",
+      "items": [
+        {
+          "button": true,
+          "class": "com.intellij.toolWindow.ToolWindowHeader$ShowOptionsAction",
+          "enabled": true,
+          "icon": "actions/more.svg",
+          "kind": "action",
+          "shortcuts": [],
+          "text": "Options",
+          "thread": "BGT",
+          "visible": true
+        },
+        {
+          "button": true,
+          "class": "com.intellij.toolWindow.ToolWindowHeader$HideAction",
+          "enabled": true,
+          "icon": "general/hideToolWindow.svg",
+          "kind": "action",
+          "shortcuts": [
+            "[shift pressed ESCAPE]"
+          ],
+          "text": "Hide",
+          "thread": "BGT",
+          "visible": true
+        }
+      ],
+      "place": "ToolwindowTitle"
+    },
+    {
+      "class": "com.intellij.openapi.actionSystem.DefaultActionGroup",
+      "group": "ChangesViewToolbar.Shared",
+      "items": [
+        {
+          "button": true,
+          "class": "com.intellij.openapi.vcs.changes.actions.RefreshAction",
+          "class_plugin": "com.intellij.platform.vcs",
+          "enabled": true,
+          "icon": "actions/refresh.svg",
+          "id": "ChangesView.Refresh",
+          "kind": "action",
+          "shortcuts": [],
+          "text": "Refresh",
+          "thread": "BGT",
+          "visible": true
+        },
+        {
+          "button": true,
+          "class": "com.intellij.openapi.vcs.changes.actions.RollbackAction",
+          "class_plugin": "com.intellij.platform.vcs",
+          "enabled": true,
+          "icon": "actions/rollback.svg",
+          "id": "ChangesView.Revert",
+          "kind": "action",
+          "shortcuts": [
+            "[ctrl alt pressed Z]"
+          ],
+          "text": "Rollback…",
+          "thread": "BGT",
+          "visible": true
+        },
+        {
+          "button": true,
+          "class": "com.intellij.diff.actions.ShowDiffAction",
+          "enabled": true,
+          "icon": "actions/diff.svg",
+          "id": "Diff.ShowDiff",
+          "kind": "action",
+          "shortcuts": [
+            "[ctrl pressed D]"
+          ],
+          "text": "Show Diff",
+          "thread": "BGT",
+          "visible": true
+        },
+        {
+          "button": true,
+          "class": "com.intellij.openapi.vcs.changes.actions.ShelveSilentlyAction",
+          "class_plugin": "com.intellij.platform.vcs",
+          "enabled": true,
+          "icon": "vcs/shelveSilent.svg",
+          "id": "ChangesView.ShelveSilently",
+          "kind": "action",
+          "shortcuts": [
+            "[shift ctrl pressed H]"
+          ],
+          "text": "Shelve Silently",
+          "thread": "BGT",
+          "visible": true
+        },
+        {
+          "button": true,
+          "class": "com.intellij.openapi.actionSystem.DefaultActionGroup",
+          "enabled": true,
+          "icon": "actions/show.svg",
+          "id": "ChangesView.ViewOptions",
+          "kind": "group",
+          "shortcuts": [],
+          "text": "View Options",
+          "thread": "BGT",
+          "visible": true
+        },
+        {
+          "button": true,
+          "class": "com.intellij.openapi.vcs.changes.actions.SelectInChangesViewAction",
+          "class_plugin": "com.intellij",
+          "enabled": false,
+          "icon": "general/locate.svg",
+          "id": "ChangesView.SelectFile",
+          "kind": "action",
+          "shortcuts": [],
+          "text": "Select Opened File in Changes View",
+          "thread": "EDT",
+          "visible": true
+        },
+        {
+          "button": true,
+          "class": "com.intellij.platform.ide.nonModalWelcomeScreen.actions.WelcomeScreenHiddenActionWithRemoteSpec",
+          "class_plugin": "com.intellij",
+          "enabled": true,
+          "icon": "actions/expandall.svg",
+          "id": "ExpandAll",
+          "kind": "action",
+          "shortcuts": [
+            "[ctrl pressed ADD]",
+            "[ctrl pressed EQUALS]"
+          ],
+          "text": "Expand All",
+          "thread": "BGT",
+          "visible": true
+        },
+        {
+          "button": true,
+          "class": "com.intellij.platform.ide.nonModalWelcomeScreen.actions.WelcomeScreenHiddenActionWithRemoteSpec",
+          "class_plugin": "com.intellij",
+          "enabled": true,
+          "icon": "actions/collapseall.svg",
+          "id": "CollapseAll",
+          "kind": "action",
+          "shortcuts": [
+            "[ctrl pressed SUBTRACT]",
+            "[ctrl pressed MINUS]"
+          ],
+          "text": "Collapse All",
+          "thread": "BGT",
+          "visible": true
+        }
+      ],
+      "place": "ChangesViewToolbar"
+    },
+    {
+      "class": "com.intellij.openapi.actionSystem.DefaultActionGroup",
+      "group": "ChangesView.CommitToolbar",
+      "items": [
+        {
+          "button": false,
+          "class": "com.intellij.vcs.commit.ToggleAmendCommitModeAction",
+          "class_plugin": "com.intellij.platform.vcs",
+          "enabled": true,
+          "id": "Vcs.ToggleAmendCommitMode",
+          "kind": "action",
+          "shortcuts": [
+            "[alt pressed M]"
+          ],
+          "text": "Amend",
+          "thread": "EDT",
+          "visible": true
+        },
+        {
+          "button": true,
+          "class": "com.intellij.openapi.vcs.actions.ShowMessageHistoryAction",
+          "class_plugin": "com.intellij.platform.vcs",
+          "enabled": false,
+          "icon": "vcs/historyInline.svg",
+          "id": "Vcs.ShowMessageHistory",
+          "kind": "action",
+          "shortcuts": [
+            "[ctrl pressed M]"
+          ],
+          "text": "Commit Message History",
+          "thread": "BGT",
+          "visible": true
+        }
+      ],
+      "place": "ChangesView.CommitToolbar"
+    },
+    {
+      "class": "com.intellij.openapi.actionSystem.DefaultActionGroup",
+      "items": [
+        {
+          "button": false,
+          "class": "git4idea.actions.GitCommitAndPushExecutorAction",
+          "class_plugin": "Git4Idea",
+          "enabled": true,
+          "id": "Git.Commit.And.Push.Executor",
+          "kind": "action",
+          "shortcuts": [
+            "[ctrl alt pressed K]"
+          ],
+          "text": "Commit and Push…",
+          "thread": "EDT",
+          "visible": true
+        }
+      ],
+      "place": "ChangesView.CommitButtonsToolbar"
+    },
+    {
+      "class": "com.intellij.openapi.actionSystem.DefaultActionGroup",
+      "items": [
+        {
+          "button": true,
+          "class": "com.intellij.openapi.vcs.actions.ShowCommitOptionsAction",
+          "class_plugin": "com.intellij.platform.vcs",
+          "enabled": true,
+          "icon": "general/gearPlain.svg",
+          "id": "ChangesView.ShowCommitOptions",
+          "kind": "action",
+          "shortcuts": [
+            "[ctrl pressed O]"
+          ],
+          "text": "Show Commit Options",
+          "thread": "EDT",
+          "visible": true
+        }
+      ],
+      "place": "ChangesView.ShowCommitOptions"
+    },
+    {
+      "class": "com.intellij.ide.ui.customization.CustomisedActionGroup",
+      "items": [
+        {
+          "button": true,
+          "class": "com.intellij.vcs.log.ui.actions.ResumeIndexingAction",
+          "class_plugin": "com.intellij.platform.vcs",
+          "enabled": true,
+          "icon": "process/progressResumeSmall.svg",
+          "id": "Vcs.Log.ResumeIndexing",
+          "kind": "action",
+          "shortcuts": [],
+          "text": "Enable Git Log Indexing",
+          "thread": "BGT",
+          "visible": true
+        },
+        {
+          "button": true,
+          "class": "com.intellij.vcs.log.ui.actions.RefreshLogAction",
+          "class_plugin": "com.intellij.platform.vcs",
+          "enabled": true,
+          "icon": "actions/refresh.svg",
+          "id": "Vcs.Log.Refresh",
+          "kind": "action",
+          "shortcuts": [
+            "[ctrl pressed F5]"
+          ],
+          "text": "Refresh",
+          "thread": "BGT",
+          "visible": true
+        },
+        {
+          "button": true,
+          "class": "com.intellij.dvcs.cherrypick.VcsCherryPickAction",
+          "class_plugin": "com.intellij.platform.vcs",
+          "enabled": true,
+          "icon": "icons/cherryPick.svg",
+          "id": "Vcs.CherryPick",
+          "kind": "action",
+          "shortcuts": [],
+          "text": "Cherry-Pick",
+          "thread": "BGT",
+          "visible": true
+        },
+        {
+          "button": true,
+          "class": "com.intellij.vcs.log.ui.actions.VcsLogToolbarPopupActionGroup",
+          "class_plugin": "com.intellij.platform.vcs",
+          "enabled": true,
+          "icon": "actions/groupBy.svg",
+          "id": "Vcs.Log.PresentationSettings",
+          "kind": "group",
+          "shortcuts": [],
+          "text": "View Options",
+          "thread": "BGT",
+          "visible": true
+        },
+        {
+          "button": true,
+          "class": "com.intellij.vcs.log.ui.actions.GoToHashOrRefAction",
+          "class_plugin": "com.intellij.platform.vcs",
+          "enabled": true,
+          "icon": "actions/find.svg",
+          "id": "Vcs.Log.GoToRef",
+          "kind": "action",
+          "shortcuts": [
+            "[ctrl pressed F]",
+            "[alt pressed F3]"
+          ],
+          "text": "Go To Hash/Branch/Tag",
+          "thread": "BGT",
+          "visible": true
+        }
+      ],
+      "place": "Vcs.Log.Toolbar"
+    },
+    {
+      "class": "com.intellij.openapi.actionSystem.DefaultActionGroup",
+      "items": [
+        {
+          "button": true,
+          "class": "com.intellij.openapi.vcs.changes.ui.ChangesBrowserBase$MyShowDiffAction",
+          "class_plugin": "com.intellij.platform.vcs",
+          "enabled": true,
+          "icon": "actions/diff.svg",
+          "kind": "action",
+          "shortcuts": [
+            "[ctrl pressed D]"
+          ],
+          "text": "Show Diff",
+          "thread": "BGT",
+          "visible": true
+        },
+        {
+          "button": true,
+          "class": "com.intellij.openapi.vcs.changes.actions.RevertSelectedChangesAction$Revert",
+          "class_plugin": "com.intellij.platform.vcs",
+          "enabled": false,
+          "icon": "actions/rollback.svg",
+          "id": "Vcs.RevertSelectedChanges",
+          "kind": "action",
+          "shortcuts": [],
+          "text": "Revert Selected Changes",
+          "thread": "BGT",
+          "visible": true
+        },
+        {
+          "button": true,
+          "class": "com.intellij.openapi.vcs.actions.TabbedShowHistoryForRevisionAction",
+          "class_plugin": "com.intellij.platform.vcs",
+          "enabled": false,
+          "icon": "vcs/history.svg",
+          "id": "Vcs.ShowHistoryForRevision",
+          "kind": "action",
+          "shortcuts": [],
+          "text": "History Up to Here",
+          "thread": "BGT",
+          "visible": true
+        },
+        {
+          "button": true,
+          "class": "com.intellij.openapi.actionSystem.DefaultActionGroup",
+          "enabled": true,
+          "icon": "actions/groupBy.svg",
+          "id": "Vcs.Log.ChangesBrowser.PresentationSettings",
+          "kind": "group",
+          "shortcuts": [],
+          "text": "View Options",
+          "thread": "BGT",
+          "visible": true
+        }
+      ],
+      "place": "ChangesBrowser"
+    },
+    {
+      "class": "com.intellij.openapi.actionSystem.DefaultActionGroup",
+      "items": [
+        {
+          "button": true,
+          "class": "com.intellij.platform.ide.nonModalWelcomeScreen.actions.WelcomeScreenHiddenActionWithRemoteSpec",
+          "class_plugin": "com.intellij",
+          "enabled": true,
+          "icon": "actions/expandall.svg",
+          "id": "ExpandAll",
+          "kind": "action",
+          "shortcuts": [
+            "[ctrl pressed ADD]",
+            "[ctrl pressed EQUALS]"
+          ],
+          "text": "Expand All",
+          "thread": "BGT",
+          "visible": true
+        },
+        {
+          "button": true,
+          "class": "com.intellij.platform.ide.nonModalWelcomeScreen.actions.WelcomeScreenHiddenActionWithRemoteSpec",
+          "class_plugin": "com.intellij",
+          "enabled": true,
+          "icon": "actions/collapseall.svg",
+          "id": "CollapseAll",
+          "kind": "action",
+          "shortcuts": [
+            "[ctrl pressed SUBTRACT]",
+            "[ctrl pressed MINUS]"
+          ],
+          "text": "Collapse All",
+          "thread": "BGT",
+          "visible": true
+        }
+      ],
+      "place": "TreeActionsToolbar"
+    },
+    {
+      "class": "com.intellij.toolWindow.ToolWindowHeader$2",
+      "items": [
+        {
+          "button": true,
+          "class": "com.intellij.platform.ide.nonModalWelcomeScreen.actions.WelcomeScreenProxyAction",
+          "class_plugin": "com.intellij",
+          "enabled": true,
+          "icon_class": "com.intellij.ui.LayeredIcon",
+          "id": "NewElement",
+          "kind": "action",
+          "shortcuts": [
+            "[alt pressed INSERT]"
+          ],
+          "text": "New File or Directory…",
+          "thread": "BGT",
+          "visible": true
+        },
+        {
+          "button": true,
+          "class": "com.intellij.platform.ide.nonModalWelcomeScreen.actions.WelcomeScreenHiddenActionWithRemoteSpec",
+          "class_plugin": "com.intellij",
+          "enabled": true,
+          "icon": "general/locate.svg",
+          "id": "SelectInProjectView",
+          "kind": "action",
+          "shortcuts": [],
+          "text": "Select Opened File (Alt+F1, 1)",
+          "thread": "BGT",
+          "visible": true
+        },
+        {
+          "button": false,
+          "class": "com.intellij.platform.ide.nonModalWelcomeScreen.actions.WelcomeScreenHiddenActionWithRemoteSpec",
+          "class_plugin": "com.intellij",
+          "enabled": true,
+          "icon": "actions/expandall.svg",
+          "id": "ExpandRecursively",
+          "kind": "action",
+          "shortcuts": [
+            "[ctrl pressed ADD]",
+            "[ctrl pressed EQUALS]"
+          ],
+          "text": "Expand Selected",
+          "thread": "BGT",
+          "visible": true
+        },
+        {
+          "button": true,
+          "class": "com.intellij.platform.ide.nonModalWelcomeScreen.actions.WelcomeScreenHiddenActionWithRemoteSpec",
+          "class_plugin": "com.intellij",
+          "enabled": true,
+          "icon": "actions/collapseall.svg",
+          "id": "CollapseAll",
+          "kind": "action",
+          "shortcuts": [
+            "[ctrl pressed SUBTRACT]",
+            "[ctrl pressed MINUS]"
+          ],
+          "text": "Collapse All",
+          "thread": "BGT",
+          "visible": true
+        },
+        {
+          "button": true,
+          "class": "com.intellij.toolWindow.ToolWindowHeader$ShowOptionsAction",
+          "enabled": true,
+          "icon": "actions/more.svg",
+          "kind": "action",
+          "shortcuts": [],
+          "text": "Options",
+          "thread": "BGT",
+          "visible": true
+        },
+        {
+          "button": true,
+          "class": "com.intellij.toolWindow.ToolWindowHeader$HideAction",
+          "enabled": true,
+          "icon": "general/hideToolWindow.svg",
+          "kind": "action",
+          "shortcuts": [
+            "[shift pressed ESCAPE]"
+          ],
+          "text": "Hide",
+          "thread": "BGT",
+          "visible": true
+        }
+      ],
+      "place": "ToolwindowTitle"
+    },
+    {
+      "class": "com.intellij.openapi.actionSystem.DefaultActionGroup",
+      "items": [
+        {
+          "button": true,
+          "class": "com.intellij.diff.actions.impl.DiffPreviousDifferenceAction",
+          "enabled": false,
+          "icon": "actions/previousOccurence.svg",
+          "id": "PreviousDiff",
+          "kind": "action",
+          "shortcuts": [
+            "[shift pressed F7]"
+          ],
+          "text": "Previous Difference",
+          "thread": "EDT",
+          "visible": true
+        },
+        {
+          "button": true,
+          "class": "com.intellij.diff.actions.impl.DiffNextDifferenceAction",
+          "enabled": true,
+          "icon": "actions/nextOccurence.svg",
+          "id": "NextDiff",
+          "kind": "action",
+          "shortcuts": [
+            "[pressed F7]"
+          ],
+          "text": "Next Difference",
+          "thread": "EDT",
+          "visible": true
+        },
+        {
+          "button": true,
+          "class": "com.intellij.diff.actions.impl.OpenInEditorAction",
+          "enabled": true,
+          "icon": "actions/editSource.svg",
+          "id": "Diff.OpenInEditor",
+          "kind": "action",
+          "shortcuts": [
+            "[pressed F4]"
+          ],
+          "text": "Jump to Source",
+          "thread": "BGT",
+          "visible": true
+        },
+        {
+          "button": true,
+          "class": "com.intellij.diff.actions.impl.DiffPreviousFileAction",
+          "enabled": false,
+          "icon": "actions/back.svg",
+          "id": "Diff.PrevChange",
+          "kind": "action",
+          "shortcuts": [
+            "[shift alt pressed LEFT]"
+          ],
+          "text": "Compare Previous File",
+          "thread": "EDT",
+          "visible": true
+        },
+        {
+          "button": false,
+          "class": "com.intellij.openapi.vcs.changes.actions.diff.PresentableGoToChangePopupAction",
+          "class_plugin": "com.intellij.platform.vcs",
+          "enabled": true,
+          "kind": "action",
+          "shortcuts": [],
+          "text": "1/2 files",
+          "thread": "EDT",
+          "visible": true
+        },
+        {
+          "button": true,
+          "class": "com.intellij.diff.actions.impl.DiffNextFileAction",
+          "enabled": true,
+          "icon": "actions/forward.svg",
+          "id": "Diff.NextChange",
+          "kind": "action",
+          "shortcuts": [
+            "[shift alt pressed RIGHT]"
+          ],
+          "text": "Compare Next File",
+          "thread": "EDT",
+          "visible": true
+        },
+        {
+          "button": true,
+          "class": "com.intellij.diff.tools.simple.SimpleDiffViewer$MyToggleExpandByDefaultAction",
+          "enabled": true,
+          "icon": "actions/collapseall.svg",
+          "kind": "action",
+          "shortcuts": [],
+          "text": "Collapse Unchanged Fragments",
+          "thread": "EDT",
+          "visible": true
+        }
+      ],
+      "place": "DiffToolbar"
+    },
+    {
+      "class": "com.intellij.openapi.actionSystem.DefaultActionGroup",
+      "items": [
+        {
+          "button": true,
+          "class": "com.intellij.diff.actions.impl.SetEditorSettingsActionGroup",
+          "enabled": true,
+          "icon": "general/gearPlain.svg",
+          "kind": "group",
+          "shortcuts": [],
+          "text": "Settings",
+          "thread": "BGT",
+          "visible": true
+        }
+      ],
+      "place": "DiffRightToolbar"
+    },
+    {
+      "class": "com.intellij.openapi.actionSystem.DefaultActionGroup",
+      "items": [
+        {
+          "button": true,
+          "class": "com.intellij.vcs.log.ui.actions.VcsLogToolWindowDropdownActionGroup",
+          "class_plugin": "com.intellij.platform.vcs",
+          "enabled": true,
+          "icon": "toolbar/expand.svg",
+          "id": "Vcs.Log.ToolWindow.TabActions.DropDown",
+          "kind": "group",
+          "shortcuts": [],
+          "thread": "BGT",
+          "visible": true
+        }
+      ],
+      "place": "ToolwindowTitle"
+    },
+    {
+      "class": "com.intellij.openapi.actionSystem.DefaultActionGroup",
+      "items": [
+        {
+          "button": true,
+          "class": "com.intellij.openapi.editor.actions.ToggleUseSoftWrapsToolbarAction",
+          "enabled": true,
+          "icon": "actions/toggleSoftWrap.svg",
+          "kind": "action",
+          "shortcuts": [],
+          "text": "Soft-Wrap",
+          "thread": "BGT",
+          "visible": true
+        },
+        {
+          "button": true,
+          "class": "com.intellij.openapi.editor.actions.ScrollToTheEndToolbarAction",
+          "enabled": true,
+          "icon": "runConfigurations/scroll_down.svg",
+          "kind": "action",
+          "shortcuts": [],
+          "text": "Scroll to End",
+          "thread": "EDT",
+          "visible": true
+        },
+        {
+          "button": true,
+          "class": "com.intellij.execution.impl.ConsoleViewImpl$ClearThisConsoleAction",
+          "enabled": true,
+          "icon": "actions/gc.svg",
+          "kind": "action",
+          "shortcuts": [],
+          "text": "Clear All",
+          "thread": "EDT",
+          "visible": true
+        }
+      ],
+      "place": "VcsManager"
+    }
+  ],
+  "states": {
+    "commit": {
+      "selection": [
+        {
+          "class": "com.intellij.vcs.log.ui.frame.VcsLogMainGraphTable",
+          "count": 0
+        },
+        {
+          "class": "com.intellij.openapi.vcs.changes.ui.AsyncChangesBrowserBase$AsyncChangesBrowserTreeList",
+          "count": 0
+        },
+        {
+          "class": "com.intellij.openapi.vcs.changes.LocalChangesListView",
+          "count": 1,
+          "node": "com.intellij.openapi.vcs.changes.ui.ChangesBrowserChangeListNode"
+        }
+      ],
+      "toolbars": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12
+      ],
+      "windows": {
+        "Backup and Sync History": {
+          "anchor": "left",
+          "available": false,
+          "button": true,
+          "stripe": "Backup and Sync History",
+          "visible": false
+        },
+        "Bookmarks": {
+          "anchor": "left",
+          "available": true,
+          "button": true,
+          "stripe": "Bookmarks",
+          "visible": false
+        },
+        "Commit": {
+          "anchor": "left",
+          "available": true,
+          "button": true,
+          "component": "com.intellij.openapi.vcs.changes.ChangesViewManager$ChangesViewToolWindowPanel",
+          "stripe": "Commit",
+          "tabs": [
+            null
+          ],
+          "visible": true
+        },
+        "Merge Requests": {
+          "anchor": "left",
+          "available": false,
+          "button": true,
+          "stripe": "Merge Requests",
+          "visible": false
+        },
+        "Notifications": {
+          "anchor": "right",
+          "available": true,
+          "button": true,
+          "stripe": "Notifications",
+          "visible": false
+        },
+        "Project": {
+          "anchor": "left",
+          "available": true,
+          "button": true,
+          "stripe": "Project",
+          "visible": false
+        },
+        "Pull Requests": {
+          "anchor": "left",
+          "available": false,
+          "button": true,
+          "stripe": "Pull Requests",
+          "visible": false
+        },
+        "Terminal": {
+          "anchor": "bottom",
+          "available": true,
+          "button": true,
+          "stripe": "Terminal",
+          "visible": false
+        },
+        "Version Control": {
+          "anchor": "bottom",
+          "available": true,
+          "button": true,
+          "stripe": "Git",
+          "tabs": [],
+          "visible": false
+        }
+      }
+    },
+    "log": {
+      "selection": [
+        {
+          "class": "com.intellij.vcs.log.ui.frame.VcsLogMainGraphTable",
+          "count": 1
+        },
+        {
+          "class": "com.intellij.openapi.vcs.changes.ui.AsyncChangesBrowserBase$AsyncChangesBrowserTreeList",
+          "count": 0
+        },
+        {
+          "class": "com.intellij.openapi.vcs.changes.LocalChangesListView",
+          "count": 1,
+          "node": "com.intellij.openapi.vcs.changes.ui.ChangesBrowserChangeListNode"
+        }
+      ],
+      "toolbars": [
+        0,
+        1,
+        2,
+        3,
+        13,
+        14,
+        15,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12
+      ],
+      "windows": {
+        "Backup and Sync History": {
+          "anchor": "left",
+          "available": false,
+          "button": true,
+          "stripe": "Backup and Sync History",
+          "visible": false
+        },
+        "Bookmarks": {
+          "anchor": "left",
+          "available": true,
+          "button": true,
+          "stripe": "Bookmarks",
+          "visible": false
+        },
+        "Commit": {
+          "anchor": "left",
+          "available": true,
+          "button": true,
+          "component": "com.intellij.openapi.vcs.changes.ChangesViewManager$ChangesViewToolWindowPanel",
+          "stripe": "Commit",
+          "tabs": [
+            null
+          ],
+          "visible": true
+        },
+        "Merge Requests": {
+          "anchor": "left",
+          "available": false,
+          "button": true,
+          "stripe": "Merge Requests",
+          "visible": false
+        },
+        "Notifications": {
+          "anchor": "right",
+          "available": true,
+          "button": true,
+          "stripe": "Notifications",
+          "visible": false
+        },
+        "Project": {
+          "anchor": "left",
+          "available": true,
+          "button": true,
+          "stripe": "Project",
+          "visible": false
+        },
+        "Pull Requests": {
+          "anchor": "left",
+          "available": false,
+          "button": true,
+          "stripe": "Pull Requests",
+          "visible": false
+        },
+        "Terminal": {
+          "anchor": "bottom",
+          "available": true,
+          "button": true,
+          "stripe": "Terminal",
+          "visible": false
+        },
+        "Version Control": {
+          "anchor": "bottom",
+          "available": true,
+          "button": true,
+          "stripe": "Git",
+          "tabs": [],
+          "visible": false
+        }
+      }
+    },
+    "project": {
+      "selection": [
+        {
+          "class": "com.intellij.vcs.log.ui.frame.VcsLogMainGraphTable",
+          "count": 1
+        },
+        {
+          "class": "com.intellij.openapi.vcs.changes.ui.AsyncChangesBrowserBase$AsyncChangesBrowserTreeList",
+          "count": 0
+        },
+        {
+          "class": "com.intellij.openapi.vcs.changes.LocalChangesListView",
+          "count": 1,
+          "node": "com.intellij.openapi.vcs.changes.ui.ChangesBrowserChangeListNode"
+        },
+        {
+          "class": "com.intellij.ide.projectView.impl.ProjectViewPane$MyProjectViewTree",
+          "count": 1,
+          "node": "com.intellij.ui.tree.StructureTreeModel$Node"
+        }
+      ],
+      "toolbars": [
+        0,
+        1,
+        2,
+        3,
+        13,
+        14,
+        15,
+        7,
+        9,
+        10,
+        11,
+        12,
+        16
+      ],
+      "windows": {
+        "Backup and Sync History": {
+          "anchor": "left",
+          "available": false,
+          "button": true,
+          "stripe": "Backup and Sync History",
+          "visible": false
+        },
+        "Bookmarks": {
+          "anchor": "left",
+          "available": true,
+          "button": true,
+          "stripe": "Bookmarks",
+          "visible": false
+        },
+        "Commit": {
+          "anchor": "left",
+          "available": true,
+          "button": true,
+          "component": "com.intellij.openapi.vcs.changes.ChangesViewManager$ChangesViewToolWindowPanel",
+          "stripe": "Commit",
+          "tabs": [
+            null
+          ],
+          "visible": true
+        },
+        "Merge Requests": {
+          "anchor": "left",
+          "available": false,
+          "button": true,
+          "stripe": "Merge Requests",
+          "visible": false
+        },
+        "Notifications": {
+          "anchor": "right",
+          "available": true,
+          "button": true,
+          "stripe": "Notifications",
+          "visible": false
+        },
+        "Project": {
+          "anchor": "left",
+          "available": true,
+          "button": true,
+          "component": "com.intellij.openapi.actionSystem.UiDataProvider$Companion$wrapComponent$1",
+          "stripe": "Project",
+          "tabs": [
+            "Project"
+          ],
+          "visible": true
+        },
+        "Pull Requests": {
+          "anchor": "left",
+          "available": false,
+          "button": true,
+          "stripe": "Pull Requests",
+          "visible": false
+        },
+        "Terminal": {
+          "anchor": "bottom",
+          "available": true,
+          "button": true,
+          "stripe": "Terminal",
+          "visible": false
+        },
+        "Version Control": {
+          "anchor": "bottom",
+          "available": true,
+          "button": true,
+          "stripe": "Git",
+          "tabs": [],
+          "visible": false
+        }
+      }
+    },
+    "selected": {
+      "selection": [
+        {
+          "class": "com.intellij.vcs.log.ui.frame.VcsLogMainGraphTable",
+          "count": 1
+        },
+        {
+          "class": "com.intellij.openapi.vcs.changes.ui.AsyncChangesBrowserBase$AsyncChangesBrowserTreeList",
+          "count": 0
+        },
+        {
+          "class": "com.intellij.openapi.vcs.changes.LocalChangesListView",
+          "count": 1,
+          "file": "display.ini",
+          "node": "com.intellij.openapi.vcs.changes.ui.ChangesBrowserChangeNode"
+        },
+        {
+          "class": "com.intellij.ide.projectView.impl.ProjectViewPane$MyProjectViewTree",
+          "count": 1,
+          "node": "com.intellij.ui.tree.StructureTreeModel$Node"
+        }
+      ],
+      "toolbars": [
+        0,
+        1,
+        2,
+        3,
+        13,
+        14,
+        15,
+        7,
+        9,
+        10,
+        11,
+        12,
+        16
+      ],
+      "windows": {
+        "Backup and Sync History": {
+          "anchor": "left",
+          "available": false,
+          "button": true,
+          "stripe": "Backup and Sync History",
+          "visible": false
+        },
+        "Bookmarks": {
+          "anchor": "left",
+          "available": true,
+          "button": true,
+          "stripe": "Bookmarks",
+          "visible": false
+        },
+        "Commit": {
+          "anchor": "left",
+          "available": true,
+          "button": true,
+          "component": "com.intellij.openapi.vcs.changes.ChangesViewManager$ChangesViewToolWindowPanel",
+          "stripe": "Commit",
+          "tabs": [
+            null
+          ],
+          "visible": true
+        },
+        "Merge Requests": {
+          "anchor": "left",
+          "available": false,
+          "button": true,
+          "stripe": "Merge Requests",
+          "visible": false
+        },
+        "Notifications": {
+          "anchor": "right",
+          "available": true,
+          "button": true,
+          "stripe": "Notifications",
+          "visible": false
+        },
+        "Project": {
+          "anchor": "left",
+          "available": true,
+          "button": true,
+          "component": "com.intellij.openapi.actionSystem.UiDataProvider$Companion$wrapComponent$1",
+          "stripe": "Project",
+          "tabs": [
+            "Project"
+          ],
+          "visible": true
+        },
+        "Pull Requests": {
+          "anchor": "left",
+          "available": false,
+          "button": true,
+          "stripe": "Pull Requests",
+          "visible": false
+        },
+        "Terminal": {
+          "anchor": "bottom",
+          "available": true,
+          "button": true,
+          "stripe": "Terminal",
+          "visible": false
+        },
+        "Version Control": {
+          "anchor": "bottom",
+          "available": true,
+          "button": true,
+          "stripe": "Git",
+          "tabs": [],
+          "visible": false
+        }
+      }
+    },
+    "diff": {
+      "selection": [
+        {
+          "class": "com.intellij.openapi.vcs.changes.LocalChangesListView",
+          "count": 1,
+          "file": "display.ini",
+          "node": "com.intellij.openapi.vcs.changes.ui.ChangesBrowserChangeNode"
+        },
+        {
+          "class": "com.intellij.ide.projectView.impl.ProjectViewPane$MyProjectViewTree",
+          "count": 1,
+          "node": "com.intellij.ui.tree.StructureTreeModel$Node"
+        }
+      ],
+      "toolbars": [
+        0,
+        1,
+        17,
+        18,
+        7,
+        9,
+        10,
+        11,
+        12,
+        16
+      ],
+      "windows": {
+        "Backup and Sync History": {
+          "anchor": "left",
+          "available": false,
+          "button": true,
+          "stripe": "Backup and Sync History",
+          "visible": false
+        },
+        "Bookmarks": {
+          "anchor": "left",
+          "available": true,
+          "button": true,
+          "stripe": "Bookmarks",
+          "visible": false
+        },
+        "Commit": {
+          "anchor": "left",
+          "available": true,
+          "button": true,
+          "component": "com.intellij.openapi.vcs.changes.ChangesViewManager$ChangesViewToolWindowPanel",
+          "stripe": "Commit",
+          "tabs": [
+            null
+          ],
+          "visible": true
+        },
+        "Merge Requests": {
+          "anchor": "left",
+          "available": false,
+          "button": true,
+          "stripe": "Merge Requests",
+          "visible": false
+        },
+        "Notifications": {
+          "anchor": "right",
+          "available": true,
+          "button": true,
+          "stripe": "Notifications",
+          "visible": false
+        },
+        "Project": {
+          "anchor": "left",
+          "available": true,
+          "button": true,
+          "component": "com.intellij.openapi.actionSystem.UiDataProvider$Companion$wrapComponent$1",
+          "stripe": "Project",
+          "tabs": [
+            "Project"
+          ],
+          "visible": true
+        },
+        "Pull Requests": {
+          "anchor": "left",
+          "available": false,
+          "button": true,
+          "stripe": "Pull Requests",
+          "visible": false
+        },
+        "Terminal": {
+          "anchor": "bottom",
+          "available": true,
+          "button": true,
+          "stripe": "Terminal",
+          "visible": false
+        },
+        "Version Control": {
+          "anchor": "bottom",
+          "available": true,
+          "button": true,
+          "stripe": "Git",
+          "tabs": [],
+          "visible": false
+        }
+      }
+    },
+    "git": {
+      "selection": [
+        {
+          "class": "com.intellij.openapi.vcs.changes.LocalChangesListView",
+          "count": 1,
+          "file": "display.ini",
+          "node": "com.intellij.openapi.vcs.changes.ui.ChangesBrowserChangeNode"
+        },
+        {
+          "class": "com.intellij.ide.projectView.impl.ProjectViewPane$MyProjectViewTree",
+          "count": 1,
+          "node": "com.intellij.ui.tree.StructureTreeModel$Node"
+        }
+      ],
+      "toolbars": [
+        0,
+        1,
+        17,
+        18,
+        7,
+        9,
+        10,
+        11,
+        12,
+        16,
+        19,
+        8,
+        20
+      ],
+      "windows": {
+        "Backup and Sync History": {
+          "anchor": "left",
+          "available": false,
+          "button": true,
+          "stripe": "Backup and Sync History",
+          "visible": false
+        },
+        "Bookmarks": {
+          "anchor": "left",
+          "available": true,
+          "button": true,
+          "stripe": "Bookmarks",
+          "visible": false
+        },
+        "Commit": {
+          "anchor": "left",
+          "available": true,
+          "button": true,
+          "component": "com.intellij.openapi.vcs.changes.ChangesViewManager$ChangesViewToolWindowPanel",
+          "stripe": "Commit",
+          "tabs": [
+            null
+          ],
+          "visible": true
+        },
+        "Merge Requests": {
+          "anchor": "left",
+          "available": false,
+          "button": true,
+          "stripe": "Merge Requests",
+          "visible": false
+        },
+        "Notifications": {
+          "anchor": "right",
+          "available": true,
+          "button": true,
+          "stripe": "Notifications",
+          "visible": false
+        },
+        "Project": {
+          "anchor": "left",
+          "available": true,
+          "button": true,
+          "component": "com.intellij.openapi.actionSystem.UiDataProvider$Companion$wrapComponent$1",
+          "stripe": "Project",
+          "tabs": [
+            "Project"
+          ],
+          "visible": true
+        },
+        "Pull Requests": {
+          "anchor": "left",
+          "available": false,
+          "button": true,
+          "stripe": "Pull Requests",
+          "visible": false
+        },
+        "Terminal": {
+          "anchor": "bottom",
+          "available": true,
+          "button": true,
+          "stripe": "Terminal",
+          "visible": false
+        },
+        "Version Control": {
+          "anchor": "bottom",
+          "available": true,
+          "button": true,
+          "component": "com.intellij.openapi.ui.SimpleToolWindowPanel",
+          "stripe": "Git",
+          "tabs": [
+            "Console"
+          ],
+          "visible": true
+        }
+      }
+    }
+  },
+  "previews": {
+    "diff.base": "f9466c5356b7fc1399f9b09e310fbe77a7858a1ac0c395ca7d1a273312f91719",
+    "diff.external": "f7ff23d564cc49b32a4b31cb6c14f66f40c285c473b309d277ab1a311b0418b4"
+  },
+  "fixture": {
+    "git": "git version 2.56.1.windows.1",
+    "head": "d391626560094e0c1dda1a4f79cfd9b4325260a3",
+    "branch": "main",
+    "refs": [
+      "d391626560094e0c1dda1a4f79cfd9b4325260a3 refs/heads/feature",
+      "d391626560094e0c1dda1a4f79cfd9b4325260a3 refs/heads/main"
+    ],
+    "index": [
+      "100644 bd1108212255e144b6aaa8abce9dc3adb27200b9 0\tdisplay.ini",
+      "100644 f328e4d9d04c31d0d70d16d21a07d1613be9d577 0\tsrc/main.rs"
+    ],
+    "diff_sha256": "4c161aff19bf67f437a02d7c34d16ae9e4fd651c108e77bd2031a080dbe3d0a6",
+    "status": [
+      " M display.ini",
+      " M src/main.rs",
+      "?? notes.txt"
+    ],
+    "files": {
+      "src/main.rs": "37bd4bf0c42e0a5feb2fb6f3272a8e060034833c9c2b02debc4e543b76b950e9",
+      "display.ini": "9c06c2ec0e6b61ebbc7626f9b6e662c009e301dc4fc68acb5b961fefb58ffac8",
+      "notes.txt": "54aef274a4eb80eafdcda58ec762f5db187bb65a1ed900e1ccd79934999bb358"
+    }
+  },
+  "launcher_sha256": "1b308fae4b2f2a83677666facb9a2071f88ca31144960cba25d360965c048fea"
+}

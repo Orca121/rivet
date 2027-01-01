@@ -35,5 +35,6 @@ Children came from a null action event. Anonymous children use class names. The 
 Scope labels are preliminary. The generator uses plugin ownership and names. It assigns no exclusions.
 Review each row against the feature matrix before changing its status.
 The historical empty-items check applied only to the static seed.
-Open checks include dynamic groups in actual projects, nested settings, icons, context overrides, services, OS integration and behavior after each action.
+[Six Git project states](m0-project-context.md) add ordered settings paths, tool windows, toolbar presentations and shortcuts.
+Other dynamic groups, context overrides, services, OS integration and behavior after each action remain open.
 The default project has no repository. No fixture or performance measurement was involved.
