@@ -53,7 +53,7 @@ pub(super) struct FileTab {
     pub(crate) editor: Option<FileEditor>,
     pub(crate) pending: Option<rebased_core::project::Document>,
     line: usize,
-    pub(super) jump: Option<(u32, u32)>,
+    pub(super) jump: Option<project_editor::Jump>,
 }
 
 impl FileTab {
@@ -325,7 +325,7 @@ impl RootView {
                     tab.line = tab
                         .jump
                         .take()
-                        .map_or(tab.line, |(line, _)| line as usize)
+                        .map_or(tab.line, |jump| jump.line as usize)
                         .min(file.line_count().saturating_sub(1));
                     tab.lines.scroll_to_item(tab.line, ScrollStrategy::Center);
                 }

@@ -14,12 +14,12 @@ struct Revision {
     path: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 enum Place {
     Log,
     File {
         path: PathBuf,
-        position: Option<(u32, u32)>,
+        position: Option<project_editor::Jump>,
     },
     Change {
         path: PathBuf,
@@ -83,6 +83,14 @@ fn push(queue: &mut VecDeque<Place>, place: Place) {
 }
 
 impl History {
+    pub(super) fn track_viewport(&mut self, file: Option<&std::path::Path>, location: project_editor::Jump) {
+        if let Some(Place::File { path, position }) = &mut self.current {
+            if Some(path.as_path()) == file {
+                *position = Some(location);
+            }
+        }
+    }
+
     fn prune(&mut self, policy: Policy, project: &project::ProjectView) {
         if policy == self.policy {
             return;
@@ -404,6 +412,23 @@ mod tests {
         assert!(!history.available(true));
         assert_eq!(history.pop(false), Some(change(9)));
         assert_eq!(history.pop(false), Some(Place::Log));
+    }
+
+    #[test]
+    fn m0_only_the_current_source_tab_tracks_scroll_and_existing_history_stays_fixed() {
+        let mut history = History::default();
+        let file_at = |line| Place::File {
+            path: PathBuf::from("main.rs"),
+            position: Some(project_editor::Jump::line(line)),
+        };
+        history.visit(Some(file_at(5)));
+        history.track_viewport(Some(std::path::Path::new("other.rs")), project_editor::Jump::line(18));
+        assert_eq!(history.current, Some(file_at(5)));
+        history.track_viewport(Some(std::path::Path::new("main.rs")), project_editor::Jump::line(7));
+        assert_eq!(history.current, Some(file_at(7)));
+        history.jump(file_at(20));
+        history.track_viewport(Some(std::path::Path::new("main.rs")), project_editor::Jump::line(21));
+        assert_eq!(history.pop(false), Some(file_at(7)));
     }
 
     #[test]

@@ -1,5 +1,6 @@
 """Check logical line jumps in source files, worktree revisions and a paged commit."""
 import ctypes
+import sys
 import time
 
 from PIL import Image, ImageChops
@@ -69,6 +70,38 @@ def exercise(repo, env, hwnd, capture, wheel, option):
         key(hwnd, 0x1b)
         checked[name] = expected
 
+    def source_positions():
+        press(0x73, "source")
+        jump("3201:7", "source-line")
+        check("at-source", "3201:7")
+        jump("-3", "source-relative")
+        check("at-source-relative", "3198:1")
+        press(BACK, "source-back")
+        check("at-source-back", "3201:7")
+        wheel(580, 450, n=2)
+        snap("source-scrolled")
+        jump("4:1", "source-wide")
+        check("at-wide", "4:1")
+        wheel(580, 218, horizontal=True, n=4)
+        snap("source-panned")
+        press(BACK, "restore-scroll")
+        check("at-scroll", "3201:7")
+        press(FORWARD, "restore-pan")
+        check("at-pan", "4:1")
+
+    source_checks = [
+        ("source-line", "source-relative", (436, 139, 817, 762), True),
+        ("source-line", "source-back", (436, 139, 817, 762), False),
+        ("source-back", "source-scrolled", (436, 139, 817, 762), True),
+        ("source-scrolled", "restore-scroll", (436, 139, 817, 762), False),
+        ("source-wide", "source-panned", (461, 94, 924, 740), True),
+        ("source-panned", "restore-pan", (461, 94, 924, 740), False),
+    ]
+    if "--viewport" in sys.argv[4:]:
+        press(0x77, "next")
+        source_positions()
+        return dict(coordinates=assert_coordinates(frames, checked), changed_pixels=differences(frames, source_checks))
+
     snap("start")
     press(GOTO, "dialog")
     enter("0:4")
@@ -123,13 +156,7 @@ def exercise(repo, env, hwnd, capture, wheel, option):
     check("at-wrapped", "4:141")
     jump("69:7", "unicode")
     check("at-unicode", "69:7")
-    press(0x73, "source")
-    jump("3201:7", "source-line")
-    check("at-source", "3201:7")
-    jump("-3", "source-relative")
-    check("at-source-relative", "3198:1")
-    press(BACK, "source-back")
-    check("at-source-back", "3201:7")
+    source_positions()
     click(hwnd, 446, 62)
     time.sleep(0.4)
     key(hwnd, ord("3"))
@@ -165,8 +192,7 @@ def exercise(repo, env, hwnd, capture, wheel, option):
         ("fold", "open-fold", (430, 166, 1364, 739), True),
         ("open-fold", "unified", (430, 166, 1364, 739), True),
         ("wrapped", "unicode", (430, 166, 1364, 739), True),
-        ("source-line", "source-relative", (436, 139, 817, 762), True),
-        ("source-line", "source-back", (436, 139, 817, 762), False),
+        *source_checks,
         ("log-start", "page-two", (949, 178, 1350, 770), True),
         ("page-two", "page-three", (949, 178, 1350, 770), True),
         ("page-two", "log-back", (949, 178, 1350, 770), False),

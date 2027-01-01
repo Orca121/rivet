@@ -344,7 +344,7 @@ impl RootView {
                             .or_else(|| coordinates.iter().rev().find_map(|c| c.1))
                     });
                     self.open_project_file(path, window, cx);
-                    self.project.active.jump = line.map(|n| (n.saturating_sub(1) as u32, 0));
+                    self.project.active.jump = line.map(|n| project_editor::Jump::line(n.saturating_sub(1) as u32));
                 }
             }
             _ => return false,

@@ -23,7 +23,7 @@ pub(super) struct FileEditor {
     saving: bool,
     error: Option<String>,
     options: Options,
-    pub(super) position: (u32, u32),
+    pub(super) position: Jump,
     _cursor: Subscription,
     _subscription: Subscription,
 }
@@ -51,16 +51,50 @@ impl Options {
     }
 }
 
-fn place_cursor(state: &mut EditorState, pos: Position, window: &mut Window, cx: &mut Context<EditorState>) {
-    state.set_cursor_position(pos, window, cx);
-    let (Some(bounds), Some(height)) = (state.text_bounds(), state.line_height()) else {
-        return;
-    };
-    let row = state.display_map().offset_to_display_row(state.cursor(), false);
-    let pitch = f64::from(f32::from(height));
-    let viewport = f64::from(f32::from(bounds.size.height));
-    let top = (row as f64 + 0.5) * pitch - viewport / 2.;
-    state.set_scroll_y_f64(-top.max(0.), cx);
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Jump {
+    pub(super) line: u32,
+    column: u32,
+    viewport: Option<gpui::Point<gpui::Pixels>>,
+}
+
+impl Jump {
+    pub(super) fn line(line: u32) -> Self {
+        Self {
+            line,
+            column: 0,
+            viewport: None,
+        }
+    }
+
+    fn capture(state: &EditorState) -> Self {
+        let pos = state.cursor_position();
+        Self {
+            line: pos.line,
+            column: pos.character,
+            viewport: Some(state.scroll_offset()),
+        }
+    }
+
+    fn apply(self, state: &mut EditorState, window: &mut Window, cx: &mut Context<EditorState>) {
+        if self == Self::capture(state) {
+            state.focus(window, cx);
+            return;
+        }
+        state.set_cursor_position(Position::new(self.line, self.column), window, cx);
+        if let Some(offset) = self.viewport {
+            state.set_scroll_offset(offset, cx);
+            return;
+        }
+        let (Some(bounds), Some(height)) = (state.text_bounds(), state.line_height()) else {
+            return;
+        };
+        let row = state.display_map().offset_to_display_row(state.cursor(), false);
+        let pitch = f64::from(f32::from(height));
+        let viewport = f64::from(f32::from(bounds.size.height));
+        let top = (row as f64 + 0.5) * pitch - viewport / 2.;
+        state.set_scroll_y_f64(-top.max(0.), cx);
+    }
 }
 
 impl FileEditor {
@@ -79,9 +113,13 @@ impl FileEditor {
             let (line, column) = address.resolve(at, state.text().lines_len());
             let text = state.text().slice_line(line);
             let character = goto::character(text.chars().take_while(|&ch| ch != '\r'), column, tabs);
-            let pos = (line as u32, character as u32);
-            place_cursor(state, Position::new(pos.0, pos.1), window, cx);
-            pos
+            Jump {
+                line: line as u32,
+                column: character as u32,
+                viewport: None,
+            }
+            .apply(state, window, cx);
+            Jump::capture(state)
         });
     }
 
@@ -155,10 +193,11 @@ impl RootView {
 
     fn sync_file_editor(tab: &mut project::FileTab, options: Options, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if let Some(editor) = &mut tab.editor {
-            if let Some((line, column)) = tab.jump.take() {
-                editor
-                    .field
-                    .update(cx, |state, cx| place_cursor(state, Position::new(line, column), window, cx));
+            if let Some(jump) = tab.jump.take() {
+                editor.position = editor.field.update(cx, |state, cx| {
+                    jump.apply(state, window, cx);
+                    Jump::capture(state)
+                });
             }
             if editor.options != options {
                 editor.field.update(cx, |state, cx| {
@@ -225,26 +264,27 @@ impl RootView {
             cx.notify();
         });
         let cursor = cx.observe(&field, |this, field, cx| {
-            if let Some(editor) = this
+            let Some(tab) = this
                 .project
                 .all_tabs_mut()
-                .filter_map(|t| t.editor.as_mut())
-                .find(|e| e.field == field)
-            {
-                let point = field.read(cx).cursor_position();
-                let position = (point.line, point.character);
-                if editor.position != position {
-                    editor.position = position;
-                    cx.notify();
-                }
+                .find(|tab| tab.editor.as_ref().is_some_and(|editor| editor.field == field))
+            else {
+                return;
+            };
+            let Some(editor) = &mut tab.editor else { return };
+            let position = Jump::capture(field.read(cx));
+            let old = std::mem::replace(&mut editor.position, position);
+            if (old.line, old.column) != (position.line, position.column) {
+                cx.notify();
+            } else if old.viewport != position.viewport {
+                this.navigation.track_viewport(tab.file.as_deref(), position);
             }
         });
-        if let Some((line, column)) = tab.jump.take() {
-            field.update(cx, |state, cx| place_cursor(state, Position::new(line, column), window, cx));
+        if let Some(jump) = tab.jump.take() {
+            field.update(cx, |state, cx| jump.apply(state, window, cx));
         }
-        let position = field.read(cx).cursor_position();
         tab.editor = Some(FileEditor {
-            position: (position.line, position.character),
+            position: Jump::capture(field.read(cx)),
             _cursor: cursor,
             field,
             document,
@@ -601,7 +641,7 @@ impl RootView {
         let Some(editor) = &self.project.active.editor else {
             return div().into_any_element();
         };
-        let (line, col) = editor.position;
+        let Jump { line, column: col, .. } = editor.position;
         let prefs = &self.settings.preferences;
         div()
             .flex()

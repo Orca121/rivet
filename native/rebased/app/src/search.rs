@@ -283,7 +283,7 @@ impl RootView {
             Target::Action(surface) => self.set_surface(surface, cx),
             Target::File(path, line) => {
                 self.open_tab_at(path.into(), false, split, window, cx);
-                self.project.active.jump = line.map(|row| (row as u32, 0));
+                self.project.active.jump = line.map(|row| project_editor::Jump::line(row as u32));
             }
         }
     }
